@@ -312,13 +312,28 @@ where
     let thread = std::thread::Builder::new()
         .name("rustfall-session".into())
         .spawn(move || {
-            if let Err(e) = run(&name, opts, connect, build, input, shared, rx, &etx) {
-                let _ = etx.send(SessionEvent::Error(e));
-            }
+            // A thread of our own has no autorelease pool: give the session
+            // one, so Objective-C objects autoreleased by the backends (per
+            // frame capture has its own pool) are freed, not leaked.
+            in_pool(|| {
+                if let Err(e) = run(&name, opts, connect, build, input, shared, rx, &etx) {
+                    let _ = etx.send(SessionEvent::Error(e));
+                }
+            });
             let _ = etx.send(SessionEvent::Ended);
         })
         .expect("spawn the session thread");
     SessionHandle { tx, safety, events, thread: Some(thread) }
+}
+
+#[cfg(target_os = "macos")]
+fn in_pool<R>(f: impl FnOnce() -> R) -> R {
+    objc2::rc::autoreleasepool(|_| f())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn in_pool<R>(f: impl FnOnce() -> R) -> R {
+    f()
 }
 
 #[cfg(target_os = "macos")]
