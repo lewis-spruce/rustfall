@@ -1,1 +1,30 @@
 //! Freefall brain: planner, decision model, safety gate, task list and servers.
+//!
+//! Module map (each mirrors the module of the same name in the Python brain):
+//! commands (line grammar), safety (gate, kill switch), decide (deciders),
+//! providers (model adapters), brain (prompt, planner loop), capture and act
+//! (macOS screen capture and input), telemetry (JSONL run logs), cli.
+
+pub mod act;
+pub mod brain;
+pub mod capture;
+pub mod cli;
+pub mod clock;
+pub mod commands;
+pub mod config;
+pub mod decide;
+pub mod elements;
+pub mod env;
+pub mod error;
+pub mod instant;
+pub mod point;
+pub mod privacy;
+pub mod providers;
+pub mod pyfmt;
+pub mod redact;
+pub mod safety;
+pub mod tasks;
+pub mod telemetry;
+pub mod types;
+
+pub const VERSION: &str = "0.1.0";

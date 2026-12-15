@@ -11,3 +11,24 @@ name = "freefall"
 path = "src/main.rs"
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
+async-stream = "=0.3.6"
+base64 = "=0.23.1"
+clap = { version = "=4.6.10", features = ["derive"] }
+fancy-regex = "=0.21.0"
+futures-util = { version = "=0.3.34", default-features = false, features = ["std", "alloc"] }
+image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
+regex = "=1.13.2"
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "stream"] }
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
+tokio = { version = "=1.54.2", default-features = false, features = ["rt", "macros", "time", "sync", "io-std", "io-util", "signal"] }
+toml = { version = "=1.2.3", features = ["preserve_order"] }
+libc = "=0.2.191"
+bytes = "=1.12.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# ScreenCaptureKit is Objective-C only; CoreGraphics, CoreFoundation and the
+# AX API are called through plain C declarations in src/act/macos/ffi.rs.
+block2 = "=0.6.2"
+objc2 = "=0.6.5"

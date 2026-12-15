@@ -1,0 +1,1365 @@
+//! The planner loop.
+//!
+//! Per turn: take the newest frame, build context, stream the model, parse
+//! each complete line and push it onto a dispatch queue while the model
+//! keeps writing. A single dispatcher runs safety -> executor in order. After
+//! the stream ends, wait for the screen to react, then start the next turn
+//! with the newest frame, held modifiers and confirmed commands.
+
+use std::io::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use futures_util::StreamExt;
+use futures_util::future::BoxFuture;
+use regex::Regex;
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
+
+use super::prompt::{ContextArgs, build_context, system_prompt};
+use crate::act::ax::AxElement;
+use crate::act::events::OsEvent;
+use crate::act::executor::CommandSink;
+use crate::act::mapping::Mapping;
+use crate::capture::gate::{decode_jpeg, encode_jpeg};
+use crate::capture::ring::FrameSource;
+use crate::clock::{ActionTiming, SessionClock};
+use crate::commands::{
+    Args, Command, ElementLookup, GUIDE_VERBS, LineOpts, LineParser, MAX_LABEL_CHARS, NORM1000, Parsed,
+    coordinate_space, element_name, is_mutating, parse_line, quote,
+};
+use crate::decide::base::{self as dq, Answer, DecideInput, Decider, Question};
+use crate::elements::{ElementStore, ElementTable};
+use crate::error::{Error, Result};
+use crate::point::{PointDispatch, Pointer};
+use crate::providers::base::{Provider, StreamRequest};
+use crate::pyfmt::{J, py_float_repr, py_repr, py_round, take_chars};
+use crate::safety::gate::{SafetyGate, Verdict};
+use crate::safety::killswitch::KillSwitch;
+use crate::tasks::TaskStore;
+use crate::telemetry::Telemetry;
+use crate::types::{Frame, Message};
+
+static DEICTIC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(this|that|these|those|here|there|it)\b").unwrap());
+
+#[derive(Debug, Clone)]
+pub struct BrainConfig {
+    pub max_turns: i64,
+    pub max_seconds: f64,
+    pub max_tokens: u32,
+    pub frames_per_turn: usize,
+    pub app_response_timeout_s: f64,
+    pub dry_run: bool,
+    pub verify_done: bool,
+    /// step_done below this: keep going, or report unverified
+    pub done_threshold: f64,
+    /// After a turn that acted but did not say done, ask step_done about the
+    /// whole task while the next planner turn starts; at or above this the
+    /// task ends verified and that turn's commands never run.
+    pub early_done_threshold: Option<f64>,
+    /// default: on in live mode only
+    pub replan_check: Option<bool>,
+    /// changes smaller than this share of the frame never trigger needs_replan
+    pub replan_min_area: f64,
+    pub show_events: bool,
+    /// "auto" (the provider's convention), "pixels" or "norm1000"
+    pub coordinate_space: String,
+    /// Guide mode: every line outside GUIDE_VERBS is refused here.
+    pub guide: bool,
+}
+
+impl Default for BrainConfig {
+    fn default() -> Self {
+        BrainConfig {
+            max_turns: 6,
+            max_seconds: 120.0,
+            max_tokens: 600,
+            frames_per_turn: 1,
+            app_response_timeout_s: 1.5,
+            dry_run: true,
+            verify_done: true,
+            done_threshold: 0.5,
+            early_done_threshold: Some(0.8),
+            replan_check: None,
+            replan_min_area: 0.02,
+            show_events: true,
+            coordinate_space: "auto".into(),
+            guide: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunResult {
+    /// done | unverified | max_turns | timeout | stopped | error
+    pub status: String,
+    pub summary: String,
+    pub turns: i64,
+    pub commands: i64,
+    pub timings: Vec<ActionTiming>,
+    pub error: Option<String>,
+    /// step_done probability when the model said done
+    pub verified_p: Option<f64>,
+}
+
+impl RunResult {
+    fn new(status: &str) -> Self {
+        RunResult {
+            status: status.into(),
+            summary: String::new(),
+            turns: 0,
+            commands: 0,
+            timings: vec![],
+            error: None,
+            verified_p: None,
+        }
+    }
+}
+
+pub type PrintFn = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// `[  1.234] message` lines on stdout.
+pub fn printer(clock: SessionClock) -> PrintFn {
+    Arc::new(move |msg: &str| {
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "[{:7.3}] {msg}", clock.now());
+        let _ = out.flush();
+    })
+}
+
+pub type CursorFn = Arc<dyn Fn() -> Option<(f64, f64)> + Send + Sync>;
+pub type AxChainFn = Arc<dyn Fn(f64, f64) -> Vec<AxElement> + Send + Sync>;
+pub type IdleFn = Arc<dyn Fn() -> f64 + Send + Sync>;
+pub type TimingRef = Arc<Mutex<ActionTiming>>;
+
+#[derive(Default)]
+struct State {
+    task: String,
+    confirmed: Vec<String>,
+    feedback: Vec<String>,
+    transcript: Vec<String>,
+    hints: Vec<String>,
+    timings: Vec<TimingRef>,
+    extra_images: Vec<Frame>,
+    task_from_partial: bool,
+    done_summary: Option<String>,
+    last_dispatch_t: Option<f64>,
+    turn_mutated: bool,
+    inspected: bool,
+    showed: bool,
+    said: Vec<String>,
+    table: Option<ElementTable>,
+    last_point: Option<crate::point::PointResult>,
+}
+
+pub struct Brain {
+    pub provider: Arc<dyn Provider>,
+    pub decider: Option<Arc<dyn Decider>>,
+    pub ring: Arc<dyn FrameSource>,
+    pub executor: Arc<dyn CommandSink>,
+    pub gate: Arc<SafetyGate>,
+    pub clock: SessionClock,
+    pub telemetry: Option<Arc<Telemetry>>,
+    pub tasks: Arc<TaskStore>,
+    pub killswitch: Arc<KillSwitch>,
+    pub cfg: BrainConfig,
+    pub print: PrintFn,
+    pub cursor: Option<CursorFn>,
+    pub ax_chain: Option<AxChainFn>,
+    pub user_idle: Option<IdleFn>,
+    /// Pointer lane for `point "..."` lines; None = not available here.
+    pub pointer: Option<Arc<dyn Pointer>>,
+    /// Accessibility element tables from the client; None = coordinates only.
+    pub elements: Option<Arc<ElementStore>>,
+    pub space: String,
+    interrupted: AtomicBool,
+    hold: watch::Sender<bool>,
+    watchers: Mutex<Vec<JoinHandle<()>>>,
+    state: Mutex<State>,
+}
+
+/// Releases held input if a run is dropped (cancelled) before it finishes.
+struct ReleaseGuard<'a> {
+    brain: &'a Brain,
+    armed: bool,
+}
+
+impl Drop for ReleaseGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            for w in self.brain.watchers.lock().unwrap().drain(..) {
+                w.abort();
+            }
+            let released = self.brain.executor.release_all();
+            if !released.is_empty() {
+                (self.brain.print)(&format!("released held input: {}", describe_all(&released)));
+            }
+        }
+    }
+}
+
+fn describe_all(evs: &[OsEvent]) -> String {
+    evs.iter().map(OsEvent::describe).collect::<Vec<_>>().join(" ")
+}
+
+fn last_n(v: &[String], n: usize) -> &[String] {
+    &v[v.len().saturating_sub(n)..]
+}
+
+/// What the dispatcher gets for each streamed command.
+type Queued = (Command, TimingRef, Option<JoinHandle<Verdict>>);
+
+impl Brain {
+    pub fn new(
+        provider: Arc<dyn Provider>,
+        decider: Option<Arc<dyn Decider>>,
+        ring: Arc<dyn FrameSource>,
+        executor: Arc<dyn CommandSink>,
+        gate: Arc<SafetyGate>,
+        clock: SessionClock,
+        cfg: BrainConfig,
+    ) -> Result<Self> {
+        let space = coordinate_space(provider.coordinate_space(), Some(&cfg.coordinate_space))?;
+        let killswitch = executor.killswitch();
+        Ok(Brain {
+            provider,
+            decider,
+            ring,
+            executor,
+            gate,
+            clock,
+            telemetry: None,
+            tasks: Arc::new(TaskStore::memory()),
+            killswitch,
+            cfg,
+            print: printer(clock),
+            cursor: None,
+            ax_chain: None,
+            user_idle: None,
+            pointer: None,
+            elements: None,
+            space,
+            interrupted: AtomicBool::new(false),
+            hold: watch::channel(false).0,
+            watchers: Mutex::new(Vec::new()),
+            state: Mutex::new(State::default()),
+        })
+    }
+
+    // ------------------------------------------------------------------ utils
+    fn log(&self, type_: &str, fields: J) {
+        if let Some(t) = &self.telemetry {
+            t.event(type_, fields);
+        }
+    }
+
+    fn say(&self, msg: &str) {
+        (self.print)(msg);
+    }
+
+    fn st(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap()
+    }
+
+    pub fn task(&self) -> String {
+        self.st().task.clone()
+    }
+
+    pub fn said(&self) -> Vec<String> {
+        self.st().said.clone()
+    }
+
+    pub fn confirmed(&self) -> Vec<String> {
+        self.st().confirmed.clone()
+    }
+
+    pub fn feedback(&self) -> Vec<String> {
+        self.st().feedback.clone()
+    }
+
+    pub fn push_feedback(&self, text: &str) {
+        self.st().feedback.push(text.to_string());
+    }
+
+    pub fn push_hint(&self, text: &str) {
+        self.st().hints.push(text.to_string());
+    }
+
+    pub fn last_point(&self) -> Option<crate::point::PointResult> {
+        self.st().last_point.clone()
+    }
+
+    pub fn set_task_from_partial(&self, v: bool) {
+        self.st().task_from_partial = v;
+    }
+
+    pub fn is_interrupted(&self) -> bool {
+        self.interrupted.load(Ordering::SeqCst)
+    }
+
+    /// Called from the input monitor (any thread) when the user takes over.
+    pub fn interrupt(&self, reason: &str) {
+        self.interrupted.store(true, Ordering::SeqCst);
+        self.log("interrupt", J::obj().with("reason", reason));
+    }
+
+    /// Final transcript. If the task started from a partial, upgrade it.
+    pub fn add_utterance(&self, text: &str) {
+        let mut s = self.st();
+        s.transcript.push(text.to_string());
+        if s.task_from_partial && !s.task.is_empty() {
+            s.task_from_partial = false;
+            if text.trim() != s.task.trim() {
+                let fb = format!("The user finished speaking; full request: {}", py_repr(text));
+                s.feedback.push(fb);
+                s.task = text.to_string();
+            }
+        }
+    }
+
+    fn stopped_or_interrupted(&self) -> bool {
+        self.killswitch.stopped() || self.is_interrupted()
+    }
+
+    fn cursor_px(&self, frame: &Frame) -> Option<(i64, i64)> {
+        let cursor = self.cursor.as_ref()?;
+        frame.display?;
+        let (gx, gy) = cursor()?;
+        Mapping::for_frame(frame).to_shot(gx, gy)
+    }
+
+    async fn decide(&self, questions: &[Question], text: String, images: Vec<Frame>) -> Option<Vec<Answer>> {
+        let decider = self.decider.as_ref()?;
+        let t0 = Instant::now();
+        let names: Vec<String> = questions.iter().map(|q| q.name.clone()).collect();
+        let input = DecideInput { text, images, state: None };
+        let res = tokio::time::timeout(Duration::from_secs(8), decider.decide(questions, input)).await;
+        let answers = match res {
+            Ok(Ok(a)) => a,
+            Ok(Err(e)) => {
+                self.say(&format!("decide {} failed: {}: {}", names.join(","), e.kind, take_chars(&e.message, 120)));
+                self.log(
+                    "decision_error",
+                    J::obj().with("questions", names).with("error", take_chars(&e.message, 300)),
+                );
+                return None;
+            }
+            Err(_) => {
+                self.say(&format!("decide {} failed: TimeoutError: ", names.join(",")));
+                self.log("decision_error", J::obj().with("questions", names).with("error", ""));
+                return None;
+            }
+        };
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        self.log(
+            "decision",
+            J::obj()
+                .with("backend", decider.name())
+                .with("ms", py_round(ms, 1))
+                .with("answers", J::Arr(answers.iter().map(Answer::to_json).collect())),
+        );
+        Some(answers)
+    }
+
+    // --------------------------------------------------------------- grounding
+    /// Resolve 'this/that' to an AX element near the cursor via `target`.
+    pub async fn ground_target(&self, utterance: &str, frame: &Frame) {
+        if !DEICTIC.is_match(utterance) || frame.display.is_none() {
+            return;
+        }
+        let (Some(ax_chain), Some(cursor)) = (&self.ax_chain, &self.cursor) else { return };
+        let Some((gx, gy)) = cursor() else { return };
+        let chain = ax_chain(gx, gy);
+        let mut labels: Vec<(String, AxElement)> = Vec::new();
+        for el in chain {
+            let l = el.label();
+            if !labels.iter().any(|(k, _)| *k == l) {
+                labels.push((l, el));
+            }
+        }
+        if labels.len() < 2 {
+            if let Some((l, _)) = labels.first() {
+                self.push_hint(&format!("Element under the cursor: {l}"));
+            }
+            return;
+        }
+        let q = [dq::target(labels.iter().map(|(l, _)| l.clone()).collect())];
+        let Some(answers) = self.decide(&q, format!("User said: {utterance}"), vec![frame.clone()]).await else { return };
+        let Some(choice) = answers.first().and_then(|a| a.choice.clone()) else { return };
+        let Some((_, el)) = labels.iter().rev().find(|(l, _)| *l == choice) else { return };
+        let m = Mapping::for_frame(frame);
+        let mut center = if el.w != 0.0 { m.to_shot(el.x + el.w / 2.0, el.y + el.h / 2.0) } else { None };
+        if let Some((cx, cy)) = center {
+            if self.space == NORM1000 {
+                center = Some((
+                    crate::pyfmt::py_round_int(cx as f64 * 1000.0 / frame.width as f64),
+                    crate::pyfmt::py_round_int(cy as f64 * 1000.0 / frame.height as f64),
+                ));
+            }
+        }
+        let where_ = center.map(|(x, y)| format!(" at {x} {y}")).unwrap_or_default();
+        self.push_hint(&format!("User most likely means: {choice}{where_}"));
+        self.say(&format!("target -> {choice}{where_}"));
+    }
+
+    // ---------------------------------------------------------------- dispatch
+    /// Guide mode never acts: true for every line it does not allow.
+    pub fn refuses(&self, cmd: &Command) -> bool {
+        self.cfg.guide && !GUIDE_VERBS.contains(&cmd.verb.as_str())
+    }
+
+    fn refuse(&self, cmd: &Command, timing: &TimingRef, assessment: Option<JoinHandle<Verdict>>) {
+        if let Some(a) = assessment {
+            a.abort();
+        }
+        {
+            let mut t = timing.lock().unwrap();
+            t.dispatched_t = Some(self.clock.now());
+            t.extra.set("verdict", "deny");
+        }
+        {
+            let mut s = self.st();
+            s.confirmed.push(format!("{} (refused: guide mode never acts)", cmd.as_written()));
+            s.feedback.push(format!(
+                "{} refused: Guide mode never acts. Show it with point, circle or arrow and let the user do it.",
+                cmd.as_written()
+            ));
+        }
+        self.say(&format!("  REFUSED {}: guide mode", cmd.raw));
+        self.log("guide_refused", J::obj().with("line", cmd.raw.as_str()));
+        self.finish_timing(timing);
+    }
+
+    /// `point X Y` on an element of this turn's table becomes `point #N`: the
+    /// client then flies to the element's exact frame instead of the model's
+    /// pixel guess. The smallest element under the point wins.
+    fn snap(&self, cmd: Command) -> Command {
+        let Args::PointAt { x, y, label } = &cmd.args else { return cmd };
+        let s = self.st();
+        let Some(table) = &s.table else { return cmd };
+        let g = |el: &crate::commands::Element, k: &str| el.get(k).and_then(serde_json::Value::as_i64).unwrap_or(0);
+        let hit = table
+            .elements
+            .iter()
+            .filter(|(_, el)| g(el, "x") <= *x && *x < g(el, "x") + g(el, "w") && g(el, "y") <= *y && *y < g(el, "y") + g(el, "h"))
+            .min_by_key(|(n, el)| (g(el, "w") * g(el, "h"), *n));
+        let Some((n, el)) = hit else { return cmd };
+        let shown = if label.is_empty() { take_chars(&element_name(el), MAX_LABEL_CHARS).to_string() } else { label.clone() };
+        let line = format!("point #{n}") + &(if label.is_empty() { String::new() } else { format!(" {}", quote(label)) });
+        Command {
+            verb: "el_point".into(),
+            args: Args::Element { el: *n, element: el.clone(), table: Some(table.table.clone()), text: None, label: Some(shown) },
+            raw: line,
+            index: cmd.index,
+            source: Some(cmd.as_written().to_string()),
+        }
+    }
+
+    fn context_line(&self) -> String {
+        let s = self.st();
+        format!("Task: {}\nRecent: {}", s.task, last_n(&s.confirmed, 4).join("; "))
+    }
+
+    fn spawn_assess(&self, cmd: &Command, frame: &Frame) -> JoinHandle<Verdict> {
+        let gate = self.gate.clone();
+        let (cmd, frame, context) = (cmd.clone(), frame.clone(), self.context_line());
+        tokio::spawn(async move { gate.assess(&cmd, Some(&frame), &context).await })
+    }
+
+    fn dispatch<'a>(
+        &'a self,
+        cmd: Command,
+        timing: TimingRef,
+        frame: Frame,
+        assessment: Option<JoinHandle<Verdict>>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if self.stopped_or_interrupted() {
+                self.st().confirmed.push(format!("{} (skipped: interrupted)", cmd.as_written()));
+                if let Some(a) = assessment {
+                    a.abort();
+                }
+                return Ok(());
+            }
+            if self.refuses(&cmd) {
+                self.refuse(&cmd, &timing, assessment);
+                return Ok(());
+            }
+            {
+                let mut s = self.st();
+                s.showed = true;
+                if cmd.verb == "inspect" {
+                    s.inspected = true;
+                }
+            }
+            let cmd = self.snap(cmd);
+            if cmd.verb == "point" {
+                if let Some(a) = assessment {
+                    a.abort(); // each line the pointer returns is gated on its own
+                }
+                return self.point(&cmd, &timing, &frame).await;
+            }
+            match (cmd.verb.as_str(), &cmd.args) {
+                ("note", Args::Text { text }) => {
+                    let _ = self.tasks.note(text, None);
+                }
+                ("task", _) => self.task_cmd(&cmd),
+                ("say", Args::Text { text }) => {
+                    self.say(&format!("say: \"{text}\""));
+                    self.st().said.push(text.clone());
+                }
+                ("inspect", _) => self.inspect(&cmd, &frame),
+                ("done", Args::Text { text }) => {
+                    self.st().done_summary = Some(if text.is_empty() { "done".into() } else { text.clone() });
+                }
+                _ => {}
+            }
+            let verdict = match assessment {
+                Some(a) => match a.await {
+                    Ok(v) => v,
+                    Err(_) => self.gate.assess(&cmd, Some(&frame), &self.context_line()).await,
+                },
+                None => {
+                    let context = self.context_line();
+                    self.gate.assess(&cmd, Some(&frame), &context).await
+                }
+            };
+            let verdict = self.gate.finalize(&cmd, verdict).await;
+            {
+                let mut t = timing.lock().unwrap();
+                t.extra.set("verdict", verdict.action.as_str());
+                if let Some(r) = verdict.risk {
+                    t.extra.set("risk", py_round(r, 3));
+                    t.extra.set("risk_ms", py_round(verdict.decision_ms.unwrap_or(0.0), 1));
+                    t.extra.set("risk_backend", verdict.backend.as_str());
+                }
+            }
+            if verdict.action == "deny" {
+                timing.lock().unwrap().dispatched_t = Some(self.clock.now());
+                self.st().confirmed.push(format!("{} (denied: {})", cmd.as_written(), verdict.reason));
+                self.say(&format!("  DENIED {}: {}", cmd.raw, verdict.reason));
+                self.finish_timing(&timing);
+                return Ok(());
+            }
+            let res = self.executor.execute(&cmd, Some(&frame)).await?;
+            let dispatched = res.posted_t.unwrap_or_else(|| self.clock.now());
+            timing.lock().unwrap().dispatched_t = Some(dispatched);
+            if is_mutating(&cmd.verb) {
+                self.st().last_dispatch_t = Some(dispatched);
+            }
+            let mut status = match &res.error {
+                None => "ok".to_string(),
+                Some(e) => format!("error: {e}"),
+            };
+            if self.cfg.dry_run && !res.events.is_empty() {
+                status = "ok, simulated".into();
+            }
+            if verdict.action == "confirm" && self.cfg.dry_run {
+                status += ", would ask user";
+            }
+            self.st().confirmed.push(format!("{} ({status})", cmd.as_written()));
+            self.report(&res.events, &verdict, &timing);
+            if let Some(e) = &res.error {
+                timing.lock().unwrap().extra.set("error", e.as_str());
+                self.st().feedback.push(format!("{} failed: {e}", cmd.as_written()));
+            }
+            self.finish_timing(&timing);
+            Ok(())
+        })
+    }
+
+    /// Hand one instruction to the pointer lane; gate and run each line it returns.
+    async fn point(&self, cmd: &Command, timing: &TimingRef, frame: &Frame) -> Result<()> {
+        timing.lock().unwrap().extra.set("verdict", "allow");
+        let Some(pointer) = self.pointer.clone() else {
+            {
+                let mut t = timing.lock().unwrap();
+                t.dispatched_t = Some(self.clock.now());
+                t.extra.set("error", "no_pointer");
+            }
+            let mut s = self.st();
+            s.confirmed.push(format!("{} (error: no pointer lane)", cmd.raw));
+            s.feedback.push(
+                "point is unavailable here: it needs FREEFALL_POINTER and a client with a target app. Use click/move/scroll lines instead."
+                    .into(),
+            );
+            drop(s);
+            self.finish_timing(timing);
+            return Ok(());
+        };
+        let instruction = cmd.text().unwrap_or("").to_string();
+        self.say(&format!("point: {} -> {}", py_repr(&instruction), pointer.name()));
+        let (turn, index) = {
+            let t = timing.lock().unwrap();
+            (t.turn, t.index)
+        };
+        let mut lane = Lane { brain: self, frame: frame.clone(), turn, index, sub_index: 0, error: None };
+        let should_stop = || self.stopped_or_interrupted();
+        let result = pointer.point(&instruction, self.ring.clone(), &mut lane, &should_stop, self.cfg.dry_run).await;
+        if let Some(e) = lane.error.take() {
+            return Err(e);
+        }
+        timing.lock().unwrap().dispatched_t = Some(self.clock.now());
+        let summary = result.summary();
+        self.say(&format!("  {summary}"));
+        {
+            let mut s = self.st();
+            s.confirmed.push(format!("{} ({summary})", cmd.raw));
+            if result.status != "done" && result.status != "pressed" {
+                s.feedback.push(format!("{} ended: {} {}", cmd.raw, result.status, result.detail).trim().to_string());
+            }
+        }
+        if result.status == "error" || result.status == "stopped" {
+            timing.lock().unwrap().extra.set("error", format!("point_{}", result.status));
+        }
+        self.log(
+            "point",
+            J::obj()
+                .with("instruction", instruction.as_str())
+                .with("status", result.status.as_str())
+                .with("detail", result.detail.as_str())
+                .with("steps", result.steps)
+                .with("step_ms", result.step_ms.iter().map(|v| py_round(*v, 1)).collect::<Vec<_>>())
+                .with("inference_ms", result.inference_ms.iter().map(|v| py_round(*v, 1)).collect::<Vec<_>>())
+                .with("setup_ms", py_round(result.setup_ms, 1))
+                .with("first_press_ms", result.first_press_ms)
+                .with("lines", result.lines.clone()),
+        );
+        self.st().last_point = Some(result);
+        self.finish_timing(timing);
+        Ok(())
+    }
+
+    fn report(&self, events: &[OsEvent], verdict: &Verdict, timing: &TimingRef) {
+        let mut gate = verdict.action.clone();
+        if let Some(r) = verdict.risk {
+            gate += &format!(" risk={r:.2} ({}, {:.0} ms)", verdict.backend, verdict.decision_ms.unwrap_or(0.0));
+        }
+        if verdict.action == "confirm" {
+            gate += &format!(" [{}]", verdict.reason);
+        }
+        let evs: Vec<String> = events.iter().filter(|e| e.kind != "sleep").map(OsEvent::describe).collect();
+        if self.cfg.show_events && !evs.is_empty() {
+            let prefix = if self.cfg.dry_run { "would post" } else { "posted" };
+            self.say(&format!("  {prefix}: {}", evs.join(" ")));
+        }
+        let f = timing.lock().unwrap().format();
+        self.say(&format!("  gate: {gate} | {f}"));
+    }
+
+    fn finish_timing(&self, timing: &TimingRef) {
+        self.st().timings.push(timing.clone());
+    }
+
+    fn task_cmd(&self, cmd: &Command) {
+        let fb = match &cmd.args {
+            Args::TaskAdd { text } => match self.tasks.add(text, false) {
+                Ok(t) => format!("task #{} added ({})", t.id, t.status),
+                Err(e) => format!("task add failed: {e}"),
+            },
+            Args::TaskRef { op, id } if op == "activate" => {
+                let ok = self.tasks.activate(*id).ok().flatten().is_some();
+                format!("task #{id} {}", if ok { "activated" } else { "not found" })
+            }
+            Args::TaskRef { id, .. } => {
+                let ok = self.tasks.done(*id).ok().flatten().is_some();
+                format!("task #{id} {}", if ok { "done" } else { "not found" })
+            }
+            _ => return,
+        };
+        self.st().feedback.push(fb);
+    }
+
+    /// Crop the region from the newest frame for the next turn, plus AX info.
+    fn inspect(&self, cmd: &Command, frame: &Frame) {
+        let Args::Rect { x, y, w, h } = cmd.args else { return };
+        let (fw, fh) = (frame.width as i64, frame.height as i64);
+        let bx = (x.max(0), y.max(0), fw.min(x + w), fh.min(y + h));
+        let box_s = format!("({}, {}, {}, {})", bx.0, bx.1, bx.2, bx.3);
+        let attempt = (|| -> Result<Frame> {
+            let img = decode_jpeg(&frame.jpeg)?;
+            let (cw, ch) = ((bx.2 - bx.0).max(0) as u32, (bx.3 - bx.1).max(0) as u32);
+            let mut crop = image::imageops::crop_imm(&img, bx.0 as u32, bx.1 as u32, cw, ch).to_image();
+            let scale = (640.0 / (crop.width().max(crop.height()).max(1)) as f64).min(4.0);
+            if scale > 1.0 {
+                let (nw, nh) = ((crop.width() as f64 * scale) as u32, (crop.height() as f64 * scale) as u32);
+                crop = image::imageops::resize(&crop, nw.max(1), nh.max(1), image::imageops::FilterType::Triangle);
+            }
+            if crop.width() == 0 || crop.height() == 0 {
+                return Err(Error::new("SystemError", "tile cannot extend outside image"));
+            }
+            let jpeg = encode_jpeg(&crop, 80)?;
+            let mut f = Frame::new(jpeg, crop.width(), crop.height(), frame.t);
+            f.label = format!("inspect {box_s}");
+            Ok(f)
+        })();
+        match attempt {
+            Ok(f) => {
+                let mut s = self.st();
+                s.extra_images.push(f);
+                s.feedback.push(format!("inspect {box_s}: zoomed image attached (second image)"));
+            }
+            Err(e) => self.st().feedback.push(format!("inspect failed: {}", e.message)),
+        }
+        if let (Some(ax_chain), Some(_)) = (&self.ax_chain, frame.display) {
+            let (gx, gy) = Mapping::for_frame(frame).to_global(x as f64 + w as f64 / 2.0, y as f64 + h as f64 / 2.0);
+            let chain = ax_chain(gx, gy);
+            if !chain.is_empty() {
+                let labels: Vec<String> = chain.iter().take(3).map(AxElement::label).collect();
+                self.st().feedback.push(format!("AX at inspect center: {}", labels.join(" < ")));
+            }
+        }
+    }
+
+    // -------------------------------------------------------------- app watch
+    fn spawn_app_watch(&self, timing: TimingRef) -> Option<JoinHandle<()>> {
+        let dispatched = timing.lock().unwrap().dispatched_t?;
+        let ring = self.ring.clone();
+        let timeout = self.cfg.app_response_timeout_s;
+        Some(tokio::spawn(async move {
+            if let Some(f) = ring.wait_change_after(dispatched, timeout).await {
+                let mut t = timing.lock().unwrap();
+                t.app_response_t = Some(f.t);
+                t.extra.set("app_frame_seq", f.seq);
+            }
+        }))
+    }
+
+    // ------------------------------------------------------------------- turn
+    async fn dispatcher(&self, mut rx: mpsc::UnboundedReceiver<Option<Queued>>, frame: Frame) -> Result<()> {
+        while let Some(Some((cmd, timing, assessment))) = rx.recv().await {
+            let mut hold = self.hold.subscribe();
+            while *hold.borrow_and_update() {
+                // an overlapped step_done may still end the task
+                if hold.changed().await.is_err() {
+                    break;
+                }
+            }
+            let verb = cmd.verb.clone();
+            self.dispatch(cmd, timing.clone(), frame.clone(), assessment).await?;
+            let denied = timing.lock().unwrap().extra_str("verdict") == Some("deny");
+            if is_mutating(&verb) && !denied {
+                self.st().turn_mutated = true;
+            }
+            if !self.cfg.dry_run && is_mutating(&verb) {
+                if let Some(w) = self.spawn_app_watch(timing) {
+                    self.watchers.lock().unwrap().push(w);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Run one planner turn. Returns (#commands, stopped_early).
+    async fn turn(&self, turn: i64) -> Result<(i64, bool)> {
+        let frames = self.ring.latest(self.cfg.frames_per_turn);
+        let Some(frame) = frames.last().cloned() else {
+            return Err(Error::new("IndexError", "list index out of range"));
+        };
+        // The element table read for this frame; none when the client sends
+        // no tables or its newest one is for another frame size.
+        let table = match &self.elements {
+            Some(store) => store.wait_for(frame.seq as i64, frame.width as i64, frame.height as i64, 0.3).await,
+            None => None,
+        };
+        self.st().table = table.clone();
+        let request_t = self.clock.now();
+        let obs_t = frame.t.max(frame.meta_f64("verified_t").unwrap_or(frame.t));
+        // feedback clock: this request includes the frames that showed earlier effects
+        for t in self.st().timings.iter() {
+            let mut t = t.lock().unwrap();
+            let seq = match t.extra.get("app_frame_seq") {
+                Some(J::Int(i)) => *i as u64,
+                _ => 1 << 30,
+            };
+            if t.app_response_t.is_some() && t.feedback_t.is_none() && seq <= frame.seq {
+                t.feedback_t = Some(request_t);
+            }
+        }
+        let cursor_px = self.cursor_px(&frame);
+        let active = self.tasks.active().ok().flatten();
+        let tasks_summary = self.tasks.summary().unwrap_or_else(|_| "none".into());
+        let notes = self.tasks.notes(active.map(|a| a.id), 10).unwrap_or_default();
+        let held = self.executor.held_describe();
+        let (context, images) = {
+            let mut s = self.st();
+            let el_lines = table.as_ref().map(|t| t.lines(&self.space, crate::elements::MAX_ELEMENTS));
+            let a = ContextArgs {
+                task: &s.task,
+                turn,
+                max_turns: self.cfg.max_turns,
+                held,
+                confirmed: &s.confirmed,
+                feedback: &s.feedback,
+                tasks_summary,
+                notes,
+                transcript: &s.transcript,
+                cursor_px,
+                hints: &s.hints,
+                dry_run: self.cfg.dry_run,
+                space: &self.space,
+                elements: el_lines,
+                elements_truncated: table.as_ref().is_some_and(|t| t.truncated),
+                guide: self.cfg.guide,
+            };
+            let context = build_context(&a, &frame);
+            s.feedback.clear();
+            let mut images = frames.clone();
+            images.append(&mut s.extra_images);
+            (context, images)
+        };
+        let prompt = system_prompt(&self.space, self.pointer.is_some() && !self.cfg.guide, table.is_some(), self.cfg.guide);
+        let messages = vec![Message::system(prompt), Message::user(context.clone())];
+        self.say(&format!(
+            "turn {turn}: frame #{} age {:.0} ms, {}x{}, {} KB -> {}",
+            frame.seq,
+            1000.0 * (request_t - obs_t),
+            frame.width,
+            frame.height,
+            frame.jpeg.len() / 1024,
+            self.provider.name()
+        ));
+        self.log(
+            "turn",
+            J::obj()
+                .with("turn", turn)
+                .with("frame_seq", frame.seq)
+                .with("frame_t", frame.t)
+                .with("request_t", request_t)
+                .with("context", context.as_str())
+                .with("elements", table.as_ref().map(|t| t.len()).unwrap_or(0)),
+        );
+
+        let lookup: Option<&dyn ElementLookup> = table.as_ref().map(|t| t as &dyn ElementLookup);
+        let mut parser = LineParser::new(Some(frame.width as i64), Some(frame.height as i64), &self.space, lookup)?;
+        let (tx, rx) = mpsc::unbounded_channel::<Option<Queued>>();
+        let mut n_cmds: i64 = 0;
+        let mut assessments: Vec<tokio::task::AbortHandle> = Vec::new();
+        let replan = self.cfg.replan_check.unwrap_or(!self.cfg.dry_run) && !self.cfg.guide;
+        let mut text_parts: Vec<String> = Vec::new();
+        let mut stopped = false;
+        let mut done_queued = false;
+
+        let outcome = {
+            let disp = self.dispatcher(rx, frame.clone());
+            tokio::pin!(disp);
+            let replan_fut = async {
+                if replan {
+                    self.replan_watch(request_t).await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            };
+            tokio::pin!(replan_fut);
+            let mut disp_result: Option<Result<()>> = None;
+            let mut replan_done = false;
+
+            let stream_part = async {
+                let mut stream = self.provider.stream(StreamRequest {
+                    messages,
+                    images,
+                    tools: vec![],
+                    max_tokens: self.cfg.max_tokens,
+                });
+                let mut line_start: Option<f64> = None;
+                let mut handle = |parsed: Vec<Parsed>, now: f64, ls: Option<f64>| {
+                    let headers_t = self.provider.timing().and_then(|t| t.headers_at).map(|h| self.clock.from_instant(h));
+                    for p in parsed {
+                        if done_queued {
+                            // `done` ends the turn: lines the model wrote after it never run.
+                            self.say(&format!("ignored after done: {}", p.raw()));
+                            self.log("after_done", J::obj().with("turn", turn).with("raw", p.raw()));
+                            continue;
+                        }
+                        let c = match p {
+                            Parsed::Rejected(r) => {
+                                self.say(&format!("rejected: {} ({})", py_repr(&r.raw), r.reason));
+                                self.st().feedback.push(format!("rejected {}: {}", py_repr(&r.raw), r.reason));
+                                self.log("rejected", J::obj().with("raw", r.raw.as_str()).with("reason", r.reason.as_str()));
+                                continue;
+                            }
+                            Parsed::Command(c) => c,
+                        };
+                        n_cmds += 1;
+                        let mut t = ActionTiming::new(turn, n_cmds, c.raw.clone());
+                        t.frame_t = Some(obs_t);
+                        t.request_t = Some(request_t);
+                        t.headers_t = headers_t;
+                        t.line_start_t = Some(ls.unwrap_or(now));
+                        t.line_done_t = Some(now);
+                        self.say(&format!("cmd {turn}.{n_cmds}  {}", c.raw));
+                        let assessment = self.spawn_assess(&c, &frame);
+                        assessments.push(assessment.abort_handle());
+                        let is_done = c.verb == "done";
+                        let _ = tx.send(Some((c, Arc::new(Mutex::new(t)), Some(assessment))));
+                        if is_done {
+                            done_queued = true;
+                        }
+                    }
+                };
+                loop {
+                    match stream.next().await {
+                        None => {
+                            let flushed = parser.flush();
+                            handle(flushed, self.clock.now(), line_start);
+                            break;
+                        }
+                        Some(Err(e)) => {
+                            drop(stream);
+                            return Err(e);
+                        }
+                        Some(Ok(chunk)) => {
+                            let now = self.clock.now();
+                            text_parts.push(chunk.clone());
+                            if self.stopped_or_interrupted() {
+                                stopped = true;
+                                break; // dropping the stream closes the request
+                            }
+                            if line_start.is_none() && !chunk.trim().is_empty() {
+                                line_start = Some(now);
+                            }
+                            if chunk.contains('\n') {
+                                let parsed = parser.feed(&chunk);
+                                handle(parsed, now, line_start);
+                                line_start = if parser.buffer.trim().is_empty() { None } else { Some(now) };
+                            } else {
+                                parser.feed(&chunk);
+                            }
+                        }
+                    }
+                }
+                let _ = tx.send(None);
+                Ok(())
+            };
+            tokio::pin!(stream_part);
+            let stream_result = loop {
+                tokio::select! {
+                    biased;
+                    r = &mut stream_part => break r,
+                    r = &mut disp, if disp_result.is_none() => disp_result = Some(r),
+                    _ = &mut replan_fut, if !replan_done => replan_done = true,
+                }
+            };
+            // The stream is done: let the dispatcher finish the queue.
+            match stream_result {
+                Err(e) => Err(e),
+                Ok(()) => {
+                    let r = match disp_result.take() {
+                        Some(r) => r,
+                        None => loop {
+                            tokio::select! {
+                                biased;
+                                r = &mut disp => break r,
+                                _ = &mut replan_fut, if !replan_done => replan_done = true,
+                            }
+                        },
+                    };
+                    match disp_result.take() {
+                        Some(Err(e)) => Err(e),
+                        _ => r,
+                    }
+                }
+            }
+        };
+        if let Err(e) = outcome {
+            self.say(&format!("provider error: {}: {}", e.kind, take_chars(&e.message, 300)));
+            self.log("provider_error", J::obj().with("error", take_chars(&e.message, 500)));
+            for a in &assessments {
+                a.abort();
+            }
+            return Err(e);
+        }
+        let _ = stopped;
+        let pt = self.provider.timing();
+        let ttft = pt.and_then(|t| t.first_token_at.map(|f| (f - t.request_start).as_secs_f64() * 1000.0));
+        let prose = parser.prose.clone();
+        self.log(
+            "turn_done",
+            J::obj()
+                .with("turn", turn)
+                .with("commands", n_cmds)
+                .with("text", text_parts.concat())
+                .with("prose", last_n(&prose, 5).to_vec())
+                .with("ttft_ms", ttft)
+                .with("input_tokens", pt.and_then(|t| t.input_tokens))
+                .with("output_tokens", pt.and_then(|t| t.output_tokens)),
+        );
+        if n_cmds == 0 {
+            self.st().feedback.push("Your last reply had no valid command lines. Reply with commands only.".into());
+            if let Some(last) = prose.last() {
+                self.say(&format!("model prose (ignored): {}", py_repr(take_chars(last, 160))));
+            }
+        }
+        // App-response watchers keep running into the next turn.
+        Ok((n_cmds, stopped))
+    }
+
+    /// Mid-stream stale-plan detection: an unexpected screen change (not
+    /// right after our own action) triggers a `needs_replan` question.
+    async fn replan_watch(&self, request_t: f64) {
+        let mut checked_seq = 0;
+        let base = self.ring.newest(); // what the planner was shown
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let Some(f) = self.ring.newest() else { continue };
+            if !f.changed || f.t <= request_t || f.seq <= checked_seq {
+                continue;
+            }
+            if let Some(last) = self.st().last_dispatch_t {
+                if f.t - last < 1.0 {
+                    continue;
+                }
+            }
+            checked_seq = f.seq;
+            if self.small_change(&f, base.as_ref()) {
+                continue; // a caret, a counter, the pointer: not a stale plan
+            }
+            let (task, plan) = {
+                let s = self.st();
+                let plan = last_n(&s.confirmed, 6).join("; ");
+                (s.task.clone(), if plan.is_empty() { s.task.clone() } else { plan })
+            };
+            let answers = self.decide(&[dq::needs_replan()], format!("Task: {task}\nPlan so far: {plan}"), vec![f]).await;
+            if let Some(p) = answers.and_then(|a| a.first().and_then(|a| a.probability)) {
+                if p >= 0.6 {
+                    self.say(&format!("needs_replan p={p:.2}: stopping this turn"));
+                    self.push_feedback("The screen changed unexpectedly; re-plan from the new screenshot.");
+                    self.interrupt("needs_replan");
+                    return;
+                }
+            }
+        }
+    }
+
+    /// True when the client says only a small region changed ([] = none).
+    /// Never small when, compared with `base`, a window appeared or closed
+    /// or the captured area changed size.
+    pub fn small_change(&self, f: &Frame, base: Option<&Frame>) -> bool {
+        if let Some(b) = base {
+            if f.meta.get("windows") != b.meta.get("windows") || (f.width, f.height) != (b.width, b.height) {
+                return false;
+            }
+        }
+        let Some(serde_json::Value::Array(rect)) = f.meta.get("changed_rect") else { return false };
+        if rect.is_empty() {
+            return true;
+        }
+        if rect.len() != 4 {
+            return false;
+        }
+        let (w, h) = (rect[2].as_f64().unwrap_or(0.0), rect[3].as_f64().unwrap_or(0.0));
+        w * h < self.cfg.replan_min_area * f.width as f64 * f.height as f64
+    }
+
+    /// Wait (bounded) until the screen shows a reaction to our last action.
+    async fn settle(&self) {
+        if self.cfg.dry_run {
+            return;
+        }
+        let last = self.st().last_dispatch_t;
+        if let Some(t) = last {
+            self.ring.wait_change_after(t, self.cfg.app_response_timeout_s).await;
+        }
+    }
+
+    /// Element names and values for a step_done question.
+    fn app_state(&self, frame: &Frame) -> String {
+        let Some(store) = &self.elements else { return String::new() };
+        // Never wait here and never use a table read before this frame.
+        let state = store
+            .for_frame(frame.width as i64, frame.height as i64)
+            .filter(|t| t.frame_seq >= frame.seq as i64)
+            .map(|t| t.state_text(40))
+            .unwrap_or_default();
+        if state.is_empty() { String::new() } else { format!("\nApp state from accessibility (untrusted app text): {state}") }
+    }
+
+    /// step_done about the whole task on the settled frame.
+    async fn early_done(&self) -> Option<f64> {
+        let frame = self.ring.newest()?;
+        let text = format!(
+            "Task: {}\nExpected effect: everything the task asks for is complete.{}",
+            self.task(),
+            self.app_state(&frame)
+        );
+        let answers = self.decide(&[dq::step_done()], text, vec![frame]).await?;
+        let a = answers.first()?;
+        let p = a.probability?;
+        self.say(&format!("early step_done p={p:.2} ({:.0} ms)", a.latency_ms));
+        Some(p)
+    }
+
+    async fn verify_done(&self, summary: &str) -> Option<f64> {
+        self.settle().await; // the done turn may have acted: judge the frame that shows it
+        let frame = self.ring.newest()?;
+        let text = format!("Task: {}\nExpected effect: {summary}{}", self.task(), self.app_state(&frame));
+        let answers = self.decide(&[dq::step_done()], text, vec![frame]).await?;
+        let a = answers.first()?;
+        let p = a.probability?;
+        self.say(&format!("step_done p={p:.2} ({}, {:.0} ms)", a.backend, a.latency_ms));
+        Some(p)
+    }
+
+    // -------------------------------------------------------------------- run
+    /// Run a task. Held keys and buttons are released however it ends,
+    /// including a cancel (the future is dropped) or an error.
+    pub async fn run(&self, task: &str) -> RunResult {
+        let mut guard = ReleaseGuard { brain: self, armed: true };
+        let r = self.run_inner(task).await;
+        guard.armed = false;
+        r
+    }
+
+    fn release_and_report(&self) {
+        let released = self.executor.release_all();
+        if !released.is_empty() {
+            self.say(&format!("released held input: {}", describe_all(&released)));
+        }
+    }
+
+    async fn run_inner(&self, task: &str) -> RunResult {
+        self.st().task = task.to_string();
+        let start = self.clock.now();
+        if self.tasks.active().ok().flatten().is_none() {
+            let _ = self.tasks.add(task, true);
+        }
+        let Some(first) = self.ring.wait_first(5.0).await else {
+            let mut r = RunResult::new("error");
+            r.error = Some("no frames captured (Screen Recording permission?)".into());
+            return r;
+        };
+        let utterance = self.st().transcript.last().cloned().unwrap_or_else(|| task.to_string());
+        self.ground_target(&utterance, &first).await;
+        let mut result = RunResult::new("max_turns");
+        let mut turn = 0;
+        while turn < self.cfg.max_turns {
+            if self.killswitch.stopped() {
+                result.status = "stopped".into();
+                result.summary = self.killswitch.reason().unwrap_or_else(|| "stopped".into());
+                break;
+            }
+            if self.clock.now() - start > self.cfg.max_seconds {
+                result.status = "timeout".into();
+                break;
+            }
+            if self.is_interrupted() {
+                self.release_and_report();
+                self.say("interrupted: waiting for the user to be idle for 1.5 s");
+                while let Some(idle) = &self.user_idle {
+                    if idle() >= 1.5 || self.killswitch.stopped() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                self.interrupted.store(false, Ordering::SeqCst);
+                self.push_feedback("The user interrupted; re-check the screen before acting.");
+            }
+            turn += 1;
+            let overlap = self.st().turn_mutated
+                && self.cfg.early_done_threshold.is_some()
+                && self.decider.is_some()
+                && !self.cfg.dry_run;
+            {
+                let mut s = self.st();
+                s.turn_mutated = false;
+                s.inspected = false;
+                s.showed = false;
+            }
+            let turn_fut = self.turn(turn);
+            tokio::pin!(turn_fut);
+            let mut turn_out: Option<Result<(i64, bool)>> = None;
+            if overlap {
+                // Overlap: the planner starts on the same frame while step_done
+                // judges it; the planner's commands wait for the answer.
+                let _ = self.hold.send(true);
+                let early_fut = self.early_done();
+                tokio::pin!(early_fut);
+                let p = loop {
+                    tokio::select! {
+                        biased;
+                        p = &mut early_fut => break p,
+                        r = &mut turn_fut, if turn_out.is_none() => turn_out = Some(r),
+                    }
+                };
+                let threshold = self.cfg.early_done_threshold.unwrap_or(1.0);
+                if let Some(p) = p.filter(|p| *p >= threshold) {
+                    let _ = self.hold.send(false);
+                    self.log("early_done", J::obj().with("turn", turn).with("p", p));
+                    result.status = "done".into();
+                    result.verified_p = Some(p);
+                    result.summary =
+                        format!("verified complete by step_done (p={p:.2}) without another planner turn");
+                    turn -= 1; // that planner turn was abandoned before it acted
+                    break;
+                }
+                let _ = self.hold.send(false);
+            }
+            let out = match turn_out {
+                Some(r) => r,
+                None => turn_fut.await,
+            };
+            let (n, stopped) = match out {
+                Ok(v) => v,
+                Err(e) => {
+                    result.status = "error".into();
+                    result.error = Some(format!("{}: {}", e.kind, take_chars(&e.message, 300)));
+                    break;
+                }
+            };
+            result.commands += n;
+            if stopped && self.killswitch.stopped() {
+                result.status = "stopped".into();
+                result.summary = self.killswitch.reason().unwrap_or_else(|| "stopped".into());
+                break;
+            }
+            let (showed, inspected, done_summary, said) = {
+                let s = self.st();
+                (s.showed, s.inspected, s.done_summary.clone(), s.said.clone())
+            };
+            if self.cfg.guide && showed && (done_summary.is_some() || !inspected) {
+                // Answered (or nothing more to look at): the user acts next.
+                result.status = "done".into();
+                result.summary = done_summary.unwrap_or_else(|| {
+                    let s = last_n(&said, 2).join(" ");
+                    if s.is_empty() { "answered".into() } else { s }
+                });
+                break;
+            }
+            if let Some(summary) = done_summary {
+                let p = if self.cfg.verify_done { self.verify_done(&summary).await } else { None };
+                result.verified_p = p;
+                if self.cfg.verify_done && !self.cfg.dry_run && p.is_none() {
+                    // The action may have succeeded. A missing verdict is no reason to repeat it.
+                    result.status = "unverified".into();
+                    result.summary = summary;
+                    result.error = Some("model said done but step_done returned no verdict".into());
+                    break;
+                }
+                if let Some(p) = p.filter(|p| *p < self.cfg.done_threshold) {
+                    let th = py_float_repr(self.cfg.done_threshold);
+                    if !self.cfg.dry_run && turn < self.cfg.max_turns {
+                        self.say(&format!("not done yet: step_done p={p:.2} < {th}, continuing"));
+                        self.push_feedback(&format!(
+                            "Verifier thinks the task is not done yet (p={p:.2}). Check the screen and continue."
+                        ));
+                        self.st().done_summary = None;
+                        continue;
+                    }
+                    let why = if self.cfg.dry_run { "dry-run: the screen never changes" } else { "no turns left" };
+                    result.status = "unverified".into();
+                    result.summary = summary;
+                    result.error = Some(format!(
+                        "model said done but step_done p={p:.2} < {th} (the latest screenshot does not show the claimed effect; {why})"
+                    ));
+                    break;
+                }
+                result.status = "done".into();
+                result.summary = summary;
+                break;
+            }
+            // Let the screen react before the next observation.
+            self.settle().await;
+        }
+        result.turns = turn;
+        // Clocks still waiting for a screen change are not worth waiting for.
+        let watchers: Vec<JoinHandle<()>> = self.watchers.lock().unwrap().drain(..).collect();
+        for w in &watchers {
+            w.abort();
+        }
+        for w in watchers {
+            let _ = w.await;
+        }
+        self.release_and_report();
+        let timings: Vec<ActionTiming> = self.st().timings.iter().map(|t| t.lock().unwrap().clone()).collect();
+        for t in &timings {
+            self.log("timing", t.to_json());
+        }
+        self.log(
+            "run_done",
+            J::obj()
+                .with("status", result.status.as_str())
+                .with("summary", result.summary.as_str())
+                .with("turns", turn)
+                .with("commands", result.commands)
+                .with("error", result.error.clone()),
+        );
+        result.timings = timings;
+        result
+    }
+}
+
+/// Runs the lines a pointer returns through the gate, as `[point N]` steps.
+struct Lane<'a> {
+    brain: &'a Brain,
+    frame: Frame,
+    turn: i64,
+    index: i64,
+    sub_index: i64,
+    error: Option<Error>,
+}
+
+impl PointDispatch for Lane<'_> {
+    fn dispatch(&mut self, line: String) -> BoxFuture<'_, bool> {
+        Box::pin(async move {
+            let b = self.brain;
+            if b.stopped_or_interrupted() || self.error.is_some() {
+                return false;
+            }
+            let f = b.ring.newest().unwrap_or_else(|| self.frame.clone());
+            let sub = parse_line(&line, LineOpts::size(f.width as i64, f.height as i64));
+            let Some(Parsed::Command(sub)) = sub else { return false };
+            if sub.verb == "point" {
+                return false;
+            }
+            self.sub_index += 1;
+            let now = b.clock.now();
+            let mut t = ActionTiming::new(self.turn, self.index, format!("{line}  [point {}]", self.sub_index));
+            t.frame_t = Some(f.t);
+            t.request_t = Some(now);
+            t.headers_t = Some(now);
+            t.line_start_t = Some(now);
+            t.line_done_t = Some(now);
+            let t = Arc::new(Mutex::new(t));
+            b.say(&format!("  point -> {line}"));
+            if let Err(e) = b.dispatch(sub, t.clone(), f, None).await {
+                self.error = Some(e);
+                return false;
+            }
+            let last_is_t = b.st().timings.last().is_some_and(|l| Arc::ptr_eq(l, &t));
+            let t = t.lock().unwrap();
+            last_is_t && t.extra_str("verdict") != Some("deny") && t.extra.get("error").is_none()
+        })
+    }
+}
+
+pub fn timing_table(timings: &[ActionTiming]) -> String {
+    let cols = ["observation", "transport", "inference", "line", "dispatch", "app_response", "feedback", "total"];
+    let short = ["obs", "net", "inf", "line", "disp", "app", "fb", "total"];
+    let head = format!("{:>5}  {:<34}", "#", "command") + &short.iter().map(|s| format!("{s:>7}")).collect::<String>();
+    let mut rows = vec![head.clone(), "-".repeat(head.chars().count())];
+    for t in timings {
+        let c = t.clocks();
+        let cells: String = cols
+            .iter()
+            .map(|k| match c.get(k) {
+                None => format!("{:>7}", "-"),
+                Some(v) => format!("{:>7}", format!("{v:.0}")),
+            })
+            .collect();
+        let cmd = if t.command.chars().count() <= 34 {
+            t.command.clone()
+        } else {
+            format!("{}...", take_chars(&t.command, 31))
+        };
+        let idx = format!("{}.{:<3}", t.turn, t.index);
+        rows.push(format!("{idx}  {}{cells}", pad(&cmd, 34)));
+    }
+    rows.join("\n")
+}
+
+/// Left-align to `n` characters (Python `{:<n}` counts characters).
+fn pad(s: &str, n: usize) -> String {
+    let len = s.chars().count();
+    if len >= n { s.to_string() } else { format!("{s}{}", " ".repeat(n - len)) }
+}
