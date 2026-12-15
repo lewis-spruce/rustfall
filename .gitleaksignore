@@ -1,0 +1,5 @@
+# Fake keys in test fixtures (not real secrets).
+7476ff3b9b5c076af067d275422d2c44763ab182:brain/src/audio/tests.rs:generic-api-key:304
+d6665e6c7b823d65aecf63546c7839496bdb2772:brain/src/audio/tests.rs:generic-api-key:412
+d6665e6c7b823d65aecf63546c7839496bdb2772:brain/tests/server_mcp.rs:generic-api-key:77
+01e956169864e125995bb4dbe6bf96fa99434df5:brain/src/redact.rs:generic-api-key:173
