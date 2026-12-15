@@ -52,7 +52,9 @@ const RUSTFALL_ENVS: &[(&str, &str)] = &[
 /// A config file in the working directory can ride along with a cloned
 /// repo. It may not reroute API traffic or screen frames, pick which env
 /// vars are read as keys, weaken the safety check, or choose a program to
-/// run (codex_bin).
+/// run (codex_bin), turn off the ask-first prompts (confirmations) or replace
+/// the capture exclusions (exclude_bundle_ids). It may not move logs or the task store either
+/// (runs_dir, log_sessions, data_dir): they hold prompts and typed text.
 pub const CWD_CONFIG_UNTRUSTED: &[&str] = &[
     "base_urls",
     "keys",
@@ -65,6 +67,11 @@ pub const CWD_CONFIG_UNTRUSTED: &[&str] = &[
     "dexter_url",
     "dexter_allow_cleartext",
     "codex_bin",
+    "confirmations",
+    "exclude_bundle_ids",
+    "runs_dir",
+    "log_sessions",
+    "data_dir",
 ];
 
 fn is_loopback_host(host: &str) -> bool {
@@ -521,8 +528,8 @@ fn untrusted(data: toml::Table, warn: &mut dyn FnMut(String)) -> toml::Table {
         data.keys().filter(|k| CWD_CONFIG_UNTRUSTED.contains(&k.replace('-', "_").as_str())).cloned().collect();
     if !dropped.is_empty() {
         warn(format!(
-            "warning: ignoring {} from ./rustfall.toml (a working-directory config may not change keys, endpoints \
-             or safety checks; use the user config or --config)",
+            "warning: ignoring {} from ./rustfall.toml (a working-directory config may not change keys, endpoints, \
+             safety checks, capture exclusions or storage; use the user config or --config)",
             dropped.join(", ")
         ));
     }
@@ -733,6 +740,24 @@ mod tests {
         assert_eq!(cfg.max_turns, 2);
         assert_eq!(cfg.decider, "openai:gpt-6-luna");
         assert_eq!(cfg.base_urls["openai"], "https://api.openai.com/v1");
+    }
+
+    #[test]
+    fn cwd_config_cannot_move_logs_or_loosen_safety() {
+        let d = tmpdir("cwdstore");
+        let p = d.join("rustfall.toml");
+        std::fs::write(&p, "runs_dir = \"/synced/runs\"\nlog_sessions = true\ndata_dir = \"/synced/data\"\nconfirmations = false\nexclude_bundle_ids = [\"x\"]\nmax_turns = 2\n")
+            .unwrap();
+        let env = MapEnv::new(&[]).arc();
+        let base = load_config_env(None, &Overrides::default(), env.clone(), Some(vec![])).unwrap();
+        let cfg = load_config_env(None, &Overrides::default(), env, Some(vec![(p, true)])).unwrap();
+        assert_eq!(cfg.max_turns, 2);
+        assert_eq!(cfg.runs_dir, base.runs_dir);
+        assert_eq!(cfg.log_sessions, base.log_sessions);
+        assert!(!cfg.log_sessions);
+        assert_eq!(cfg.data_dir, base.data_dir);
+        assert!(cfg.confirmations);
+        assert_eq!(cfg.exclude_bundle_ids, base.exclude_bundle_ids);
     }
 
     #[test]

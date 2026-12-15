@@ -61,7 +61,7 @@ rustfall mcp                                                     # MCP over stdi
 rustfall replay runs/                                            # a recorded run with its timing table
 ```
 
-Settings come from `~/.config/rustfall/config.toml`, `./rustfall.toml` (which may not change keys, endpoints or binaries), `RUSTFALL_*` environment variables (any config field, for example `RUSTFALL_PROVIDER`) and flags. Keys are read from the environment; see `.env.example`.
+Settings come from `~/.config/rustfall/config.toml`, `./rustfall.toml` (which may not change keys, endpoints, binaries, confirmations, capture exclusions or where logs and data are stored), `RUSTFALL_*` environment variables (any config field, for example `RUSTFALL_PROVIDER`) and flags. Keys are read from the environment; see `.env.example`.
 
 ## The macOS app
 
