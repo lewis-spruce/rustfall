@@ -1,0 +1,35 @@
+[T] rustfall 0.1.0 | mode=dry-run (nothing is injected) | session SESSION
+[T] provider=fake:demo decider=local
+[T] capture: screencapturekit display D WxH pt @Sx, <= 1280 px, 4 fps max, change-gated
+[T] input tap on: Esc twice within 1 s stops everything
+[T] task: show me a dry run
+[T] turn 1: frame #1 age N ms, WxH, N KB -> fake:demo
+[T] cmd 1.1  say "This is a dry run. I plan every click and key, and post nothing."
+[T] cmd 1.2  move 640 360
+[T] cmd 1.3  click 640 360
+[T] cmd 1.4  type "hello from rustfall"
+[T] cmd 1.5  done "dry run finished, nothing was sent to your apps"
+[T] say: "This is a dry run. I plan every click and key, and post nothing."
+[T]   gate: allow | obs=N net=N inf=N line=N disp=N app=- fb=- total=N ms
+[T]   would post: mouse_move(X,Y)
+[T]   gate: allow | obs=N net=N inf=N line=N disp=N app=- fb=- total=N ms
+[T]   would post: mouse_move(X,Y) mouse_down(X,Y) left mouse_up(X,Y) left
+[T]   gate: allow risk=0.00 (local, N ms) | obs=N net=N inf=N line=N disp=N app=- fb=- total=N ms
+[T]   would post: unicode('hello from rustfall')
+[T]   gate: allow risk=0.00 (local, N ms) | obs=N net=N inf=N line=N disp=N app=- fb=- total=N ms
+[T]   gate: allow | obs=N net=N inf=N line=N disp=N app=- fb=- total=N ms
+[T] step_done p=0.50 (local, N ms)
+[T] result: done after 1 turn(s), 5 command(s): dry run finished, nothing was sent to your apps
+
+Per-action clocks (ms): obs=observation net=transport inf=inference line=writing the line disp=dispatch app=app response fb=feedback
+    #  command                               obs    net    inf   line   disp    app     fb  total
+-------------------------------------------------------------------------------------------------
+1.1    say "This is a dry run. I p TIMINGS
+1.2    move 640 360                TIMINGS
+1.3    click 640 360               TIMINGS
+1.4    type "hello from rustfall"  TIMINGS
+1.5    done "dry run finished, not TIMINGS
+
+capture: N grabs, N kept by change gate, TIMINGS
+log: LOG
+exit 0
