@@ -99,7 +99,7 @@ fn grid_without_frame_size_is_refused() {
     for (w, h) in [(None, Some(576)), (Some(872), None), (None, None), (Some(0), Some(576)), (Some(872), Some(0))] {
         let e = LineParser::new(w, h, NORM1000, None).err().expect("refused");
         assert!(e.message.contains("width and height"), "{}", e.message);
-        let e = parse_all("click 414 384\n", w, h, NORM1000, None).err().expect("refused");
+        let e = parse_all("click 414 384\n", w, h, NORM1000, None).expect_err("refused");
         assert!(e.message.contains("width and height"), "{}", e.message);
     }
 }

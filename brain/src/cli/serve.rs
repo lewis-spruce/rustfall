@@ -127,15 +127,14 @@ fn port_in_use(port: u16, io: &mut Io) -> i32 {
 pub fn cmd_serve(a: &ServeArgs, io: &mut Io) -> Result<i32, ConfigError> {
     if a.test_brain {
         // Hermetic, like clients/scripts/fake_brain.py: no config file, no overrides.
-        let mut cfg = Config {
+        let defaults = Config::default();
+        let cfg = Config {
             provider: a.provider.clone().unwrap_or_else(|| "fake:demo".into()),
             decider: "fake".into(),
             stt: "fake:search".into(),
-            ..Config::default()
+            data_dir: a.data_dir.clone().unwrap_or(defaults.data_dir.clone()),
+            ..defaults
         };
-        if let Some(d) = &a.data_dir {
-            cfg.data_dir = d.clone();
-        }
         let rt = runtime().map_err(|e| ConfigError(e.to_string()))?;
         return Ok(rt.block_on(test_brain(cfg, io)));
     }
