@@ -1,0 +1,1214 @@
+//! The app: status item and popover, windows, the overlay, push to talk, the
+//! brain and the session. One `App` lives on the main thread; AppKit
+//! callbacks and the 60 Hz timer reach it through [`with`].
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ptr::NonNull;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, Bool, NSObject, ProtocolObject};
+use objc2::{MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSBezierPath, NSColor, NSImage,
+    NSMenu, NSMenuItem, NSPasteboard, NSPasteboardTypeString, NSPopover, NSPopoverBehavior, NSStatusBar, NSStatusItem,
+    NSViewController, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
+};
+use objc2_foundation::{
+    MainThreadMarker, NSBundle, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString, NSTimer, NSURL,
+    ns_string,
+};
+use objc2_web_kit::WKWebView;
+use serde_json::{Value, json};
+
+use freefall_client_core::protocol::Mode;
+use freefall_client_core::transport::WsTransport;
+use freefall_client_core::ui::{GuideKind, UiEvent};
+use freefall_macos::audio::MicStreamer;
+use freefall_macos::brain_launch;
+use freefall_macos::brain_process::{BrainProcess, Outcome};
+use freefall_macos::keychain::KeychainStore;
+use freefall_macos::permissions::{self, MicStatus, Permission};
+use freefall_macos::session::{self, SessionEvent, SessionHandle, SessionOptions};
+use freefall_macos::speech::{self, SpeechEngine, SpeechSettings};
+use freefall_macos::takeover::PointerTolerance;
+
+use super::hotkey::{self, Hotkey};
+use super::overlay::{self, Overlay};
+use super::web;
+use crate::model::buddy::{Buddy, Mark, Out, State};
+use crate::model::history::{self, History};
+use crate::model::settings::{self, Settings, Store};
+use crate::model::{TALK_SHORTCUT, VERSION, disclosure};
+
+/// How the app was launched.
+#[derive(Debug, Clone, Default)]
+pub struct Launch {
+    /// `--demo`: in-memory settings and history, a throwaway Keychain
+    /// service, the Demo model and Dry-run. For trying the app safely.
+    pub demo: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Status {
+    Off,
+    Connecting,
+    Connected,
+    Unreachable(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Demo {
+    Idle,
+    Running,
+    Done { planned: usize, said: String },
+    Failed(String),
+}
+
+enum BrainMsg {
+    Ensured(u64, Outcome),
+    Restarted,
+}
+
+pub struct App {
+    mtm: MainThreadMarker,
+    launch: Launch,
+    store: Store,
+    history_path: Option<std::path::PathBuf>,
+    keychain: KeychainStore,
+    pub settings: Settings,
+    history: History,
+    buddy: overlay::Shared,
+    overlay: Overlay,
+    status_item: Option<Retained<NSStatusItem>>,
+    icons: Vec<Retained<NSImage>>,
+    popover: Retained<NSPopover>,
+    popover_web: Option<Retained<WKWebView>>,
+    windows: HashMap<String, (Retained<NSWindow>, Retained<WKWebView>)>,
+    rendered: HashMap<String, String>,
+    status: Status,
+    brain_note: Option<String>,
+    session: Option<SessionHandle>,
+    pending: Vec<String>,
+    brain: Arc<Mutex<BrainProcess>>,
+    brain_tx: Sender<BrainMsg>,
+    brain_rx: Receiver<BrainMsg>,
+    attempt: u64,
+    listening: bool,
+    mic: Option<MicStreamer>,
+    mic_rx: Option<Receiver<Vec<u8>>>,
+    level: Arc<AtomicU64>,
+    speech: Option<Box<dyn SpeechEngine>>,
+    started: HashMap<String, Instant>,
+    demo: Demo,
+    demo_task: Option<String>,
+    demo_said: String,
+    forced_dry_run: bool,
+    key_failed: bool,
+    hotkey: Option<Hotkey>,
+    ticks: u64,
+    dirty: bool,
+    quit: bool,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+/// Run `f` on the app, unless it is not there or already borrowed (a
+/// re-entrant AppKit callback): then nothing happens.
+pub fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|a| a.try_borrow_mut().ok()?.as_mut().map(f))
+}
+
+pub fn mode_parse(s: &str) -> Mode {
+    Mode::parse(s).unwrap_or(Mode::DryRun)
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements; no Drop.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    pub struct Delegate;
+
+    unsafe impl NSObjectProtocol for Delegate {}
+
+    unsafe impl NSApplicationDelegate for Delegate {
+        #[unsafe(method(applicationDidFinishLaunching:))]
+        fn did_finish(&self, _n: &NSNotification) {
+            with(|a| a.launched(self));
+        }
+
+        #[unsafe(method(applicationWillTerminate:))]
+        fn will_terminate(&self, _n: &NSNotification) {
+            with(|a| a.shutdown());
+        }
+    }
+
+    impl Delegate {
+        #[unsafe(method(togglePopover:))]
+        fn toggle_popover(&self, _sender: Option<&AnyObject>) {
+            with(|a| a.toggle_popover());
+        }
+    }
+);
+
+impl Delegate {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        // SAFETY: NSObject's init.
+        unsafe { msg_send![Self::alloc(mtm), init] }
+    }
+}
+
+/// Make `app` the one [`with`] reaches.
+pub fn install(app: App) {
+    APP.with(|a| *a.borrow_mut() = Some(app));
+}
+
+/// Start the menu-bar app and run until quit.
+pub fn run(launch: Launch) {
+    let mtm = MainThreadMarker::new().expect("the app runs on the main thread");
+    let _ = freefall_macos::keyboard_layout::warm_up();
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    install(App::new(mtm, launch));
+    let delegate = Delegate::new(mtm);
+    app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    app.run();
+}
+
+impl App {
+    pub fn new(mtm: MainThreadMarker, launch: Launch) -> App {
+        let (store, history_path, keychain) = if launch.demo {
+            (Store::Memory, None, KeychainStore::new("ai.freefall.app.demo"))
+        } else {
+            (Store::default_file(), Some(settings::support_dir().join("app-history.json")), KeychainStore::default())
+        };
+        let settings = store.load();
+        let history = History { tasks: history_path.as_deref().and_then(settings::read_json).unwrap_or_default() };
+        let mut b = Buddy::new(overlay::pointer(mtm));
+        b.visible = settings.show_buddy;
+        b.follow_pointer = settings.follow_cursor;
+        let buddy = Rc::new(RefCell::new(b));
+        let mut brain = BrainProcess::new();
+        brain.bundle_path = NSBundle::mainBundle().bundlePath().to_string();
+        let (brain_tx, brain_rx) = channel();
+        let popover = NSPopover::new(mtm);
+        App {
+            mtm,
+            launch,
+            store,
+            history_path,
+            keychain,
+            settings,
+            history,
+            overlay: Overlay::new(buddy.clone()),
+            buddy,
+            status_item: None,
+            icons: Vec::new(),
+            popover,
+            popover_web: None,
+            windows: HashMap::new(),
+            rendered: HashMap::new(),
+            status: Status::Off,
+            brain_note: None,
+            session: None,
+            pending: Vec::new(),
+            brain: Arc::new(Mutex::new(brain)),
+            brain_tx,
+            brain_rx,
+            attempt: 0,
+            listening: false,
+            mic: None,
+            mic_rx: None,
+            level: Arc::new(AtomicU64::new(0)),
+            speech: None,
+            started: HashMap::new(),
+            demo: Demo::Idle,
+            demo_task: None,
+            demo_said: String::new(),
+            forced_dry_run: false,
+            key_failed: false,
+            hotkey: None,
+            ticks: 0,
+            dirty: true,
+            quit: false,
+        }
+    }
+
+    fn launched(&mut self, delegate: &Delegate) {
+        let mtm = self.mtm;
+        install_menu(mtm);
+        self.icons = vec![status_icon(false), status_icon(true)];
+        let item = NSStatusBar::systemStatusBar().statusItemWithLength(-2.0);
+        if let Some(b) = item.button(mtm) {
+            b.setImage(Some(&self.icons[0]));
+            // SAFETY: the delegate lives for the whole run.
+            unsafe {
+                b.setTarget(Some(delegate));
+                b.setAction(Some(sel!(togglePopover:)));
+            }
+            b.setToolTip(Some(&NSString::from_str(&format!("Freefall: hold {TALK_SHORTCUT} to talk"))));
+        }
+        self.status_item = Some(item);
+        self.popover.setBehavior(NSPopoverBehavior::Transient);
+        let web = web::make(mtm, "popover", (360.0, 560.0), on_action);
+        let vc = NSViewController::new(mtm);
+        vc.setView(&web);
+        self.popover.setContentViewController(Some(&vc));
+        self.popover.setContentSize(NSSize::new(360.0, 560.0));
+        self.popover_web = Some(web);
+        self.overlay.show(mtm);
+        self.overlay.set_visible_to_capture(self.settings.let_model_see_freefall);
+        self.speech = speech::make(&self.speech_settings());
+        self.hotkey = Hotkey::install(hotkey::SPACE, hotkey::CONTROL, |down| {
+            with(|a| if down { a.start_listening() } else { a.stop_listening() });
+        });
+        // 60 Hz: the overlay, session events, the brain and the web views.
+        let block = RcBlock::new(|_t: NonNull<NSTimer>| {
+            let quit = with(|a| {
+                a.tick();
+                a.quit
+            });
+            if quit == Some(true) {
+                NSApplication::sharedApplication(MainThreadMarker::new().unwrap()).terminate(None);
+            }
+        });
+        // SAFETY: a repeating timer on the main run loop; the block owns no borrows.
+        let _ = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 60.0, true, &block) };
+        if !self.settings.onboarded {
+            self.show("onboarding");
+        } else if !self.launch.demo {
+            self.connect();
+        }
+    }
+
+    fn shutdown(&mut self) {
+        if let Some(s) = self.session.take() {
+            s.close();
+        }
+        if let Some(m) = &mut self.mic {
+            m.stop();
+        }
+        if let Ok(mut b) = self.brain.lock() {
+            b.stop(); // only stops a brain this app started
+        }
+    }
+
+    fn speech_settings(&self) -> SpeechSettings {
+        SpeechSettings { enabled: self.settings.voice_on, rate: self.settings.voice_rate, ..Default::default() }
+    }
+
+    fn save(&mut self) {
+        self.store.save(&self.settings);
+        self.dirty = true;
+    }
+
+    fn save_history(&self) {
+        if let Some(p) = &self.history_path {
+            settings::write_json(p, &self.history.tasks);
+        }
+    }
+
+    // ------------------------------------------------------------ windows
+
+    fn toggle_popover(&mut self) {
+        let Some(b) = self.status_item.as_ref().and_then(|i| i.button(self.mtm)) else {
+            return;
+        };
+        if self.popover.isShown() {
+            self.popover.close();
+        } else {
+            self.dirty = true;
+            self.popover.showRelativeToRect_ofView_preferredEdge(b.bounds(), &b, NSRectEdge::MinY);
+        }
+    }
+
+    fn show(&mut self, name: &str) {
+        self.popover.close();
+        let app = NSApplication::sharedApplication(self.mtm);
+        if let Some((w, _)) = self.windows.get(name) {
+            w.makeKeyAndOrderFront(None);
+            #[allow(deprecated)]
+            app.activateIgnoringOtherApps(true);
+            return;
+        }
+        let (size, title) = match name {
+            "onboarding" => ((540.0, 470.0), "Freefall"),
+            "settings" => ((700.0, 520.0), "Settings"),
+            "history" => ((780.0, 520.0), "History"),
+            _ => ((480.0, 260.0), "What Freefall sends"),
+        };
+        let w = make_window(self.mtm, size, title);
+        let web = web::make(self.mtm, name, size, on_action);
+        w.setContentView(Some(&web));
+        w.center();
+        w.makeKeyAndOrderFront(None);
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
+        self.rendered.remove(name);
+        self.dirty = true;
+        self.windows.insert(name.into(), (w, web));
+    }
+
+    fn close(&mut self, name: &str) {
+        if let Some((w, _)) = self.windows.remove(name) {
+            w.close();
+        }
+        self.rendered.remove(name);
+    }
+
+    // ------------------------------------------------------------ session
+
+    fn recipients(&self) -> Vec<String> {
+        disclosure::recipients(&self.settings.provider, None, self.keychain.has("OPENAI_API_KEY"))
+    }
+
+    fn accepted(&self) -> bool {
+        disclosure::covers(self.settings.accepted_recipients.as_deref(), &self.recipients())
+    }
+
+    fn mode(&self) -> Mode {
+        if self.forced_dry_run {
+            return Mode::DryRun;
+        }
+        brain_launch::effective_mode(mode_parse(&self.settings.mode), &self.settings.provider, self.settings.drive_consent)
+    }
+
+    fn close_session(&mut self) {
+        if let Some(s) = self.session.take() {
+            s.close();
+        }
+        self.status = Status::Off;
+        self.dirty = true;
+    }
+
+    /// Start the local brain if needed (and allowed), then open the session.
+    pub fn connect(&mut self) {
+        self.attempt += 1;
+        self.close_session();
+        // Nothing is captured or sent before the user accepted the disclosure.
+        if !self.accepted() {
+            if !self.windows.contains_key("onboarding") {
+                self.show("disclosure");
+            }
+            return;
+        }
+        let Some(url) = brain_launch::session_url(&self.settings.brain_url) else {
+            let why = "Enter a valid ws:// or wss:// address in Settings > Brain.".to_string();
+            self.fail(why);
+            return;
+        };
+        self.status = Status::Connecting;
+        if !self.settings.auto_start_brain || brain_launch::local_endpoint(&url).is_none() {
+            self.open_session(&url);
+            return;
+        }
+        self.brain_note = Some("Starting the brain".into());
+        let spec = brain_launch::spec(&self.settings.provider, &self.settings.model);
+        let accounts = brain_launch::brain_key_accounts(&self.settings.provider, &self.settings.live_provider);
+        let brain = self.brain.clone();
+        let tx = self.brain_tx.clone();
+        let attempt = self.attempt;
+        let service = self.launch.demo;
+        std::thread::spawn(move || {
+            let keys = if service { KeychainStore::new("ai.freefall.app.demo") } else { KeychainStore::default() };
+            let outcome = match brain.lock() {
+                Ok(mut b) => b.ensure(&url, &spec, || keys.keys(&accounts)),
+                Err(_) => Outcome::Failed("The brain process is unavailable.".into()),
+            };
+            let _ = tx.send(BrainMsg::Ensured(attempt, outcome));
+        });
+    }
+
+    fn fail(&mut self, why: String) {
+        self.brain_note = Some(why.clone());
+        self.status = Status::Unreachable(why.clone());
+        self.pending.clear();
+        if self.demo == Demo::Running {
+            self.demo = Demo::Failed(why);
+            self.forced_dry_run = false;
+        }
+        self.dirty = true;
+    }
+
+    fn open_session(&mut self, url: &str) {
+        let mode = self.mode();
+        let s = &self.settings;
+        let opts = SessionOptions {
+            brain_url: url.into(),
+            mode,
+            scope: freefall_macos::full_screen(),
+            drive_consent: s.drive_consent,
+            confirmations: s.confirm_risky,
+            ui_confirms: true,
+            tolerance: PointerTolerance::parse(&s.pointer_tolerance).unwrap_or_default(),
+            listen: true,
+            speak_live: true,
+            ..Default::default()
+        };
+        self.overlay.set_visible_to_capture(s.let_model_see_freefall);
+        self.status = Status::Connecting;
+        self.session = Some(session::start(
+            freefall_macos::CLIENT_NAME,
+            opts,
+            |u| WsTransport::connect(u, Duration::from_secs(5)),
+            move || freefall_macos::real_backends(mode, None),
+        ));
+    }
+
+    /// A key or the model changed: restart the brain we started.
+    fn brain_settings_changed(&mut self) {
+        let had = self.session.is_some();
+        self.close_session();
+        let brain = self.brain.clone();
+        let tx = self.brain_tx.clone();
+        std::thread::spawn(move || {
+            if let Ok(mut b) = brain.lock() {
+                b.stop();
+            }
+            if had {
+                let _ = tx.send(BrainMsg::Restarted);
+            }
+        });
+    }
+
+    pub fn ask(&mut self, text: &str) {
+        let t = text.trim();
+        if t.is_empty() {
+            return;
+        }
+        match &self.session {
+            Some(s) if self.status == Status::Connected => s.send_text(t),
+            _ => {
+                // Sent once the session is up (the brain may take a few seconds).
+                self.pending.push(t.into());
+                if self.status != Status::Connecting {
+                    self.connect();
+                }
+            }
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.pending.clear();
+        if let Some(s) = &self.session {
+            s.stop();
+        }
+    }
+
+    fn run_demo(&mut self, instant: bool) {
+        let p = brain_launch::provider(&self.settings.provider);
+        if !instant
+            && let Some(account) = p.key_account
+            && !self.keychain.has(account)
+        {
+            self.demo = Demo::Failed(format!(
+                "{} needs a key. Paste it in Settings > Models, or go back and pick the Demo model.",
+                p.name
+            ));
+            return;
+        }
+        self.demo = Demo::Running;
+        self.demo_task = None;
+        self.demo_said.clear();
+        self.forced_dry_run = true;
+        self.pending = vec![if instant {
+            "scroll down".into()
+        } else {
+            "Find the most obvious button on screen and say what it does. Dry run: do not change anything.".into()
+        }];
+        self.connect();
+    }
+
+    // ------------------------------------------------------------ voice
+
+    fn start_listening(&mut self) {
+        if let Some(s) = &self.speech {
+            s.stop(); // the talk shortcut silences Freefall at once
+        }
+        if self.listening {
+            return;
+        }
+        if !self.accepted() {
+            self.show("disclosure");
+            return;
+        }
+        if self.session.is_none() {
+            self.connect();
+        }
+        let (tx, rx) = channel();
+        let level = self.level.clone();
+        let mut mic = MicStreamer::new(
+            move |c| {
+                let _ = tx.send(c);
+            },
+            move |l| level.store(l.to_bits(), Ordering::Relaxed),
+        );
+        match mic.start() {
+            Ok(()) => {
+                self.mic = Some(mic);
+                self.mic_rx = Some(rx);
+                self.listening = true;
+                self.buddy.borrow_mut().set(State::Listening, None);
+            }
+            Err(_) => self.buddy.borrow_mut().error("Microphone unavailable"),
+        }
+        self.dirty = true;
+    }
+
+    fn stop_listening(&mut self) {
+        if !self.listening {
+            return;
+        }
+        if let Some(mut m) = self.mic.take() {
+            m.stop();
+        }
+        self.forward_mic();
+        self.mic_rx = None;
+        self.listening = false;
+        if let Some(s) = &self.session {
+            s.end_audio();
+        }
+        self.buddy.borrow_mut().set(State::Thinking, None);
+        self.dirty = true;
+    }
+
+    fn forward_mic(&mut self) {
+        if let (Some(rx), Some(s)) = (&self.mic_rx, &self.session) {
+            for c in rx.try_iter() {
+                s.send_audio(c);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ the tick
+
+    fn tick(&mut self) {
+        self.ticks += 1;
+        let t = Instant::now();
+        let now = self.ticks as f64 / 60.0;
+        let _ = t;
+        // Brain.
+        while let Ok(m) = self.brain_rx.try_recv() {
+            match m {
+                BrainMsg::Ensured(a, _) if a != self.attempt => {}
+                BrainMsg::Ensured(_, Outcome::Failed(why)) => self.fail(why),
+                BrainMsg::Ensured(_, ok) => {
+                    self.brain_note = (ok == Outcome::AlreadyRunning)
+                        .then(|| "Using a brain that is already running at this address.".to_string());
+                    if let Some(url) = brain_launch::session_url(&self.settings.brain_url) {
+                        self.open_session(&url);
+                    }
+                }
+                BrainMsg::Restarted => self.connect(),
+            }
+        }
+        self.forward_mic();
+        // Session events.
+        let events: Vec<SessionEvent> = self.session.as_ref().map(|s| s.events.try_iter().collect()).unwrap_or_default();
+        for e in events {
+            self.on_event(e);
+        }
+        // Overlay.
+        let pointer = overlay::pointer(self.mtm);
+        let outs = {
+            let mut b = self.buddy.borrow_mut();
+            b.mic_level = f64::from_bits(self.level.load(Ordering::Relaxed));
+            b.advance(pointer, now)
+        };
+        for o in outs {
+            match o {
+                Out::Confirm { id, approved } => {
+                    if let Some(s) = &self.session {
+                        s.confirm(&id, approved);
+                    }
+                }
+                Out::Stop => self.stop(),
+            }
+        }
+        self.overlay.refresh(pointer);
+        // Status icon and web views (4 Hz, or at once after a change).
+        if self.dirty || self.ticks % 15 == 0 {
+            self.dirty = false;
+            let running = self.buddy.borrow().state != State::Idle;
+            if let Some(b) = self.status_item.as_ref().and_then(|i| i.button(self.mtm)) {
+                b.setImage(Some(&self.icons[running as usize]));
+            }
+            self.render_all();
+        }
+    }
+
+    fn on_event(&mut self, e: SessionEvent) {
+        self.dirty = true;
+        match e {
+            SessionEvent::Started { .. } => {
+                self.status = Status::Connected;
+                self.brain_note = None;
+                if let Some(s) = &self.session {
+                    for t in self.pending.drain(..) {
+                        s.send_text(&t);
+                    }
+                }
+            }
+            SessionEvent::Say(s) => {
+                self.buddy.borrow_mut().say(&s);
+                if let Some(sp) = &self.speech {
+                    sp.speak(&s);
+                }
+                self.demo_said = s;
+            }
+            SessionEvent::Show(UiEvent::Label(l)) => {
+                self.buddy.borrow_mut().set_label(&l.label, l.detail.as_deref());
+            }
+            SessionEvent::Show(UiEvent::Task(t)) => {
+                let id = t.task_id.as_str().map(String::from).unwrap_or_else(|| t.task_id.to_string());
+                let mode = self.mode().as_str();
+                self.history.task(&id, &t.state, &t.title, mode, history::now());
+                self.save_history();
+                self.demo_progress(&id, &t.state);
+            }
+            SessionEvent::Show(UiEvent::Command { cmd_id, line, at }) => {
+                self.history.command(&cmd_id, &line);
+                self.started.insert(cmd_id, Instant::now());
+                if let Some(p) = at {
+                    self.buddy.borrow_mut().fly(p); // show where it acts
+                }
+            }
+            SessionEvent::Show(UiEvent::Guide(m)) => {
+                let mut b = self.buddy.borrow_mut();
+                if m.kind == GuideKind::Clear {
+                    b.clear_marks();
+                } else {
+                    let rect = m.rect.unwrap_or([0.0; 4]);
+                    let at = m.point.unwrap_or((rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0));
+                    let kind = match m.kind {
+                        GuideKind::Circle => "circle",
+                        GuideKind::Arrow => "arrow",
+                        GuideKind::Highlight => "highlight",
+                        _ => "point",
+                    };
+                    let until = b.time + crate::model::buddy::GUIDE_SECONDS;
+                    b.point(at, Some(Mark { kind, rect, label: m.label, until }));
+                }
+            }
+            SessionEvent::Show(UiEvent::Transcript(t)) => {
+                let mut b = self.buddy.borrow_mut();
+                if t.role == "user" {
+                    b.transcript(&t.text);
+                } else {
+                    b.say(&t.text);
+                }
+            }
+            SessionEvent::Show(UiEvent::Escape) => {
+                self.buddy.borrow_mut().clear_marks();
+                if let Some(s) = &self.speech {
+                    s.stop();
+                }
+            }
+            SessionEvent::Result(r) => {
+                let ms = self.started.remove(&r.cmd_id).map(|t| t.elapsed().as_secs_f64() * 1000.0);
+                self.history.result(&r.cmd_id, r.ok, ms);
+            }
+            SessionEvent::Paused => self.buddy.borrow_mut().set(State::Paused, None),
+            SessionEvent::Stopped { .. } => {
+                self.buddy.borrow_mut().set(State::Idle, Some(String::new()));
+                self.history.stop_active(history::now());
+                self.save_history();
+            }
+            SessionEvent::Confirm(r) => {
+                let secs = if r.countdown_s > 0.0 { r.countdown_s } else { self.settings.countdown as f64 };
+                self.buddy.borrow_mut().request_confirm(&r.confirm_id, &r.summary, secs);
+            }
+            SessionEvent::Note(n) => eprintln!("freefall: {n}"),
+            SessionEvent::Error(e) => self.fail(e),
+            SessionEvent::Ended => {
+                self.session = None;
+                if self.status == Status::Connected || self.status == Status::Connecting {
+                    self.status = Status::Off;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn demo_progress(&mut self, id: &str, state: &str) {
+        if self.demo != Demo::Running {
+            return;
+        }
+        let task = self.demo_task.get_or_insert_with(|| id.to_string()).clone();
+        if task != id || !matches!(state, "done" | "stopped") {
+            return;
+        }
+        let planned = self.history.tasks.iter().find(|t| t.id == id).map_or(0, |t| t.steps.len());
+        self.demo = if state == "done" {
+            Demo::Done { planned, said: self.demo_said.clone() }
+        } else {
+            Demo::Failed("The dry run stopped before it finished.".into())
+        };
+        self.forced_dry_run = false;
+        self.close_session(); // the next request uses the mode the user picked
+    }
+
+    // ------------------------------------------------------------ web UI
+
+    pub fn state_json(&self) -> Value {
+        let s = &self.settings;
+        let now = history::now();
+        let (status, color) = match &self.status {
+            Status::Off => ("Not connected".to_string(), "ink3"),
+            Status::Connecting => ("Connecting".to_string(), "hold"),
+            Status::Unreachable(_) => ("Not reachable".to_string(), "cutaway"),
+            Status::Connected => {
+                let b = self.buddy.borrow();
+                if b.state == State::Idle { ("Ready".to_string(), "landed") } else { (b.state.word().to_string(), "canopy") }
+            }
+        };
+        let p = brain_launch::provider(&s.provider);
+        let perms = permissions::status();
+        let task = |t: &history::TaskRecord| {
+            json!({
+                "id": t.id, "title": t.title, "state": t.state, "mode": t.mode,
+                "started": t.started, "duration": t.duration(now),
+                "durationText": history::format_duration(t.duration(now)),
+                "steps": t.steps,
+            })
+        };
+        let recipients = self.recipients();
+        let demo = match &self.demo {
+            Demo::Idle => json!({"state": "idle"}),
+            Demo::Running => json!({"state": "running"}),
+            Demo::Done { planned, said } => {
+                json!({"state": "done", "planned": planned, "said": said})
+            }
+            Demo::Failed(w) => json!({"state": "failed", "why": w}),
+        };
+        json!({
+            "settings": s,
+            "status": status, "statusColor": color,
+            "connected": self.status == Status::Connected,
+            "unreachable": matches!(self.status, Status::Unreachable(_)),
+            "brainNote": self.brain_note,
+            "sending": disclosure::indicator(&recipients, self.buddy.borrow().state != State::Idle || self.listening),
+            "disclosure": disclosure::first_run(&recipients),
+            "listening": self.listening,
+            "scripted": p.scripted(),
+            "current": self.history.current().map(task),
+            "tasks": self.history.tasks.iter().map(task).collect::<Vec<_>>(),
+            "providers": brain_launch::PROVIDERS.iter().map(|p| json!({
+                "name": p.name, "account": p.key_account, "model": p.default_model, "hint": p.key_hint,
+            })).collect::<Vec<_>>(),
+            "keys": brain_launch::key_accounts().iter().map(|a| json!({"account": a, "saved": self.keychain.has(a)})).collect::<Vec<_>>(),
+            "keyFailed": self.key_failed,
+            "perms": {
+                "screen": perms.screen_recording,
+                "accessibility": perms.accessibility,
+                "input": perms.listen_events,
+                "microphone": match perms.microphone {
+                    MicStatus::Authorized => "authorized",
+                    MicStatus::Denied => "denied",
+                    MicStatus::Restricted => "restricted",
+                    MicStatus::NotDetermined => "notDetermined",
+                },
+            },
+            "demo": demo,
+            "spec": brain_launch::spec(&s.provider, &s.model),
+            "tolerances": PointerTolerance::ALL.iter().map(|t| json!({"id": t.as_str(), "title": t.title(), "note": t.note()})).collect::<Vec<_>>(),
+            "talk": TALK_SHORTCUT,
+            "version": VERSION,
+        })
+    }
+
+    fn render_all(&mut self) {
+        let json = self.state_json().to_string();
+        let mut views: Vec<(String, Retained<WKWebView>)> =
+            self.windows.iter().map(|(k, (_, w))| (k.clone(), w.clone())).collect();
+        if self.popover.isShown()
+            && let Some(w) = &self.popover_web
+        {
+            views.push(("popover".into(), w.clone()));
+        }
+        for (name, w) in views {
+            if self.rendered.get(&name) != Some(&json) {
+                web::render(&w, &json);
+                self.rendered.insert(name, json.clone());
+            }
+        }
+    }
+
+    /// An action from a web view (a JSON object with an `action`).
+    pub fn action(&mut self, view: &str, msg: &Value) {
+        self.dirty = true;
+        let str_ = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        match msg.get("action").and_then(Value::as_str).unwrap_or("") {
+            "ready" => {
+                self.rendered.remove(view);
+            }
+            "size" => {
+                if view == "popover"
+                    && let Some(h) = msg.get("h").and_then(Value::as_f64)
+                {
+                    self.popover.setContentSize(NSSize::new(360.0, h.clamp(200.0, 760.0)));
+                    self.shot_size(h);
+                }
+            }
+            "ask" => self.ask(&str_("text")),
+            "stop" => self.stop(),
+            "talk" => {
+                if self.listening {
+                    self.stop_listening()
+                } else {
+                    self.start_listening()
+                }
+            }
+            "open" => self.show(&str_("view")),
+            "close" => self.close(view),
+            "quit" => self.quit = true,
+            "retry" => self.connect(),
+            "set" => self.set(&str_("key"), msg.get("value").cloned().unwrap_or(Value::Null)),
+            "provider" => {
+                let p = brain_launch::provider(&str_("name"));
+                self.settings.provider = p.name.into();
+                self.settings.model = p.default_model.into();
+                self.save();
+                self.brain_settings_changed();
+            }
+            "saveKey" => {
+                let ok = self.keychain.save(str_("value").trim(), &str_("account"));
+                self.key_failed = !ok;
+                if ok {
+                    self.brain_settings_changed();
+                }
+            }
+            "permission" => request_permission(&str_("which")),
+            "accept" => {
+                let mut acc = self.settings.accepted_recipients.clone().unwrap_or_default();
+                for r in self.recipients() {
+                    if !acc.contains(&r) {
+                        acc.push(r);
+                    }
+                }
+                self.settings.accepted_recipients = Some(acc);
+                self.save();
+                if view == "disclosure" {
+                    self.close("disclosure");
+                }
+                if !self.pending.is_empty() || self.demo == Demo::Running {
+                    self.connect();
+                }
+            }
+            "demo" => self.run_demo(msg.get("instant").and_then(Value::as_bool) == Some(true)),
+            "finish" => {
+                self.settings.onboarded = true;
+                self.save();
+                self.close("onboarding");
+                if !self.launch.demo {
+                    self.connect();
+                }
+            }
+            "replay" => {
+                self.set("mode", json!("dry-run"));
+                self.ask(&str_("title"));
+            }
+            "copy" => {
+                let pb = NSPasteboard::generalPasteboard();
+                pb.clearContents();
+                // SAFETY: a framework constant.
+                pb.setString_forType(&NSString::from_str(&str_("text")), unsafe { NSPasteboardTypeString });
+            }
+            _ => {}
+        }
+    }
+
+    /// Change one setting by its JSON name, with its side effects.
+    fn set(&mut self, key: &str, value: Value) {
+        let mut v = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
+        let old = v.get(key).cloned();
+        if old.is_none() || old.as_ref() == Some(&value) {
+            return;
+        }
+        v[key] = value;
+        let Ok(new) = serde_json::from_value::<Settings>(v) else {
+            return;
+        };
+        self.settings = new;
+        if self.settings.mode == "drive" && !self.settings.drive_consent {
+            self.settings.mode = "background".into();
+        }
+        self.save();
+        match key {
+            // A mode switch is a new session.
+            "mode" | "drive_consent" | "confirm_risky" | "pointer_tolerance" | "brain_url" => {
+                if self.session.is_some() {
+                    self.close_session();
+                }
+            }
+            "model" => self.brain_settings_changed(),
+            "show_buddy" => self.buddy.borrow_mut().visible = self.settings.show_buddy,
+            "follow_cursor" => self.buddy.borrow_mut().follow_pointer = self.settings.follow_cursor,
+            "let_model_see_freefall" => self.overlay.set_visible_to_capture(self.settings.let_model_see_freefall),
+            "voice_on" | "voice_rate" => self.speech = speech::make(&self.speech_settings()),
+            _ => {}
+        }
+    }
+}
+
+/// From any web view.
+fn on_action(view: &str, json: &str) {
+    if let Ok(v) = serde_json::from_str::<Value>(json) {
+        with(|a| a.action(view, &v));
+    }
+}
+
+/// Ask macOS first (an app appears under a privacy setting only after it
+/// asked), then open the right System Settings pane.
+fn request_permission(which: &str) {
+    let p = match which {
+        "microphone" => Permission::Microphone,
+        "screen" => Permission::ScreenRecording,
+        "accessibility" => Permission::Accessibility,
+        _ => Permission::ListenEvents,
+    };
+    if p == Permission::Microphone && permissions::microphone() == MicStatus::NotDetermined {
+        let done = RcBlock::new(|_ok: Bool| {});
+        // SAFETY: a framework constant and a no-op completion block.
+        unsafe {
+            if let Some(t) = objc2_av_foundation::AVMediaTypeAudio {
+                objc2_av_foundation::AVCaptureDevice::requestAccessForMediaType_completionHandler(t, &done);
+            }
+        }
+        return;
+    }
+    let granted = permissions::status().granted(p);
+    if !granted && p != Permission::Microphone {
+        permissions::request(p);
+    }
+    if let Some(url) = NSURL::URLWithString(&NSString::from_str(p.settings_url())) {
+        NSWorkspace::sharedWorkspace().openURL(&url);
+    }
+}
+
+pub fn make_window(mtm: MainThreadMarker, size: (f64, f64), title: &str) -> Retained<NSWindow> {
+    let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(size.0, size.1));
+    // SAFETY: a window we keep alive; not released on close.
+    let w = unsafe {
+        let w = NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            frame,
+            NSWindowStyleMask::Titled
+                | NSWindowStyleMask::Closable
+                | NSWindowStyleMask::Miniaturizable
+                | NSWindowStyleMask::FullSizeContentView,
+            NSBackingStoreType::Buffered,
+            false,
+        );
+        w.setReleasedWhenClosed(false);
+        w
+    };
+    w.setTitle(&NSString::from_str(title));
+    w.setTitlebarAppearsTransparent(true);
+    w.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+    w
+}
+
+/// An accessory app shows no menu bar, but AppKit still finds Cmd+V, Cmd+C,
+/// Cmd+A and Cmd+Z through the main menu; without one a key cannot be pasted.
+fn install_menu(mtm: MainThreadMarker) {
+    let item = |title: &str, action: objc2::runtime::Sel, key: &str| {
+        // SAFETY: standard responder-chain selectors.
+        unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(title),
+                Some(action),
+                &NSString::from_str(key),
+            )
+        }
+    };
+    let main = NSMenu::new(mtm);
+    let app_item = NSMenuItem::new(mtm);
+    let app_menu = NSMenu::new(mtm);
+    app_menu.addItem(&item("Quit Freefall", sel!(terminate:), "q"));
+    app_item.setSubmenu(Some(&app_menu));
+    main.addItem(&app_item);
+    let edit_item = NSMenuItem::new(mtm);
+    let edit = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("Edit"));
+    edit.addItem(&item("Undo", sel!(undo:), "z"));
+    edit.addItem(&item("Redo", sel!(redo:), "Z"));
+    edit.addItem(&item("Cut", sel!(cut:), "x"));
+    edit.addItem(&item("Copy", sel!(copy:), "c"));
+    edit.addItem(&item("Paste", sel!(paste:), "v"));
+    edit.addItem(&item("Select All", sel!(selectAll:), "a"));
+    edit_item.setSubmenu(Some(&edit));
+    main.addItem(&edit_item);
+    NSApplication::sharedApplication(mtm).setMainMenu(Some(&main));
+}
+
+/// Menu-bar icon: the Drop outline as a template image, plus a canopy dot
+/// while a task runs.
+fn status_icon(running: bool) -> Retained<NSImage> {
+    let block = RcBlock::new(move |_r: NSRect| -> Bool {
+        let k = 14.0 / 28.0;
+        let pt = |x: f64, y: f64| NSPoint::new(2.0 + x * k, 2.0 + y * k);
+        let p = NSBezierPath::bezierPath();
+        p.moveToPoint(pt(3.0, 3.0));
+        p.lineToPoint(pt(18.43, 7.34));
+        let a0 = (7.34f64 - 16.0).atan2(18.43 - 16.0).to_degrees();
+        let a1 = (18.43f64 - 16.0).atan2(7.34 - 16.0).to_degrees();
+        p.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise(pt(16.0, 16.0), 9.0 * k, a0, a1, false);
+        p.closePath();
+        p.setLineWidth(1.4);
+        NSColor::blackColor().setStroke();
+        p.stroke();
+        if running {
+            overlay::hex(overlay::CANOPY, 1.0).setFill();
+            NSBezierPath::bezierPathWithOvalInRect(NSRect::new(NSPoint::new(13.0, 13.0), NSSize::new(4.0, 4.0))).fill();
+        }
+        Bool::YES
+    });
+    let img = NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(18.0, 18.0), true, &block);
+    img.setTemplate(!running);
+    img
+}
+
+impl App {
+    /// `--shot`: sample tasks shaped like the design mock, never saved.
+    pub fn sample(&mut self) {
+        use crate::model::history::{Step, StepStatus, TaskRecord};
+        let now = history::now();
+        let step = |id: &str, line: &str, st: StepStatus, ms: Option<f64>| Step {
+            id: id.into(),
+            line: line.into(),
+            text: history::words(line),
+            status: st,
+            ms,
+        };
+        let task = |id: &str, title: &str, state: &str, ago: f64, dur: f64, steps: Vec<Step>| TaskRecord {
+            id: id.into(),
+            title: title.into(),
+            state: state.into(),
+            started: now - ago,
+            ended: (state != "active").then_some(now - ago + dur),
+            mode: "background".into(),
+            steps,
+        };
+        self.history.tasks = vec![
+            task(
+                "9",
+                "Search for Jev",
+                "active",
+                6.0,
+                0.0,
+                vec![
+                    step("c1", "click 712 116", StepStatus::Done, Some(1100.0)),
+                    step("c2", "type \"Jev\"", StepStatus::Done, Some(800.0)),
+                    step("c3", "click 852 116", StepStatus::Active, None),
+                ],
+            ),
+            task(
+                "8",
+                "Search for Jev",
+                "done",
+                600.0,
+                8.4,
+                vec![
+                    step("a1", "click 712 116", StepStatus::Done, Some(1200.0)),
+                    step("a2", "type \"Jev\"", StepStatus::Done, Some(840.0)),
+                    step("a3", "click 852 116", StepStatus::Done, Some(4100.0)),
+                ],
+            ),
+            task("7", "Rename the Q4 deck in Finder", "done", 7200.0, 14.0, vec![]),
+            task("6", "Find the Kitehouse invoice in Mail", "done", 14400.0, 22.0, vec![]),
+            task("5", "Book Thursday 3 pm with Sam", "stopped", 90000.0, 9.0, vec![]),
+        ];
+        self.status = Status::Connected;
+        self.settings.mode = "background".into();
+        self.settings.provider = "OpenAI".into();
+        self.settings.model = "gpt-6-luna".into();
+        self.buddy.borrow_mut().set(State::Working, Some("Pressing Search".into()));
+    }
+
+    /// Show one window for a screenshot; returns its window number.
+    pub fn shot_window(&mut self, name: &str) -> isize {
+        let mtm = self.mtm;
+        if name == "popover" {
+            let w = make_window(mtm, (360.0, 560.0), "Freefall");
+            w.setStyleMask(NSWindowStyleMask::Borderless);
+            let web = web::make(mtm, "popover", (360.0, 560.0), on_action);
+            w.setContentView(Some(&web));
+            w.center();
+            w.orderFrontRegardless();
+            let n = w.windowNumber();
+            self.windows.insert("popover".into(), (w, web));
+            return n;
+        }
+        let view = name.split('-').next().unwrap_or(name).to_string();
+        self.show(&view);
+        let (w, _) = &self.windows[&view];
+        w.setLevel(objc2_app_kit::NSFloatingWindowLevel);
+        w.orderFrontRegardless();
+        w.windowNumber()
+    }
+
+    pub fn shot_tick(&mut self, page: Option<usize>) {
+        let mut v = self.state_json();
+        v["shotPage"] = json!(page);
+        let json = v.to_string();
+        for (_, w) in self.windows.values() {
+            web::render(w, &json);
+        }
+    }
+
+    /// Where the popover web view reports its height in a shot.
+    pub fn shot_size(&self, h: f64) {
+        if let Some((w, _)) = self.windows.get("popover") {
+            w.setContentSize(NSSize::new(360.0, h));
+        }
+    }
+}
+
+impl App {
+    /// The overlay over a plain backdrop, in the Waiting state with a
+    /// confirmation (the Ember cursor, its badge and the confirm pill).
+    pub fn shot_overlay(&mut self) -> isize {
+        let mtm = self.mtm;
+        let w = make_window(mtm, (600.0, 360.0), "Overlay");
+        w.setStyleMask(NSWindowStyleMask::Borderless);
+        w.setBackgroundColor(Some(&overlay::hex(0xC9D3EA, 1.0)));
+        w.center();
+        w.orderFrontRegardless();
+        self.overlay.show(mtm);
+        self.overlay.set_visible_to_capture(true); // shot only: let screencapture see it
+        let f = w.frame();
+        let top = overlay::main_height(mtm) - (f.origin.y + f.size.height);
+        let target = (f.origin.x + 316.0, top + 152.0);
+        {
+            let mut b = self.buddy.borrow_mut();
+            b.follow_pointer = false;
+            b.tip = target;
+            b.request_confirm("demo", "Press Search", 30.0);
+        }
+        self.overlay.refresh((0.0, 0.0));
+        let n = w.windowNumber();
+        self.windows.insert("stage".into(), (w, web::make(mtm, "disclosure", (1.0, 1.0), on_action)));
+        n
+    }
+}
+
+impl App {
+    /// Quartz `x,y,w,h` of the overlay shot's stage.
+    pub fn stage_rect(&self) -> String {
+        let Some((w, _)) = self.windows.get("stage") else {
+            return String::new();
+        };
+        let f = w.frame();
+        let top = overlay::main_height(self.mtm) - (f.origin.y + f.size.height);
+        format!("{:.0},{:.0},{:.0},{:.0}", f.origin.x, top, f.size.width, f.size.height)
+    }
+}

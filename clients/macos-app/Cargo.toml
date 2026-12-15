@@ -1,11 +1,33 @@
 [package]
 name = "freefall-app"
+description = "Freefall menu-bar app for macOS"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "freefall-app"
+path = "src/main.rs"
+
+# The deterministic target app used by e2e and bench (port of FixtureApp).
+[[bin]]
+name = "fixture-app"
+path = "src/bin/fixture_app.rs"
+
 [dependencies]
 freefall-client-core.workspace = true
 freefall-macos = { path = "../macos" }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "=0.6.5"
+block2 = "=0.6.2"
+objc2-foundation = "=0.3.2"
+objc2-core-foundation = "=0.3.2"
+objc2-core-graphics = "=0.3.2"
+objc2-app-kit = "=0.3.2"
+objc2-web-kit = "=0.3.2"
+objc2-av-foundation = "=0.3.2"

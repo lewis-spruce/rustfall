@@ -120,6 +120,13 @@ pub enum UiEvent {
     },
     /// Local-only note for the user; may name another app, never sent.
     Note(String),
+    /// A command is about to run; `at` is where a pointer command acts, in
+    /// global points.
+    Command {
+        cmd_id: String,
+        line: String,
+        at: Option<(f64, f64)>,
+    },
 }
 
 pub trait Ui {

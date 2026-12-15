@@ -232,8 +232,15 @@ impl Ui for ChannelUi {
     fn event(&mut self, e: UiEvent) {
         let e = match e {
             UiEvent::Say(s) => SessionEvent::Say(s),
-            UiEvent::Label(l) => SessionEvent::Label(l.label),
-            UiEvent::Task(t) => SessionEvent::Task(t.state),
+            // The full label and task also go out as `Show` (detail, id, title).
+            UiEvent::Label(l) => {
+                self.emit(SessionEvent::Show(UiEvent::Label(l.clone())));
+                SessionEvent::Label(l.label)
+            }
+            UiEvent::Task(t) => {
+                self.emit(SessionEvent::Show(UiEvent::Task(t.clone())));
+                SessionEvent::Task(t.state)
+            }
             UiEvent::Result(r) => SessionEvent::Result(r),
             UiEvent::Note(n) => SessionEvent::Note(n),
             UiEvent::Error(e) => {

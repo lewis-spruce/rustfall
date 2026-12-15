@@ -1,0 +1,387 @@
+//! The companion: where the Ember cursor is, what it says, the label and
+//! confirmation pills and Guide marks. Positions are Quartz global points
+//! (y down). Advanced at 60 Hz by the overlay; pure and unit tested.
+//! Ported from `BuddyModel.swift` and `Flight.swift`.
+
+use crate::cursors;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum State {
+    #[default]
+    Idle,
+    Listening,
+    Thinking,
+    Working,
+    Waiting,
+    Paused,
+    Error,
+    Done,
+}
+
+impl State {
+    /// One mapping from protocol labels.
+    pub fn from_label(label: &str) -> State {
+        match label {
+            "Listening" => State::Listening,
+            "Thinking" => State::Thinking,
+            "Working" => State::Working,
+            "Paused" => State::Paused,
+            "Waiting for you" => State::Waiting,
+            _ => State::Idle,
+        }
+    }
+    pub fn word(self) -> &'static str {
+        match self {
+            State::Idle => "",
+            State::Listening => "Listening",
+            State::Thinking => "Thinking",
+            State::Working => "Working",
+            State::Waiting => "Waiting for you",
+            State::Paused => "Paused",
+            State::Error => "Error",
+            State::Done => "Done",
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            State::Idle => "idle",
+            State::Listening => "listening",
+            State::Thinking => "thinking",
+            State::Working => "working",
+            State::Waiting => "waiting",
+            State::Paused => "paused",
+            State::Error => "error",
+            State::Done => "done",
+        }
+    }
+}
+
+// ------------------------------------------------------------- Ember cursor
+
+/// Logical size of the Ember cursor (points).
+pub const CURSOR_SIZE: f64 = cursors::SIZE as f64;
+
+/// Top-left of the cursor image so its hotspot sits exactly on `target`.
+pub fn ember_origin(target: (f64, f64)) -> (f64, f64) {
+    (target.0 - cursors::HOTSPOT.0 as f64, target.1 - cursors::HOTSPOT.1 as f64)
+}
+
+/// Which PNG to use for a backing scale factor: 1x, 2x or 3x.
+pub fn ember_index(backing_scale: f64) -> usize {
+    if backing_scale > 2.0 {
+        2
+    } else if backing_scale > 1.0 {
+        1
+    } else {
+        0
+    }
+}
+
+pub fn ember_png(backing_scale: f64) -> &'static [u8] {
+    cursors::EMBER[ember_index(backing_scale)]
+}
+
+// ------------------------------------------------------------------ flight
+
+/// A flight from S to T: a quadratic Bezier that arcs up the screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Flight {
+    pub start: (f64, f64),
+    pub control: (f64, f64),
+    pub end: (f64, f64),
+    pub duration: f64,
+    pub start_time: f64,
+}
+
+impl Flight {
+    pub fn plan(s: (f64, f64), t: (f64, f64), at: f64) -> Flight {
+        let (dx, dy) = (t.0 - s.0, t.1 - s.1);
+        let d = dx.hypot(dy).max(0.001);
+        let mid = ((s.0 + t.0) / 2.0, (s.1 + t.1) / 2.0);
+        let mut n = (-dy / d, dx / d);
+        if n.1 > 0.0 || (n.1 == 0.0 && n.0 > 0.0) {
+            n = (-n.0, -n.1);
+        }
+        let lift = (d * 0.22).min(110.0);
+        Flight {
+            start: s,
+            control: (mid.0 + n.0 * lift, mid.1 + n.1 * lift),
+            end: t,
+            duration: (d / 900.0).clamp(0.55, 1.2),
+            start_time: at,
+        }
+    }
+
+    fn ease(u: f64) -> f64 {
+        if u < 0.5 { 4.0 * u * u * u } else { 1.0 - (-2.0 * u + 2.0).powi(3) / 2.0 }
+    }
+
+    pub fn finished(&self, t: f64) -> bool {
+        t >= self.start_time + self.duration
+    }
+
+    pub fn point(&self, t: f64) -> (f64, f64) {
+        let u = ((t - self.start_time) / self.duration).clamp(0.0, 1.0);
+        let e = Self::ease(u);
+        let (a, b, c) = ((1.0 - e) * (1.0 - e), 2.0 * (1.0 - e) * e, e * e);
+        (a * self.start.0 + b * self.control.0 + c * self.end.0, a * self.start.1 + b * self.control.1 + c * self.end.1)
+    }
+}
+
+// ------------------------------------------------------------------- model
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bubble {
+    pub text: String,
+    pub start: f64,
+    /// A live transcript stays until replaced; a `say` fades.
+    pub transcript: bool,
+}
+
+impl Bubble {
+    pub fn expired(&self, t: f64) -> bool {
+        let words = self.text.split_whitespace().count() as f64;
+        !self.transcript && t > self.start + 3.9 + 0.04 * words
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Confirm {
+    pub id: String,
+    pub summary: String,
+    pub total: f64,
+    pub start: f64,
+}
+
+impl Confirm {
+    pub fn remaining(&self, t: f64) -> f64 {
+        (self.total - (t - self.start)).max(0.0)
+    }
+}
+
+/// A Guide mark: a point (with label), circle, arrow or highlight.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mark {
+    /// point | circle | arrow | highlight
+    pub kind: &'static str,
+    pub rect: [f64; 4],
+    pub label: Option<String>,
+    pub until: f64,
+}
+
+/// What the overlay must pass on after a step.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Out {
+    /// The user's (or the timeout's) answer to a confirmation.
+    Confirm { id: String, approved: bool },
+    /// The Stop button on the label pill.
+    Stop,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Buddy {
+    pub state: State,
+    pub label: String,
+    pub tip: (f64, f64),
+    pub visible: bool,
+    pub follow_pointer: bool,
+    pub flight: Option<Flight>,
+    pub bubble: Option<Bubble>,
+    pub confirm: Option<Confirm>,
+    pub marks: Vec<Mark>,
+    pub ripple: Option<((f64, f64), f64)>,
+    pub mic_level: f64,
+    pub time: f64,
+    velocity: (f64, f64),
+    last: f64,
+    reset_at: Option<f64>,
+    hold_until: Option<f64>,
+    out: Vec<Out>,
+}
+
+/// Where the cursor rests relative to the pointer when idle.
+pub const REST_OFFSET: (f64, f64) = (24.0, 20.0);
+/// How long Guide marks stay up.
+pub const GUIDE_SECONDS: f64 = 6.0;
+
+impl Buddy {
+    pub fn new(pointer: (f64, f64)) -> Buddy {
+        Buddy {
+            tip: (pointer.0 + REST_OFFSET.0, pointer.1 + REST_OFFSET.1),
+            visible: true,
+            follow_pointer: true,
+            ..Default::default()
+        }
+    }
+
+    pub fn set_label(&mut self, label: &str, detail: Option<&str>) {
+        let s = State::from_label(label);
+        let text = match s {
+            State::Working => detail.unwrap_or(label).chars().take(28).collect(),
+            State::Idle => String::new(),
+            _ => label.to_string(),
+        };
+        self.set(s, Some(text));
+    }
+
+    pub fn set(&mut self, s: State, text: Option<String>) {
+        self.state = s;
+        self.label = text.unwrap_or_else(|| s.word().to_string());
+        self.reset_at = matches!(s, State::Error | State::Done).then_some(self.time + 4.0);
+        // Never drop a pending confirmation silently: leaving Waiting answers no.
+        if s != State::Waiting
+            && let Some(c) = self.confirm.take()
+        {
+            self.out.push(Out::Confirm { id: c.id, approved: false });
+        }
+    }
+
+    pub fn error(&mut self, text: &str) {
+        self.set(State::Error, Some(text.chars().take(40).collect()));
+    }
+
+    pub fn say(&mut self, text: &str) {
+        self.bubble = Some(Bubble { text: text.into(), start: self.time, transcript: false });
+    }
+
+    pub fn transcript(&mut self, text: &str) {
+        self.bubble = Some(Bubble { text: text.into(), start: self.time, transcript: true });
+    }
+
+    pub fn request_confirm(&mut self, id: &str, summary: &str, countdown: f64) {
+        self.set(State::Waiting, None);
+        self.confirm = Some(Confirm { id: id.into(), summary: summary.into(), total: countdown.max(1.0), start: self.time });
+    }
+
+    pub fn answer_confirm(&mut self, approved: bool) {
+        if let Some(c) = self.confirm.take() {
+            self.out.push(Out::Confirm { id: c.id, approved });
+            self.set(if approved { State::Working } else { State::Idle }, None);
+        }
+    }
+
+    /// Fly the hotspot to a global point.
+    pub fn fly(&mut self, target: (f64, f64)) {
+        self.hold_until = None;
+        self.flight = Some(Flight::plan(self.tip, target, self.time));
+    }
+
+    /// Guide: fly there and stay, with a mark.
+    pub fn point(&mut self, target: (f64, f64), mark: Option<Mark>) {
+        self.fly(target);
+        let d = self.flight.map_or(0.0, |f| f.duration);
+        self.hold_until = Some(self.time + GUIDE_SECONDS + d);
+        if let Some(m) = mark {
+            self.marks.push(m);
+            if self.marks.len() > 24 {
+                self.marks.remove(0);
+            }
+        }
+    }
+
+    pub fn press_stop(&mut self) {
+        self.out.push(Out::Stop);
+    }
+
+    pub fn clear_marks(&mut self) {
+        self.marks.clear();
+        self.hold_until = None;
+    }
+
+    /// One frame at time `t` with the real pointer at `pointer`.
+    pub fn advance(&mut self, pointer: (f64, f64), t: f64) -> Vec<Out> {
+        let dt = if self.last == 0.0 { 1.0 / 60.0 } else { (t - self.last).min(0.05) };
+        self.last = t;
+        self.time = t;
+        if let Some(f) = self.flight {
+            self.tip = f.point(t);
+            if f.finished(t) {
+                self.flight = None;
+                self.ripple = Some((f.end, t));
+            }
+        } else if self.follow_pointer
+            && !matches!(self.state, State::Working | State::Waiting)
+            && self.hold_until.is_none_or(|h| t >= h)
+        {
+            let target = (pointer.0 + REST_OFFSET.0, pointer.1 + REST_OFFSET.1);
+            let k: f64 = 120.0;
+            let damp = 2.0 * k.sqrt() * 0.72;
+            let ax = k * (target.0 - self.tip.0) - damp * self.velocity.0;
+            let ay = k * (target.1 - self.tip.1) - damp * self.velocity.1;
+            self.velocity = (self.velocity.0 + ax * dt, self.velocity.1 + ay * dt);
+            self.tip = (self.tip.0 + self.velocity.0 * dt, self.tip.1 + self.velocity.1 * dt);
+        }
+        if self.reset_at.is_some_and(|r| t > r) {
+            self.set(State::Idle, Some(String::new()));
+        }
+        if self.bubble.as_ref().is_some_and(|b| b.expired(t)) {
+            self.bubble = None;
+        }
+        if self.confirm.as_ref().is_some_and(|c| c.remaining(t) <= 0.0) {
+            self.answer_confirm(false); // time-out means no
+        }
+        self.marks.retain(|m| m.until > t);
+        if self.ripple.is_some_and(|(_, at)| t - at > 0.6) {
+            self.ripple = None;
+        }
+        std::mem::take(&mut self.out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ember_hotspot_sits_on_the_target() {
+        assert_eq!(cursors::HOTSPOT, (3, 3));
+        assert_eq!(ember_origin((100.0, 50.0)), (97.0, 47.0));
+        let (ox, oy) = ember_origin((10.5, 20.25));
+        assert_eq!((ox + 3.0, oy + 3.0), (10.5, 20.25));
+        assert_eq!(CURSOR_SIZE, 32.0);
+        assert_eq!([ember_index(1.0), ember_index(2.0), ember_index(3.0)], [0, 1, 2]);
+        assert!(ember_png(2.0).starts_with(b"\x89PNG"));
+    }
+
+    #[test]
+    fn flight_arcs_up_and_lands() {
+        let f = Flight::plan((0.0, 500.0), (400.0, 500.0), 0.0);
+        assert!(f.control.1 < 500.0, "arcs up the screen");
+        assert_eq!(f.point(0.0), (0.0, 500.0));
+        assert_eq!(f.point(f.duration), (400.0, 500.0));
+        assert!((0.55..=1.2).contains(&f.duration));
+        let mut b = Buddy::new((0.0, 0.0));
+        b.fly((300.0, 300.0));
+        b.advance((0.0, 0.0), 0.01);
+        b.advance((0.0, 0.0), 5.0);
+        assert_eq!(b.tip, (300.0, 300.0));
+        assert!(b.ripple.is_some());
+    }
+
+    #[test]
+    fn confirm_times_out_as_no_and_never_drops_silently() {
+        let mut b = Buddy::new((0.0, 0.0));
+        b.advance((0.0, 0.0), 1.0);
+        b.request_confirm("c1", "Press Search", 3.0);
+        assert!(b.advance((0.0, 0.0), 2.0).is_empty());
+        assert_eq!(b.advance((0.0, 0.0), 4.5), [Out::Confirm { id: "c1".into(), approved: false }]);
+        b.request_confirm("c2", "Send", 3.0);
+        b.set_label("Thinking", None);
+        assert_eq!(b.advance((0.0, 0.0), 4.6), [Out::Confirm { id: "c2".into(), approved: false }]);
+        b.request_confirm("c3", "Send", 3.0);
+        b.answer_confirm(true);
+        assert_eq!(b.state, State::Working);
+        assert_eq!(b.advance((0.0, 0.0), 4.7), [Out::Confirm { id: "c3".into(), approved: true }]);
+    }
+
+    #[test]
+    fn labels_map_and_done_resets() {
+        let mut b = Buddy::new((0.0, 0.0));
+        b.set_label("Working", Some("Typing in the search field now please"));
+        assert_eq!(b.state, State::Working);
+        assert_eq!(b.label.chars().count(), 28);
+        b.set(State::Done, None);
+        b.advance((0.0, 0.0), 10.0);
+        assert_eq!(b.state, State::Idle);
+    }
+}

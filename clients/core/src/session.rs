@@ -619,6 +619,7 @@ impl<T: Transport> Client<T> {
                 cut = Some(i);
                 break;
             }
+            self.announce(c);
             let r = self.execute(c, &cancel);
             if live && cancel.is_cancelled() || r.error.as_deref() == Some(safety::INTERRUPTED) {
                 cut = Some(i);
@@ -682,6 +683,26 @@ impl<T: Transport> Client<T> {
         let released = self.b.input.release_all();
         self.update_busy();
         released
+    }
+
+    /// Tell the UI which command runs next and, for a pointer command, where
+    /// (global points), so an overlay can show where it will act.
+    fn announce(&mut self, c: &WireCommand) {
+        let at = match lines::parse(&c.line) {
+            Ok(
+                Line::Click { x, y, .. }
+                | Line::Double { x, y }
+                | Line::Move { x, y }
+                | Line::Scroll { x, y, .. }
+                | Line::Drag { x1: x, y1: y, .. },
+            ) => self.mapping_for(c).and_then(|m| m.to_global(x, y).ok()),
+            _ => None,
+        };
+        self.emit(UiEvent::Command {
+            cmd_id: c.cmd_id.clone(),
+            line: c.line.clone(),
+            at,
+        });
     }
 
     fn execute(&mut self, c: &WireCommand, cancel: &Cancel) -> CommandResult {
