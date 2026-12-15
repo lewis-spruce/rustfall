@@ -16,9 +16,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject, ProtocolObject};
 use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSBezierPath, NSColor, NSImage,
-    NSMenu, NSMenuItem, NSPasteboard, NSPasteboardTypeString, NSPopover, NSPopoverBehavior, NSStatusBar, NSStatusItem,
-    NSViewController, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSBezierPath, NSColor, NSEvent,
+    NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSPasteboard, NSPasteboardTypeString, NSPopover, NSPopoverBehavior,
+    NSStatusBar, NSStatusItem, NSViewController, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
 };
 use objc2_foundation::{
     MainThreadMarker, NSBundle, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString, NSTimer, NSURL,
@@ -101,6 +101,8 @@ pub struct App {
     brain_rx: Receiver<BrainMsg>,
     attempt: u64,
     listening: bool,
+    /// Listening because the talk keys are held (not the mic button).
+    held: bool,
     mic: Option<MicStreamer>,
     mic_rx: Option<Receiver<Vec<u8>>>,
     level: Arc<AtomicU64>,
@@ -224,6 +226,7 @@ impl App {
             brain_rx,
             attempt: 0,
             listening: false,
+            held: false,
             mic: None,
             mic_rx: None,
             level: Arc::new(AtomicU64::new(0)),
@@ -267,7 +270,14 @@ impl App {
         self.overlay.set_visible_to_capture(self.settings.let_model_see_rustfall);
         self.speech = speech::make(&self.speech_settings());
         self.hotkey = Hotkey::install(hotkey::SPACE, hotkey::CONTROL, |down| {
-            with(|a| if down { a.start_listening() } else { a.stop_listening() });
+            with(|a| {
+                if down {
+                    a.start_listening();
+                    a.held = a.listening;
+                } else {
+                    a.stop_listening();
+                }
+            });
         });
         // 60 Hz: the overlay, session events, the brain and the web views.
         let block = RcBlock::new(|_t: NonNull<NSTimer>| {
@@ -573,6 +583,7 @@ impl App {
         self.forward_mic();
         self.mic_rx = None;
         self.listening = false;
+        self.held = false;
         if let Some(s) = &self.session {
             s.end_audio();
         }
@@ -609,6 +620,11 @@ impl App {
                 }
                 BrainMsg::Restarted => self.connect(),
             }
+        }
+        // A release the hotkey handler missed (re-entrant, or eaten by the
+        // system) must not leave the mic open: Control up ends the hold.
+        if self.held && !NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Control) {
+            self.stop_listening();
         }
         self.forward_mic();
         // Session events.
@@ -908,6 +924,11 @@ impl App {
                 self.settings.onboarded = true;
                 self.save();
                 self.close("onboarding");
+                // End idle: the say-hi step may have left the mic open or a
+                // reply pending on a session about to be replaced.
+                self.stop_listening();
+                self.pending.clear();
+                self.buddy.borrow_mut().set(State::Idle, Some(String::new()));
                 if !self.launch.demo {
                     self.connect();
                 }
