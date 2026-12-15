@@ -68,6 +68,7 @@ impl TaskStore {
                 // Private like the brain's control socket, which shares this folder.
                 create_private_dir(parent)?;
             }
+            create_private_file(path)?;
             Connection::open(path).map_err(db_err)?
         };
         conn.execute_batch(SCHEMA).map_err(db_err)?;
@@ -221,4 +222,64 @@ pub fn create_private_dir(path: &Path) -> Result<()> {
         b.mode(0o700);
     }
     b.create(path).map_err(|e| Error::new("OSError", e.to_string()))
+}
+
+/// Create the file owner-only if missing and tighten an existing one to 0600,
+/// before SQLite opens it (its -wal/-shm files copy the main file's mode).
+fn create_private_file(path: &Path) -> Result<()> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let f = o.open(path).map_err(|e| Error::new("OSError", e.to_string()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| Error::new("OSError", e.to_string()))?;
+    }
+    drop(f);
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn mode(p: &Path) -> u32 {
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn new_db_is_owner_only() {
+        let d = std::env::temp_dir().join(format!("rf-tasks-{}-new", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let p = d.join("tasks.sqlite");
+        let s = TaskStore::open(&p, "").unwrap();
+        s.add("x", true).unwrap();
+        assert_eq!(mode(&p), 0o600);
+        for ext in ["-wal", "-shm"] {
+            let side = std::path::PathBuf::from(format!("{}{ext}", p.display()));
+            if side.exists() {
+                assert_eq!(mode(&side) & 0o077, 0);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn existing_db_is_tightened() {
+        let d = std::env::temp_dir().join(format!("rf-tasks-{}-old", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("tasks.sqlite");
+        drop(TaskStore::open(&p, "").unwrap());
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        drop(TaskStore::open(&p, "").unwrap());
+        assert_eq!(mode(&p), 0o600);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
