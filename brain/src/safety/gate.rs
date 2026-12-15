@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use futures_util::future::BoxFuture;
 use regex::Regex;
 
+use crate::act::keys::is_modifier;
 use crate::commands::{Args, Command, describe_command, element_text};
 use crate::decide::base::{self as q, Answer, DecideInput, Decider};
 use crate::decide::local::LocalDecider;
@@ -201,6 +202,22 @@ impl SafetyGate {
         self.held.lock().unwrap().iter().filter(|k| k.as_str() != "mouse").cloned().collect()
     }
 
+    /// Keys down at once if `cmd` runs: `press K` or `hold K` (K not a
+    /// modifier or the mouse; key-down alone acts) plus the held keys. None
+    /// for anything else.
+    fn combo_keys(&self, cmd: &Command) -> Option<(Vec<String>, String)> {
+        let own: Vec<String> = match cmd.verb.as_str() {
+            "press" => cmd.keys().to_vec(),
+            "hold" => match cmd.key() {
+                Some(k) if k != "mouse" && !is_modifier(k) => vec![k.to_string()],
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let joined = own.join("+");
+        Some((own.into_iter().chain(self.held_keys()).collect(), joined))
+    }
+
     pub fn rule_check(&self, cmd: &Command) -> Option<Verdict> {
         if TEXT_VERBS.contains(&cmd.verb.as_str()) {
             let text = cmd.text().unwrap_or("");
@@ -214,10 +231,8 @@ impl SafetyGate {
                 return Some(Verdict::new("confirm", "multiline text presses Return"));
             }
         }
-        if cmd.verb == "press" {
-            let held = self.held_keys();
-            let keys: HashSet<&str> = cmd.keys().iter().chain(held.iter()).map(|k| normalize_key(k)).collect();
-            let joined = cmd.keys().join("+");
+        if let Some((all, joined)) = self.combo_keys(cmd) {
+            let keys: HashSet<&str> = all.iter().map(|k| normalize_key(k)).collect();
             if self.windows && WINDOWS_CONFIRM_COMBOS.iter().any(|c| set_of(c.iter().copied()).is_subset(&keys)) {
                 return Some(Verdict::new("confirm", format!("deletes: {joined}")));
             }
@@ -232,17 +247,16 @@ impl SafetyGate {
         if self.mode != "off" && cmd.verb == "hold" && cmd.key() == Some("mouse") {
             return true; // a button press, same risk as a click
         }
-        if self.mode == "off" || !CHECK_VERBS.contains(&cmd.verb.as_str()) {
+        if self.mode == "off" {
             return false;
         }
-        if cmd.verb == "press" {
-            let held = self.held_keys();
-            let keys: HashSet<&str> = cmd.keys().iter().chain(held.iter()).map(|k| normalize_key(k)).collect();
+        if let Some((all, _)) = self.combo_keys(cmd) {
+            let keys: HashSet<&str> = all.iter().map(|k| normalize_key(k)).collect();
             let safe_keys = set_of(SAFE_KEYS.iter().copied());
             let combos = if self.windows { WINDOWS_SAFE_COMBOS } else { SAFE_COMBOS };
             return !(keys.is_subset(&safe_keys) || combos.iter().any(|c| set_of(c.iter().copied()) == keys));
         }
-        true
+        CHECK_VERBS.contains(&cmd.verb.as_str())
     }
 
     pub async fn risk(&self, cmd: &Command, frame: Option<&Frame>, context: &str) -> (Option<f64>, f64, String) {
@@ -430,6 +444,38 @@ pub fn terminal_confirm() -> ConfirmFn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cmd(line: &str) -> Command {
+        crate::commands::parse_line(line, Default::default()).unwrap().command().unwrap().clone()
+    }
+
+    fn holding(keys: &[&str]) -> SafetyGate {
+        let g = SafetyGate::new(None);
+        g.held.lock().unwrap().extend(keys.iter().map(|k| k.to_string()));
+        g
+    }
+
+    #[test]
+    fn hold_of_a_non_modifier_is_gated_like_press() {
+        let g = holding(&[]);
+        assert!(g.needs_risk_check(&cmd("hold return")));
+        assert_eq!(g.needs_risk_check(&cmd("hold down")), g.needs_risk_check(&cmd("press down")));
+        assert!(!g.needs_risk_check(&cmd("hold down")));
+        for k in ["shift", "cmd", "rightcmd"] {
+            assert!(!g.needs_risk_check(&cmd(&format!("hold {k}"))), "{k}");
+            assert!(g.rule_check(&cmd(&format!("hold {k}"))).is_none(), "{k}");
+        }
+        assert!(g.needs_risk_check(&cmd("hold mouse")));
+        assert!(g.rule_check(&cmd("hold mouse")).is_none());
+        let g = holding(&["cmd"]);
+        let fresh = holding(&[]);
+        assert_eq!(g.needs_risk_check(&cmd("hold a")), fresh.needs_risk_check(&cmd("press cmd+a")));
+        assert_eq!(g.rule_check(&cmd("hold a")), fresh.rule_check(&cmd("press cmd+a")));
+        let v = g.rule_check(&cmd("hold delete")).unwrap();
+        assert_eq!(v.action, "confirm");
+        assert!(v.reason.starts_with("deletes"), "{}", v.reason);
+        assert!(g.needs_risk_check(&cmd("hold mouse")));
+    }
 
     #[test]
     fn windows_deny_text_matches_commands_not_prose() {
