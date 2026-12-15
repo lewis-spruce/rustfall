@@ -67,7 +67,8 @@ impl Composer {
         panel.setLevel(NSStatusWindowLevel);
         panel.setOpaque(false);
         panel.setBackgroundColor(Some(&NSColor::clearColor()));
-        panel.setHasShadow(true);
+        // No window shadow: it would lag the pill's width; the page draws a hairline.
+        panel.setHasShadow(false);
         panel.setHidesOnDeactivate(false);
         panel.setFloatingPanel(true);
         panel.setCollectionBehavior(
@@ -93,11 +94,7 @@ impl Composer {
     /// Show on the screen under the pointer and take the keyboard.
     pub fn show(&mut self, mtm: MainThreadMarker) {
         let me = std::process::id() as i32;
-        if let Some(app) = NSWorkspace::sharedWorkspace().frontmostApplication()
-            && app.processIdentifier() != me
-        {
-            self.prior = Some(app);
-        }
+        self.prior = NSWorkspace::sharedWorkspace().frontmostApplication().filter(|a| a.processIdentifier() != me);
         self.place(pointer_screen(mtm));
         self.panel.makeKeyAndOrderFront(None);
         self.panel.makeFirstResponder(Some(&self.web));
@@ -111,12 +108,20 @@ impl Composer {
     }
 
     /// Give the keyboard back to the app that was frontmost, if the
-    /// composer has it (before the agent acts, and on hide).
+    /// composer has it (before the agent acts, and on hide). The panel
+    /// never activated rustfall, so dropping key status is what returns
+    /// the keys; activating that app covers it having lost the front.
     pub fn yield_focus(&self) {
-        if self.panel.isKeyWindow()
-            && let Some(app) = &self.prior
-        {
+        if !self.panel.isKeyWindow() {
+            return;
+        }
+        let shown = self.is_shown();
+        self.panel.orderOut(None);
+        if let Some(app) = &self.prior {
             app.activateWithOptions(NSApplicationActivationOptions::empty());
+        }
+        if shown {
+            self.panel.orderFrontRegardless(); // visible again, not key
         }
     }
 
@@ -140,14 +145,14 @@ impl Composer {
         let [x, y, w, h] =
             composer::place([v.origin.x, v.origin.y, v.size.width, v.size.height], composer::height(self.lines, self.pill));
         self.panel.setFrame_display(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)), true);
-        self.panel.invalidateShadow();
     }
 
-    /// Where the "…" menu opens: under the trailing end of the editor
+    /// Where the "…" menu opens: under the editor's trailing buttons
     /// (screen points).
     pub fn menu_at(&self) -> NSPoint {
         let f = self.panel.frame();
-        NSPoint::new(f.origin.x + f.size.width - 44.0, f.origin.y + f.size.height - composer::HEIGHT - 4.0)
+        let editor = composer::height(self.lines, false);
+        NSPoint::new(f.origin.x + f.size.width - 120.0, f.origin.y + f.size.height - editor - 4.0)
     }
 
     /// Shots only: let `screencapture` see the panel.

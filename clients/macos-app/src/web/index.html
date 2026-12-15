@@ -84,14 +84,14 @@ function modeSeg(){return `<div class="seg">${MODES.map(([id,t])=>{const dis=id=
 function modeNote(){return S.scripted&&S.settings.mode!="guide"?"The Demo model always runs as a dry run: it plans and clicks nothing.":(MODES.find(m=>m[0]==S.settings.mode)||MODES[0])[2]}
 const STOPSQ=`<i></i>`,MORE=`<svg width="16" height="4" viewBox="0 0 16 4" fill="currentColor"><circle cx="2" cy="2" r="1.6"/><circle cx="8" cy="2" r="1.6"/><circle cx="14" cy="2" r="1.6"/></svg>`;
 function composerBuild(){document.getElementById("root").innerHTML=`<div class="cmp"><div class="shell" id="shell">
-<div class="ed"><textarea id="ask" rows="1" placeholder="Ask rustfall to do something" spellcheck="false" aria-label="Ask rustfall"></textarea><div class="lv" aria-hidden="true">${Array.from({length:28},(_,i)=>`<i style="--k:${(.35+.65*Math.abs(Math.sin(i*1.7+.4))*(1-Math.abs(i-13.5)/22)).toFixed(2)};--d:${(i%7)*.15}s"></i>`).join("")}</div></div>
+<div class="ed"><textarea id="ask" rows="1" maxlength="4000" placeholder="Ask rustfall to do something" spellcheck="false" aria-label="Ask rustfall"></textarea><div class="lv" aria-hidden="true">${Array.from({length:28},(_,i)=>`<i style="--k:${(.35+.65*Math.abs(Math.sin(i*1.7+.4))*(1-Math.abs(i-13.5)/22)).toFixed(2)};--d:${(i%7)*.15}s"></i>`).join("")}</div></div>
 <button class="ic more" data-a="menu" title="More" aria-label="More: History, Settings, Quit">${MORE}</button>
 <button class="ic mic" id="mic" data-a="talk" aria-label="Talk">${MIC}</button>
 <button class="ic halt" id="halt" data-a="stop" title="Stop task" aria-label="Stop task" hidden>${STOPSQ}</button></div>
 <div class="pill" id="pill" role="status" aria-live="polite" hidden><span class="dot"></span><span id="pt"></span><button id="pend" data-a="talk" aria-label="End voice" hidden>End</button></div></div>`;
 const ta=document.getElementById("ask");
 document.getElementById("shell").addEventListener("mousedown",e=>{if(!e.target.closest("button,textarea")){e.preventDefault();ta.focus()}});
-ta.addEventListener("keydown",e=>{if(e.key!="Enter"||e.shiftKey)return;e.preventDefault();if(e.isComposing||e.keyCode==229||!ta.value.trim())return;post({action:"ask",text:ta.value,composing:false});ta.value="";fit()});
+ta.addEventListener("keydown",e=>{if(e.key!="Enter"||e.shiftKey)return;e.preventDefault();if(e.isComposing||e.keyCode==229||!ta.value.trim())return;post({action:"ask",text:ta.value,composing:false});ta.value="";fit();ta.blur()});
 ta.addEventListener("input",fit)}
 function fit(){const ta=document.getElementById("ask");ta.style.height="24px";const n=Math.max(1,Math.min(3,Math.round(ta.scrollHeight/24)));ta.style.height=n*24+"px";ta.style.overflowY=ta.scrollHeight>n*24+1?"auto":"hidden";if(n!=ui.lines){ui.lines=n;post({action:"lines",n})}}
 function composerPatch(){const c=S,root=document.getElementById("root");root.querySelector(".cmp").classList.toggle("listening",!!c.listening);
