@@ -138,10 +138,17 @@ pub fn resolve(
     if n.contains('/') {
         return None;
     }
-    let want = if low.ends_with(".app") { low } else { format!("{low}.app") };
-    app_directories(home).into_iter().find_map(|dir| {
-        let hit = list(&dir).into_iter().find(|e| e.to_lowercase() == want)?;
-        Some(OpenTarget::App(format!("{dir}/{hit}")))
+    let find = |low: &str| {
+        let want = if low.ends_with(".app") { low.to_string() } else { format!("{low}.app") };
+        app_directories(home).into_iter().find_map(|dir| {
+            let hit = list(&dir).into_iter().find(|e| e.to_lowercase() == want)?;
+            Some(OpenTarget::App(format!("{dir}/{hit}")))
+        })
+    };
+    // "docker app", "zen browser": the name without its spoken kind.
+    find(&low).or_else(|| {
+        let short = [" app", " application", " browser"].iter().find_map(|s| low.strip_suffix(s))?.trim();
+        (!short.is_empty()).then(|| find(short)).flatten()
     })
 }
 
@@ -275,6 +282,24 @@ mod tests {
         assert_eq!(r("Terminal.app"), Some(OpenTarget::App("/System/Applications/Utilities/Terminal.app".into())));
         for none in ["", "Notes", "Music", "/etc/passwd", "a/b", "nothing"] {
             assert_eq!(r(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn app_names_are_forgiving() {
+        let list = |dir: &str| match dir {
+            "/Applications" => vec!["Docker.app".to_string(), "Zen.app".into()],
+            _ => vec![],
+        };
+        let r = |n: &str| resolve(n, HOME, &fs, &list);
+        for n in ["docker", "Docker", "docker app", "Docker Application", "DOCKER.app"] {
+            assert_eq!(r(n), Some(OpenTarget::App("/Applications/Docker.app".into())), "{n}");
+        }
+        for n in ["zen", "zen browser", "Zen Browser"] {
+            assert_eq!(r(n), Some(OpenTarget::App("/Applications/Zen.app".into())), "{n}");
+        }
+        for n in [" app", "app", "browser", "docker desktop"] {
+            assert_eq!(r(n), None, "{n}");
         }
     }
 
