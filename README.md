@@ -387,6 +387,8 @@ Pull requests are welcome. Tests run offline with no network and no real input. 
 make test                     # Python tests, then Swift tests (CI runs the same on macOS)
 ```
 
+<img src="assets/cursors/ember-32.png" width="24" alt="Ember cursor"> The [Ember cursor guide](assets/cursors/README.md) covers the Rust rewrite’s pointer assets, display scales and click hotspot.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
