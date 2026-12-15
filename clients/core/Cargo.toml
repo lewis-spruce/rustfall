@@ -13,3 +13,5 @@ serde_json.workspace = true
 tungstenite.workspace = true
 # Per-launch brain token (32 random bytes).
 getrandom = "=0.4.4"
+# HMAC-SHA256 for the mutual handshake proofs (already in the lock via rustls).
+ring = { version = "=0.17.14", default-features = false }

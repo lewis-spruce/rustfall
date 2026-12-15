@@ -536,30 +536,45 @@ fn the_spec_check_rejects_frames_outside_the_spec() {
 }
 
 #[test]
-fn brain_requires_the_bearer_token_on_the_handshake() {
+fn brain_requires_a_token_proof_on_the_handshake() {
+    use rustfall_client_core::handshake::{self, new_nonce};
     run(async {
         let hub = Hub::new(config("fake", "fake", "fake:search"));
         assert_eq!(hub.token().len(), 64);
         let err = connect_raw(&hub, request("/v1/session")).await.unwrap_err();
-        assert!(err.contains("401"), "no token: {err}");
-        for bad in [
-            "Bearer nope".to_string(),
-            format!("Bearer {}x", hub.token()),
-            hub.token().to_string(),
-            format!("Basic {}", hub.token()),
-        ] {
+        assert!(err.contains("401"), "no proof: {err}");
+        // The raw token is no longer accepted, nor a proof of the wrong token.
+        for bad in [format!("Bearer {}", hub.token()), "Rustfall-Proof nope".to_string(), hub.token().to_string()] {
             let mut req = request("/v1/session");
             req.headers_mut().insert("authorization", bad.parse().unwrap());
+            req.headers_mut().insert(handshake::NONCE_HEADER, new_nonce().unwrap().parse().unwrap());
             let err = connect_raw(&hub, req).await.unwrap_err();
             assert!(err.contains("401"), "{bad}: {err}");
         }
+        let mut req = request("/v1/session");
+        prove(&mut req, &"0".repeat(64), &new_nonce().unwrap());
+        assert!(connect_raw(&hub, req).await.unwrap_err().contains("401"), "wrong token");
+        // A proof without its nonce is refused.
+        let mut req = request("/v1/session");
+        req.headers_mut().insert("authorization", handshake::authorization(hub.token(), &new_nonce().unwrap()).parse().unwrap());
+        assert!(connect_raw(&hub, req).await.unwrap_err().contains("401"), "no nonce");
         // A browser is refused before the token is even looked at.
         let mut req = request("/v1/session");
         req.headers_mut().insert("origin", "https://example.invalid".parse().unwrap());
         assert!(connect_raw(&hub, req).await.unwrap_err().contains("403"));
+        // The right proof is accepted and answered with the brain's proof.
+        let nonce = new_nonce().unwrap();
         let mut req = request("/v1/session");
-        req.headers_mut().insert("authorization", format!("Bearer {}", hub.token()).parse().unwrap());
-        let mut ws = connect_raw(&hub, req).await.expect("the right token is accepted");
+        prove(&mut req, hub.token(), &nonce);
+        let (a, b) = tokio::io::duplex(1 << 22);
+        tokio::spawn(hub.clone().websocket(b));
+        let (mut ws, resp) = tokio_tungstenite::client_async(req, a).await.expect("the right proof is accepted");
+        let proof = resp.headers().get(handshake::SERVER_PROOF_HEADER).map(|v| v.as_bytes());
+        assert!(handshake::server_proof_matches(proof, &nonce, hub.token()));
+        // The same nonce again is a replay.
+        let mut req = request("/v1/session");
+        prove(&mut req, hub.token(), &nonce);
+        assert!(connect_raw(&hub, req).await.unwrap_err().contains("401"), "replayed nonce");
         let create = json!({"type": "session.create", "data": {"mode": "dry-run", "modes": ["dry-run"]}});
         ws.send(Message::text(create.to_string())).await.unwrap();
         let first = tokio::time::timeout(Duration::from_secs(3), ws.next()).await.unwrap().unwrap().unwrap();
@@ -569,15 +584,13 @@ fn brain_requires_the_bearer_token_on_the_handshake() {
 
 #[test]
 fn brain_tokens_from_the_environment_are_checked() {
-    use rustfall_brain::server::{bearer_matches, token_from_env};
+    use rustfall_brain::server::token_from_env;
     assert_eq!(token_from_env(None).unwrap().len(), 64);
     assert_ne!(token_from_env(None).unwrap(), token_from_env(None).unwrap());
     assert!(token_from_env(Some("short".into())).is_err());
     assert!(token_from_env(Some(format!("{} ", "a".repeat(40)))).is_err());
     let t = "a".repeat(40);
     assert_eq!(token_from_env(Some(t.clone())).unwrap(), t);
-    assert!(bearer_matches(Some(format!("Bearer {t}").as_bytes()), &t));
-    assert!(!bearer_matches(None, &t) && !bearer_matches(Some(b"Bearer "), &t));
 }
 
 #[test]
@@ -587,7 +600,7 @@ fn a_client_that_leaves_before_session_create_leaves_nothing_behind() {
         let (a, b) = tokio::io::duplex(1 << 16);
         let handler = tokio::spawn(hub.clone().websocket(b));
         let mut req = request("/v1/session");
-        req.headers_mut().insert("authorization", format!("Bearer {}", hub.token()).parse().unwrap());
+        prove(&mut req, hub.token(), &rustfall_client_core::handshake::new_nonce().unwrap());
         let (ws, _) = tokio_tungstenite::client_async(req, a).await.unwrap();
         drop(ws);
         tokio::time::timeout(Duration::from_secs(1), handler).await.expect("the handler ended").unwrap();

@@ -4,7 +4,9 @@
 //! (127.0.0.1, ::1 or localhost). A remote brain over `wss://` is a later,
 //! opt-in step.
 //!
-//! Every handshake carries `Authorization: Bearer <token>`. The token of the
+//! Every handshake proves this client holds the brain token and checks the
+//! brain's proof back before anything is sent (see [`crate::handshake`]); the
+//! token itself never goes on the wire. The token of the
 //! brain on a port is, in order: the one this process gave the brain it
 //! started ([`set_brain_token`]), `RUSTFALL_BRAIN_TOKEN`, or
 //! `~/.rustfall/brain-<port>.token` (written 0600 by a running brain).
@@ -20,6 +22,7 @@ use std::time::Duration;
 use tungstenite::client::IntoClientRequest;
 use tungstenite::{Message, WebSocket};
 
+use crate::handshake;
 use crate::protocol::SESSION_PATH;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -115,17 +118,24 @@ impl WsTransport {
             )
         })?;
         let mut request = url.into_client_request().map_err(|e| format!("bad brain URL: {e}"))?;
-        let bearer = format!("Bearer {token}").parse().map_err(|_| "the brain token is not a valid header value".to_string())?;
-        request.headers_mut().insert("authorization", bearer);
+        let nonce = handshake::new_nonce()?;
+        let proof = handshake::authorization(&token, &nonce).parse().map_err(|_| "bad handshake proof".to_string())?;
+        request.headers_mut().insert("authorization", proof);
+        request.headers_mut().insert(handshake::NONCE_HEADER, nonce.parse().map_err(|_| "bad handshake nonce".to_string())?);
         let stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("cannot reach the brain: {e}"))?;
         stream.set_nodelay(true).ok();
         stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
-        let (ws, _resp) = tungstenite::client::client(request, stream).map_err(|e| match e {
+        let (ws, resp) = tungstenite::client::client(request, stream).map_err(|e| match e {
             tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r)) if r.status() == 401 => {
                 "the brain refused the token (401): is this the brain you started?".to_string()
             }
             e => format!("handshake failed: {e}"),
         })?;
+        // Nothing is sent until the brain has proved it holds the token too.
+        let proof = resp.headers().get(handshake::SERVER_PROOF_HEADER).map(|v| v.as_bytes());
+        if !handshake::server_proof_matches(proof, &nonce, &token) {
+            return Err(format!("the process on port {} is not the brain this client started", addr.port()));
+        }
         Ok(WsTransport { ws })
     }
 }
@@ -199,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn the_handshake_carries_the_brain_token() {
+    fn the_handshake_proves_the_token_without_sending_it() {
         use std::net::TcpListener;
         use tungstenite::handshake::server::{ErrorResponse, Request, Response};
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -207,11 +217,17 @@ mod tests {
         let token = new_token().unwrap();
         assert_eq!(token.len(), 64);
         set_brain_token(port, &token);
+        let key = token.clone();
         let server = std::thread::spawn(move || {
+            let token = key;
             let (stream, _) = listener.accept().unwrap();
             let mut seen = None;
-            let check = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
-                seen = req.headers().get("authorization").map(|v| v.to_str().unwrap().to_string());
+            let check = |req: &Request, mut resp: Response| -> Result<Response, ErrorResponse> {
+                let auth = req.headers().get("authorization").map(|v| v.to_str().unwrap().to_string());
+                let nonce = req.headers()[handshake::NONCE_HEADER].to_str().unwrap().to_string();
+                let proof = handshake::server_proof(&token, &nonce).parse().unwrap();
+                resp.headers_mut().insert(handshake::SERVER_PROOF_HEADER, proof);
+                seen = Some((auth, nonce));
                 Ok(resp)
             };
             let _ws = tungstenite::accept_hdr(stream, check).unwrap();
@@ -219,7 +235,10 @@ mod tests {
         });
         let url = format!("ws://127.0.0.1:{port}/v1/session");
         let _t = WsTransport::connect(&url, Duration::from_secs(5)).unwrap();
-        assert_eq!(server.join().unwrap(), Some(format!("Bearer {token}")));
+        let (auth, nonce) = server.join().unwrap().unwrap();
+        let auth = auth.unwrap();
+        assert!(!auth.contains(&token), "the token never goes on the wire");
+        assert!(handshake::client_proof_matches(Some(auth.as_bytes()), &nonce, &token));
         clear_brain_token(port);
     }
 
@@ -243,5 +262,39 @@ mod tests {
         assert!(err.contains("401"), "{err}");
         server.join().unwrap();
         clear_brain_token(port);
+    }
+
+    /// A listener that accepts any handshake but cannot prove the token: the
+    /// client refuses it before sending a single frame.
+    #[test]
+    fn a_brain_without_a_valid_proof_gets_nothing() {
+        use std::io::Read;
+        use std::net::TcpListener;
+        use tungstenite::handshake::server::{ErrorResponse, Request, Response};
+        for proof in [None, Some("00".repeat(32))] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            set_brain_token(port, &new_token().unwrap());
+            let server = std::thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let check = |_: &Request, mut resp: Response| -> Result<Response, ErrorResponse> {
+                    if let Some(p) = proof {
+                        resp.headers_mut().insert(handshake::SERVER_PROOF_HEADER, p.parse().unwrap());
+                    }
+                    Ok(resp)
+                };
+                let ws = tungstenite::accept_hdr(stream, check).unwrap();
+                let mut stream = ws.into_inner();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut after = Vec::new();
+                let _ = stream.read_to_end(&mut after);
+                after
+            });
+            let url = format!("ws://127.0.0.1:{port}/v1/session");
+            let err = WsTransport::connect(&url, Duration::from_secs(5)).err().expect("an unproven brain is refused");
+            assert!(err.contains(&format!("port {port} is not the brain this client started")), "{err}");
+            assert!(server.join().unwrap().is_empty(), "nothing was sent to it");
+            clear_brain_token(port);
+        }
     }
 }

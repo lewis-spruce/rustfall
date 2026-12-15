@@ -8,9 +8,14 @@ validates against the schema; binary frames carry media with a 13-byte header
 
 ## Connecting
 
-The handshake must carry `Authorization: Bearer <token>`; without it, or with
-the wrong token, the brain answers 401 (a request with an `Origin` header gets
-403 first). The token is 32 random bytes in hex, new for every brain launch:
+The handshake authenticates both ends with a token that never goes on the
+wire. The client sends a fresh nonce (`x-rustfall-nonce`, 16+ random bytes in
+lowercase hex) and `Authorization: Rustfall-Proof <hex>`, the HMAC-SHA256 of
+`rustfall-client-v1:<nonce>` keyed with the token. A missing or wrong proof,
+or a nonce the brain has already seen, gets 401 (a request with an `Origin`
+header gets 403 first). The brain answers with `x-rustfall-server-proof`, the
+HMAC-SHA256 of `rustfall-server-v1:<nonce>`; the client sends nothing until
+that checks out. The token is 32 random bytes in hex, new for every brain launch:
 
 - rustfall.app makes one when it starts the brain and hands it to the brain
   and its own client (`RUSTFALL_BRAIN_TOKEN` in the brain's environment).
@@ -20,7 +25,8 @@ the wrong token, the brain answers 401 (a request with an `Origin` header gets
   brain already running on this machine reads it from there.
 
 The brain never prints the token. `--remote-brain` changes only the listen
-address; the token is still required, and the remote client gets it out of band.
+address; the proofs are still required, and the remote client gets the token
+out of band.
 
 ## What the file holds
 
@@ -62,4 +68,4 @@ on one side and not here fails the tests.
 - Esc twice stops everything (`computer.input.nack` with scope `escape`).
 - A client without UI denies every `confirm.request`.
 - The brain listens on loopback only unless the user opts into a remote brain,
-  and every connection presents the brain token.
+  and both ends of every connection prove they hold the brain token.
