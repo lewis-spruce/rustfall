@@ -68,6 +68,7 @@ pub struct ReqwestTransport {
 
 impl ReqwestTransport {
     pub fn new() -> Result<Self> {
+        crate::tls::install_provider();
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(10))
@@ -79,6 +80,7 @@ impl ReqwestTransport {
 
     /// A client that ignores HTTP(S)_PROXY (loopback servers).
     pub fn no_proxy(timeout: Duration) -> Result<Self> {
+        crate::tls::install_provider();
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .no_proxy()

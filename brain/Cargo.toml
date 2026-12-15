@@ -16,18 +16,23 @@ serde_json.workspace = true
 async-stream = "=0.3.6"
 base64 = "=0.23.1"
 clap = { version = "=4.6.10", features = ["derive"] }
-fancy-regex = "=0.21.0"
 futures-util = { version = "=0.3.34", default-features = false, features = ["std", "alloc", "sink"] }
 image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
 regex = "=1.13.2"
-reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "stream"] }
-rusqlite = { version = "=0.44.0", features = ["bundled"] }
+# One TLS stack: rustls with the ring provider (installed in src/tls.rs) and
+# the platform verifier (the OS trust store), for HTTP and WebSockets alike.
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "stream"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "=0.7.1"
+# Links the system libsqlite3 (macOS ships one; Linux needs libsqlite3-dev).
+# Windows has none, so it builds the bundled copy (see below).
+rusqlite = "=0.44.0"
 tokio = { version = "=1.54.2", default-features = false, features = ["rt", "macros", "time", "sync", "io-std", "io-util", "signal", "process", "net"] }
 toml = { version = "=1.2.3", features = ["preserve_order"] }
 libc = "=0.2.191"
 bytes = "=1.12.2"
 # The v1 session server (WebSocket) and the MCP HTTP endpoint, loopback only.
-tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake", "connect", "rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake", "connect", "__rustls-tls"] }
 # Dexter pointer wire format (msgpack).
 rmpv = "=1.3.1"
 hyper = { version = "=1.13.1", default-features = false, features = ["server", "http1"] }
@@ -40,3 +45,6 @@ getrandom = "=0.4.4"
 # AX API are called through plain C declarations in src/act/macos/ffi.rs.
 block2 = "=0.6.2"
 objc2 = "=0.6.5"
+
+[target.'cfg(windows)'.dependencies]
+rusqlite = { version = "=0.44.0", features = ["bundled"] }

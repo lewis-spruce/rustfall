@@ -30,6 +30,7 @@ pub mod safety;
 pub mod server;
 pub mod tasks;
 pub mod telemetry;
+pub(crate) mod tls;
 pub mod types;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

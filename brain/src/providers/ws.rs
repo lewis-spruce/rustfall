@@ -111,7 +111,10 @@ impl WsConnector for TungsteniteConnector {
                 req.headers_mut().insert(name, value);
             }
             let cfg = WebSocketConfig::default().max_message_size(max_size);
-            let (socket, _) = tokio_tungstenite::connect_async_with_config(req, Some(cfg), true).await.map_err(ws_error)?;
+            let connector = crate::tls::ws_connector()?;
+            let (socket, _) = tokio_tungstenite::connect_async_tls_with_config(req, Some(cfg), true, Some(connector))
+                .await
+                .map_err(ws_error)?;
             let (tx, rx) = socket.split();
             Ok(WsPair { tx: Box::new(TxHalf(tx)), rx: Box::new(RxHalf(rx)) })
         })

@@ -152,7 +152,8 @@ pub fn connect_ws(url: &str, key: Option<String>) -> BoxFuture<'static, Result<W
             req.headers_mut().insert("authorization", v);
         }
         let config = WebSocketConfig::default().max_message_size(Some(1 << 20));
-        let fut = tokio_tungstenite::connect_async_with_config(req, Some(config), true);
+        let connector = crate::tls::ws_connector()?;
+        let fut = tokio_tungstenite::connect_async_tls_with_config(req, Some(config), true, Some(connector));
         let (ws, _) = tokio::time::timeout(Duration::from_secs_f64(OPEN_TIMEOUT_S), fut)
             .await
             .map_err(|_| Error::timeout())?

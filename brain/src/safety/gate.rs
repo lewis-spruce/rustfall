@@ -36,15 +36,15 @@ static DENY_TEXT: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Command positions (including shell wrappers and pipelines) on Windows,
 /// instead of blocking ordinary prose such as "please format the report".
-pub static WINDOWS_DENY_TEXT: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
-    fancy_regex::Regex::new(
+pub static WINDOWS_DENY_TEXT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
         r#"(?ix)(?:^|[;&|({'\r\n"]|\b(?:cmd|powershell|pwsh)(?:\.exe)?\s+(?:[/-]\w+\s+)*)\s*
         @?(?:(?:[a-z]:)?[\\/\w.-]*[\\/])?
         (?:
             (?:del|erase|rd|rmdir|deltree|diskpart|shutdown|taskkill|bcdedit|cipher\s+/w|
                remove-item|ri|rm|clear-disk|initialize-disk|format-volume|remove-partition|
                remove-volume|stop-computer|restart-computer|stop-process|invoke-expression|iex)
-               (?:\.exe)?(?=[\s/;"']|$)
+               (?:\.exe)?(?:[\s/;"']|$)
           | format(?:\.com|\.exe)?\s+(?:[a-z]:|/)
           | sc(?:\.exe)?\s+delete\b
           | reg(?:\.exe)?\s+(?:delete|import|restore)\b
@@ -206,9 +206,7 @@ impl SafetyGate {
             let text = cmd.text().unwrap_or("");
             // The Windows check reads the raw text: normalize_for_deny drops
             // backslashes, which are path separators on Windows.
-            if DENY_TEXT.is_match(&normalize_for_deny(text))
-                || (self.windows && WINDOWS_DENY_TEXT.is_match(text).unwrap_or(false))
-            {
+            if DENY_TEXT.is_match(&normalize_for_deny(text)) || (self.windows && WINDOWS_DENY_TEXT.is_match(text)) {
                 return Some(Verdict::new("deny", "dangerous shell text"));
             }
             if text.contains('\n') || text.contains('\r') {
@@ -432,6 +430,26 @@ pub fn terminal_confirm() -> ConfirmFn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_deny_text_matches_commands_not_prose() {
+        for bad in [
+            "del /f /q C:\\x",
+            "cmd /c rd /s /q C:\\",
+            "powershell -NoProfile Remove-Item -Recurse x",
+            "format c:",
+            "a; shutdown /s",
+            "reg delete HKLM\\x",
+            "pwsh -enc AAAA",
+            "C:\\Windows\\System32\\diskpart.exe",
+            "taskkill",
+        ] {
+            assert!(WINDOWS_DENY_TEXT.is_match(bad), "{bad}");
+        }
+        for ok in ["please format the report", "delete the draft email", "the rm key", "remover", "dell laptop"] {
+            assert!(!WINDOWS_DENY_TEXT.is_match(ok), "{ok}");
+        }
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn a_late_answer_is_not_taken_for_the_next_question() {

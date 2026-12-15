@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 use std::sync::{LazyLock, Mutex};
 
-use fancy_regex::Regex;
+use regex::{Captures, Regex};
 
 use crate::config::DEFAULT_KEY_ENVS;
 use crate::env::{Env, ProcessEnv};
@@ -34,21 +34,44 @@ static PATTERNS: LazyLock<Vec<(Regex, String)>> = LazyLock::new(|| {
         p(format!(r#"(?i)(authorization"?\s*[:=]\s*"?{AUTH_SCHEMES}\s+)[^\s"',;&}}]{{6,}}"#), format!("${{1}}{MARK}")),
         // ?key=... &api_key=... &access_token=...
         p(r#"(?i)([?&;](?:key|api[_-]?key|apikey|access[_-]?token|token|secret)=)[^&\s"'<>]+"#.into(), format!("${{1}}{MARK}")),
-        // api-key: ..., x-api-key=..., "api_key": "...", Authorization: <raw token>
-        p(
-            format!(
-                r#"(?i)((?:x-goog-api-key|x-api-key|api[_-]?key|access[_-]?token|authorization)"?\s*[:=]\s*"?)(?!Bearer\b|Basic\b|{AUTH_SCHEMES}\b)[^\s"',;&}}]{{6,}}"#
-            ),
-            format!("${{1}}{MARK}"),
-        ),
-        // OpenAI, OpenRouter, Anthropic, DashScope style: sk-..., sk-or-v1-..., sk-ant-...
-        p(r"\bsk-[A-Za-z0-9_\-]{8,}".into(), MARK.into()),
-        // Google API keys
-        p(r"\bAIza[0-9A-Za-z_\-]{30,}".into(), MARK.into()),
-        // JWTs: three base64url segments, the first carrying the {"alg"... header
-        p(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}".into(), MARK.into()),
     ]
 });
+
+/// api-key: ..., x-api-key=..., "api_key": "...", Authorization: <raw token>.
+/// A value that starts with an auth scheme word was handled above.
+static RAW_KEY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)((?:x-goog-api-key|x-api-key|api[_-]?key|access[_-]?token|authorization)"?\s*[:=]\s*"?)([^\s"',;&}]{6,})"#)
+        .expect("redact pattern")
+});
+static SCHEME_WORD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"(?i)^(?:Bearer|Basic|{AUTH_SCHEMES})\b")).expect("redact pattern"));
+
+static TOKEN_SHAPES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    [
+        // OpenAI, OpenRouter, Anthropic, DashScope style: sk-..., sk-or-v1-..., sk-ant-...
+        r"\bsk-[A-Za-z0-9_\-]{8,}",
+        // Google API keys
+        r"\bAIza[0-9A-Za-z_\-]{30,}",
+        // JWTs: three base64url segments, the first carrying the {"alg"... header
+        r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}",
+    ]
+    .iter()
+    .map(|re| Regex::new(re).expect("redact pattern"))
+    .collect()
+});
+
+fn redact_raw_keys(text: &str) -> String {
+    RAW_KEY
+        .replace_all(text, |c: &Captures| {
+            let (prefix, value) = (&c[1], &c[2]);
+            match SCHEME_WORD.find(value) {
+                // Not a raw key, but a later key name inside it still counts.
+                Some(m) => format!("{prefix}{}{}", m.as_str(), redact_raw_keys(&value[m.end()..])),
+                None => format!("{prefix}{MARK}"),
+            }
+        })
+        .into_owned()
+}
 
 /// Treat env var `name` as holding a secret from now on.
 pub fn remember_env(name: &str) {
@@ -106,6 +129,10 @@ pub fn redact_env(text: &str, extra: &[&str], env: &dyn Env) -> String {
     }
     for (re, repl) in PATTERNS.iter() {
         text = re.replace_all(&text, repl.as_str()).into_owned();
+    }
+    text = redact_raw_keys(&text);
+    for re in TOKEN_SHAPES.iter() {
+        text = re.replace_all(&text, MARK).into_owned();
     }
     text
 }
