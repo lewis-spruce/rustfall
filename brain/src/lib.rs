@@ -20,7 +20,7 @@ pub mod elements;
 pub mod env;
 pub mod error;
 pub mod host;
-pub mod instant;
+pub(crate) mod instant;
 pub mod live;
 pub mod mcp;
 pub mod point;
