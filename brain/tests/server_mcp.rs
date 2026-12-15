@@ -219,7 +219,10 @@ fn bridge_reaches_the_app_session_through_the_control_socket() {
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
         let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let mut req = format!("ws://127.0.0.1:{port}/v1/session").into_client_request().unwrap();
-        req.headers_mut().insert("authorization", format!("Bearer {token}").parse().unwrap());
+        let nonce = rustfall_client_core::handshake::new_nonce().unwrap();
+        req.headers_mut()
+            .insert("authorization", rustfall_client_core::handshake::authorization(&token, &nonce).parse().unwrap());
+        req.headers_mut().insert(rustfall_client_core::handshake::NONCE_HEADER, nonce.parse().unwrap());
         let (mut ws, _) = tokio_tungstenite::client_async(req, stream).await.unwrap();
         let create = json!({"type": "session.create", "data": {"mode": "dry-run", "modes": ["dry-run", "background"]}});
         ws.send(Message::text(create.to_string())).await.unwrap();

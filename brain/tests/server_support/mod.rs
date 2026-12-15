@@ -89,16 +89,22 @@ pub struct Client {
     pub seen: Vec<Value>,
 }
 
-/// Connect with the hub's token unless `request` already says otherwise.
+/// Connect with a proof of the hub's token unless `request` already says otherwise.
 pub async fn connect(
     hub: &Arc<Hub>,
     mut request: tokio_tungstenite::tungstenite::handshake::client::Request,
 ) -> Result<Ws, String> {
     if !request.headers().contains_key("authorization") {
-        let bearer = format!("Bearer {}", hub.token()).parse().unwrap();
-        request.headers_mut().insert("authorization", bearer);
+        prove(&mut request, hub.token(), &rustfall_client_core::handshake::new_nonce().unwrap());
     }
     connect_raw(hub, request).await
+}
+
+/// Add the client nonce and proof of `token` to `request`.
+pub fn prove(request: &mut tokio_tungstenite::tungstenite::handshake::client::Request, token: &str, nonce: &str) {
+    use rustfall_client_core::handshake::{NONCE_HEADER, authorization};
+    request.headers_mut().insert("authorization", authorization(token, nonce).parse().unwrap());
+    request.headers_mut().insert(NONCE_HEADER, nonce.parse().unwrap());
 }
 
 /// Connect with exactly the headers of `request` (no token added).

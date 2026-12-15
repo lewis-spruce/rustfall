@@ -181,11 +181,12 @@ impl BrainProcess {
         self.keys_print = Some(brain_launch::fingerprint(keys));
         let deadline = Instant::now() + self.start_timeout;
         while Instant::now() < deadline {
-            if listening(host, port) {
-                return Outcome::Started;
-            }
+            // A dead child with something else on the port is a failure, never ours.
             if !self.running() {
                 break;
+            }
+            if listening(host, port) {
+                return Outcome::Started;
             }
             std::thread::sleep(Duration::from_millis(200));
         }

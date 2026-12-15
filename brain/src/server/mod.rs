@@ -2,9 +2,11 @@
 //!
 //! The brain listens on loopback (`ws://127.0.0.1:8765/v1/session`) unless
 //! the user opts into a remote brain. Browsers are refused: any request with
-//! an `Origin` header gets 403 at the handshake. Every handshake must carry
-//! `Authorization: Bearer <token>` (a random token per brain launch, compared
-//! in constant time) or it gets 401. The token comes from
+//! an `Origin` header gets 403 at the handshake. Both ends prove they hold a
+//! random per-launch token without sending it (see
+//! [`rustfall_client_core::handshake`]): a missing or wrong client proof, or
+//! a nonce already used, gets 401, and the response carries the brain's own
+//! proof so the client knows it reached the brain it started. The token comes from
 //! `RUSTFALL_BRAIN_TOKEN` (set by the app that starts the brain) or is
 //! generated, and is written 0600 to ~/.rustfall/brain-<port>.token so local
 //! clients of an already running brain can read it.
@@ -19,6 +21,7 @@ pub mod dispatch;
 pub mod live;
 pub mod session;
 
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -33,6 +36,8 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 
 pub use session::{Factories, Outgoing, Session};
+
+use rustfall_client_core::handshake;
 
 use crate::config::Config;
 use crate::error::{Error, Result};
@@ -92,9 +97,14 @@ pub struct Hub {
     pub cfg: Config,
     pub factories: Factories,
     sessions: Mutex<Vec<Arc<Session>>>,
-    /// Required as `Authorization: Bearer <token>` on every WebSocket handshake.
+    /// The key of the handshake proofs; never sent.
     token: String,
+    /// Handshake nonces already accepted in this launch (bounded, oldest first).
+    nonces: Mutex<(HashSet<String>, VecDeque<String>)>,
 }
+
+/// Most nonces remembered for replay checks.
+const MAX_NONCES: usize = 4096;
 
 /// The env var that hands the brain its WebSocket token.
 pub const TOKEN_ENV: &str = "RUSTFALL_BRAIN_TOKEN";
@@ -151,12 +161,6 @@ pub fn write_token_file(home: &Path, port: u16, token: &str) -> Result<impl Drop
     Ok(RemoveOnDrop(path))
 }
 
-/// True when `header` is exactly `Bearer <token>`.
-pub fn bearer_matches(header: Option<&[u8]>, token: &str) -> bool {
-    let Some(h) = header.and_then(|h| h.strip_prefix(b"Bearer ")) else { return false };
-    constant_time(h, token.as_bytes())
-}
-
 fn close_frame(code: u16, reason: &str) -> Message {
     Message::Close(Some(CloseFrame { code: CloseCode::from(code), reason: reason.into() }))
 }
@@ -173,12 +177,28 @@ impl Hub {
     }
 
     pub fn with_token(cfg: Config, factories: Factories, token: String) -> Arc<Self> {
-        Arc::new(Hub { cfg, factories, sessions: Mutex::new(Vec::new()), token })
+        Arc::new(Hub { cfg, factories, sessions: Mutex::new(Vec::new()), token, nonces: Mutex::default() })
     }
 
-    /// The bearer token every WebSocket handshake must present.
+    /// The key both ends prove they hold at the WebSocket handshake.
     pub fn token(&self) -> &str {
         &self.token
+    }
+
+    /// Record `nonce`; false when it was already used in this launch.
+    fn fresh_nonce(&self, nonce: &str) -> bool {
+        let mut guard = self.nonces.lock().unwrap();
+        let (seen, order) = &mut *guard;
+        if !seen.insert(nonce.to_string()) {
+            return false;
+        }
+        order.push_back(nonce.to_string());
+        if order.len() > MAX_NONCES {
+            if let Some(old) = order.pop_front() {
+                seen.remove(&old);
+            }
+        }
+        true
     }
 
     pub fn sessions(&self) -> Vec<Arc<Session>> {
@@ -194,7 +214,8 @@ impl Hub {
         let path = Arc::new(Mutex::new(String::new()));
         let seen = path.clone();
         let token = self.token.clone();
-        let check = move |req: &Request, resp: Response| -> std::result::Result<Response, ErrorResponse> {
+        let hub = self.clone();
+        let check = move |req: &Request, mut resp: Response| -> std::result::Result<Response, ErrorResponse> {
             use tokio_tungstenite::tungstenite::http::StatusCode;
             *seen.lock().unwrap() = req.uri().path().to_string();
             let refuse = |status: StatusCode, why: &str| {
@@ -206,12 +227,18 @@ impl Hub {
                 // A browser page: never let a website drive this computer.
                 return refuse(StatusCode::FORBIDDEN, "browser origins are not allowed");
             }
+            let nonce = req.headers().get(handshake::NONCE_HEADER).and_then(|v| v.to_str().ok()).unwrap_or("");
             let auth = req.headers().get("authorization").map(|v| v.as_bytes());
-            if !bearer_matches(auth, &token) {
+            if !handshake::client_proof_matches(auth, nonce, &token) {
                 // Any local process (or the network with --remote-brain) could
                 // otherwise drive this computer and spend the keys.
-                return refuse(StatusCode::UNAUTHORIZED, "missing or wrong brain token");
+                return refuse(StatusCode::UNAUTHORIZED, "missing or wrong brain token proof");
             }
+            if !hub.fresh_nonce(nonce) {
+                return refuse(StatusCode::UNAUTHORIZED, "handshake nonce already used");
+            }
+            let proof = handshake::server_proof(&token, nonce).parse().expect("hex is a header value");
+            resp.headers_mut().insert(handshake::SERVER_PROOF_HEADER, proof);
             Ok(resp)
         };
         let config = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
