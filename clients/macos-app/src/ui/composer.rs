@@ -49,7 +49,6 @@ pub struct Composer {
     pill: bool,
     /// The pill's width as the page measured it.
     pill_w: f64,
-    lines: u8,
     /// Glass behind the editor and the pill (none: the page draws a fill).
     glass: Option<(Retained<NSView>, Retained<NSView>)>,
     /// The app that was frontmost when the composer was summoned.
@@ -88,7 +87,7 @@ impl Composer {
         panel.setSharingType(NSWindowSharingType::None);
         let web = web::make(mtm, "composer", (composer::WIDTH, composer::HEIGHT), on);
         let root = NSView::initWithFrame(NSView::alloc(mtm), frame);
-        let glass = backdrop(mtm, composer::HEIGHT / 2.0 - 9.0).zip(backdrop(mtm, composer::PILL_HEIGHT / 2.0));
+        let glass = backdrop(mtm, composer::HEIGHT / 2.0).zip(backdrop(mtm, composer::PILL_HEIGHT / 2.0));
         if let Some((shell, pill)) = &glass {
             root.addSubview(shell);
             root.addSubview(pill);
@@ -96,7 +95,7 @@ impl Composer {
         web.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         root.addSubview(&web); // on top: only text and controls are drawn by the page
         panel.setContentView(Some(&root));
-        Composer { panel, web, rendered: String::new(), pill: false, pill_w: 160.0, lines: 1, glass, prior: None }
+        Composer { panel, web, rendered: String::new(), pill: false, pill_w: 160.0, glass, prior: None }
     }
 
     /// Whether glass is drawn behind the page.
@@ -117,7 +116,7 @@ impl Composer {
             return;
         };
         let w = self.panel.frame().size.width;
-        let (s, p) = composer::surfaces(w, self.lines, self.pill.then_some(self.pill_w));
+        let (s, p) = composer::surfaces(w, self.pill.then_some(self.pill_w));
         shell.setFrame(rect(s));
         pill.setHidden(p.is_none());
         if let Some(p) = p {
@@ -171,12 +170,10 @@ impl Composer {
         }
     }
 
-    /// Grow or shrink for the pill row and the draft's lines, keeping the
-    /// top edge.
-    pub fn set_size(&mut self, mtm: MainThreadMarker, pill: bool, lines: Option<u8>) {
-        let lines = lines.unwrap_or(self.lines);
-        if (self.pill, self.lines) != (pill, lines) {
-            (self.pill, self.lines) = (pill, lines);
+    /// Grow or shrink for the pill row, keeping the top edge.
+    pub fn set_pill(&mut self, mtm: MainThreadMarker, pill: bool) {
+        if self.pill != pill {
+            self.pill = pill;
             if self.is_shown() {
                 self.place(self.panel.screen().or_else(|| pointer_screen(mtm)));
             }
@@ -188,18 +185,9 @@ impl Composer {
             return;
         };
         let v = screen.visibleFrame();
-        let [x, y, w, h] =
-            composer::place([v.origin.x, v.origin.y, v.size.width, v.size.height], composer::height(self.lines, self.pill));
+        let [x, y, w, h] = composer::place([v.origin.x, v.origin.y, v.size.width, v.size.height], composer::height(self.pill));
         self.panel.setFrame_display(rect([x, y, w, h]), true);
         self.layout();
-    }
-
-    /// Where the "…" menu opens: under the editor's trailing buttons
-    /// (screen points).
-    pub fn menu_at(&self) -> NSPoint {
-        let f = self.panel.frame();
-        let editor = composer::height(self.lines, false);
-        NSPoint::new(f.origin.x + f.size.width - 120.0, f.origin.y + f.size.height - editor - 4.0)
     }
 
     /// Shots only: let `screencapture` see the panel.

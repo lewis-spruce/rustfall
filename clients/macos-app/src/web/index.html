@@ -30,9 +30,9 @@ input:focus,select:focus{border-color:var(--canopy)}
 /* composer */
 body.composer{background:transparent;height:100vh;overflow:hidden}
 .cmp{display:flex;flex-direction:column;align-items:center}
-.shell{width:100%;min-height:58px;display:flex;align-items:flex-end;gap:2px;padding:11px 10px 11px 20px;border-radius:20px;background:var(--surface);border:.5px solid var(--hairS)}
+.shell{width:100%;height:58px;flex:none;display:flex;align-items:center;gap:2px;padding:0 11px 0 24px;border-radius:29px;background:var(--surface);border:.5px solid var(--hairS)}
 .shell:focus-within{border-color:rgba(255,98,51,.55)}
-.ed{flex:1;min-width:0;align-self:stretch;padding:6px 0;position:relative}
+.ed{flex:1;min-width:0;height:24px;position:relative}
 .ed textarea{display:block;width:100%;height:24px;margin:0;padding:0;border:0;outline:none;resize:none;overflow:hidden;background:none;color:var(--ink);caret-color:var(--canopy);font:16px/24px -apple-system,system-ui;-webkit-user-select:text}
 .ed textarea::placeholder{color:var(--ink3)}
 .lv{position:absolute;inset:0;display:none;align-items:center;gap:3px}
@@ -41,7 +41,7 @@ body.composer{background:transparent;height:100vh;overflow:hidden}
 .listening .ed textarea{visibility:hidden}.listening .lv{display:flex}
 .ic{width:36px;height:36px;border-radius:18px;flex:none;display:flex;align-items:center;justify-content:center;color:var(--ink2)}
 .ic:hover{background:var(--sunken)}.ic:focus-visible{outline:2px solid rgba(255,98,51,.6);outline-offset:-2px}
-.ic.more{color:var(--ink3)}
+
 .listening .ic.mic{background:var(--canopy);color:#fff}.ic.mic.off{color:var(--ink3)}
 .ic.halt{background:var(--ink);color:var(--surface)}.ic.halt i{width:10px;height:10px;border-radius:2px;background:currentColor}
 .ic[hidden]{display:none}
@@ -49,7 +49,7 @@ body.composer{background:transparent;height:100vh;overflow:hidden}
 .pill[hidden]{display:none}.pill #pt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pill .dot{background:var(--canopy)}.pill.notice .dot{background:var(--cutaway)}.pill.listen .dot{animation:p 1.5s infinite}
 .pill button{font-size:12px;font-weight:600;color:var(--canopy);padding:0 2px}
-.glass .shell,.glass .pill{background:var(--wash);border-color:transparent}.glass .ic:hover{background:var(--hair)}.glass .ed textarea::placeholder{color:var(--ink2)}.glass .ic.more,.glass:not(.listening) .ic.mic:not(.off){color:var(--ink);opacity:.72}
+.glass .shell,.glass .pill{background:var(--wash);border-color:transparent}.glass .ic:hover{background:var(--hair)}.glass .ed textarea::placeholder{color:var(--ink2)}.glass:not(.listening) .ic.mic:not(.off){color:var(--ink);opacity:.72}
 @media (prefers-reduced-motion:reduce){.lv i,.pill .dot{animation:none!important;transition:none}}
 /* windows */
 .art{background:linear-gradient(#8DB3EC,#C9D3EA,#F6C9A8,#F4A27C);display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
@@ -83,25 +83,22 @@ const ago=t=>{const s=Date.now()/1000-t;return s<3600?Math.max(1,Math.round(s/60
 let S=null, ui={page:0,pane:"General",sel:null,keyAcct:null};
 function modeSeg(){return `<div class="seg">${MODES.map(([id,t])=>{const dis=id=="drive"&&!S.settings.drive_consent;return `<button class="${S.settings.mode==id?"on":""}" ${dis?"disabled title='Turn on Allow Drive mode in Settings first'":""} data-set="mode" data-v='"${id}"'>${t}</button>`}).join("")}</div>`}
 function modeNote(){return S.scripted&&S.settings.mode!="guide"?"The Demo model always runs as a dry run: it plans and clicks nothing.":(MODES.find(m=>m[0]==S.settings.mode)||MODES[0])[2]}
-const STOPSQ=`<i></i>`,MORE=`<svg width="16" height="4" viewBox="0 0 16 4" fill="currentColor"><circle cx="2" cy="2" r="1.6"/><circle cx="8" cy="2" r="1.6"/><circle cx="14" cy="2" r="1.6"/></svg>`;
+const STOPSQ=`<i></i>`;
 function composerBuild(){document.getElementById("root").innerHTML=`<div class="cmp"><div class="shell" id="shell">
-<div class="ed"><textarea id="ask" rows="1" maxlength="4000" placeholder="Ask rustfall to do something" spellcheck="false" aria-label="Ask rustfall"></textarea><div class="lv" aria-hidden="true">${Array.from({length:28},(_,i)=>`<i style="--k:${(.35+.65*Math.abs(Math.sin(i*1.7+.4))*(1-Math.abs(i-13.5)/22)).toFixed(2)};--d:${(i%7)*.15}s"></i>`).join("")}</div></div>
-<button class="ic more" data-a="menu" title="More" aria-label="More: History, Settings, Quit">${MORE}</button>
+<div class="ed"><textarea id="ask" rows="1" wrap="off" maxlength="4000" placeholder="Ask rustfall to do something" spellcheck="false" aria-label="Ask rustfall"></textarea><div class="lv" aria-hidden="true">${Array.from({length:28},(_,i)=>`<i style="--k:${(.35+.65*Math.abs(Math.sin(i*1.7+.4))*(1-Math.abs(i-13.5)/22)).toFixed(2)};--d:${(i%7)*.15}s"></i>`).join("")}</div></div>
 <button class="ic mic" id="mic" data-a="talk" aria-label="Talk">${MIC}</button>
 <button class="ic halt" id="halt" data-a="stop" title="Stop task" aria-label="Stop task" hidden>${STOPSQ}</button></div>
 <div class="pill" id="pill" role="status" aria-live="polite" hidden><span class="dot"></span><span id="pt"></span><button id="pend" data-a="talk" aria-label="End voice" hidden>End</button></div></div>`;
 const ta=document.getElementById("ask");
 document.getElementById("shell").addEventListener("mousedown",e=>{if(!e.target.closest("button,textarea")){e.preventDefault();ta.focus()}});
-ta.addEventListener("keydown",e=>{if(e.key!="Enter"||e.shiftKey)return;e.preventDefault();if(e.isComposing||e.keyCode==229||!ta.value.trim())return;post({action:"ask",text:ta.value,composing:false});ta.value="";fit();ta.blur()});
-ta.addEventListener("input",fit)}
-function fit(){const ta=document.getElementById("ask");ta.style.height="24px";const n=Math.max(1,Math.min(3,Math.round(ta.scrollHeight/24)));ta.style.height=n*24+"px";ta.style.overflowY=ta.scrollHeight>n*24+1?"auto":"hidden";if(n!=ui.lines){ui.lines=n;post({action:"lines",n})}}
+ta.addEventListener("keydown",e=>{if(e.key!="Enter"||e.shiftKey)return;e.preventDefault();if(e.isComposing||e.keyCode==229||!ta.value.trim())return;post({action:"ask",text:ta.value,composing:false});ta.value="";ta.blur()})}
 function composerPatch(){const c=S,root=document.getElementById("root"),cmp=root.querySelector(".cmp");cmp.classList.toggle("listening",!!c.listening);cmp.classList.toggle("glass",!!c.glass);
 const mic=document.getElementById("mic");mic.classList.toggle("off",!!c.micOff);mic.title=c.listening?"End voice":c.micOff?"Microphone not allowed: see Settings > Privacy":`Talk (or hold ${c.talk})`;mic.setAttribute("aria-label",c.listening?"End voice":"Talk");
 document.getElementById("halt").hidden=!c.busy;
 const pill=document.getElementById("pill"),p=c.pill;pill.hidden=!p;if(p){const t=document.getElementById("pt");if(t.textContent!=p.text){t.textContent=p.text;pill.title=p.text}
 pill.classList.toggle("notice",!!p.notice);pill.classList.toggle("listen",!!p.end);document.getElementById("pend").hidden=!p.end;
 const w=Math.ceil(pill.getBoundingClientRect().width);if(w!=ui.pw){ui.pw=w;post({action:"pill",w})}}
-if(c.shotDraft&&!ui.drafted){ui.drafted=1;document.getElementById("ask").value=c.shotDraft;fit()}}
+if(c.shotDraft&&!ui.drafted){ui.drafted=1;document.getElementById("ask").value=c.shotDraft}}
 const PAGES=["microphone","screen","accessibility","model","share","try","sayhi"];
 const COPY={microphone:["Let rustfall hear you","rustfall hears you while you hold the talk keys. Your voice goes to the model you pick.","Waiting for Microphone"],
 screen:["Let rustfall see your screen","While it is running, rustfall streams your screen to the model you pick, so it can see what you see and where to click.","Waiting for Screen Recording"],
@@ -166,7 +163,7 @@ if(focus){const i=document.getElementById(focus);if(i){i.focus();try{i.setSelect
 }
 window.ff={focus(){const t=document.getElementById("ask");if(t&&!(S&&S.listening))t.focus()},
 level(x){const e=document.getElementById("shell");if(e)e.style.setProperty("--lv",Math.sqrt(Math.max(0,Math.min(1,+x||0))).toFixed(3))},
-render(s){S=s;if(VIEW=="composer"){if(!ui.built){ui.built=1;ui.lines=1;composerBuild()}composerPatch();return}if(s.shotPage!=null&&!ui.shot){ui.shot=1;ui.page=s.shotPage}if(VIEW=="onboarding"&&ui.page==4&&s.settings.accepted_recipients&&ui.acceptNext){ui.acceptNext=false;ui.page=5}draw()}};
+render(s){S=s;if(VIEW=="composer"){if(!ui.built){ui.built=1;composerBuild()}composerPatch();return}if(s.shotPage!=null&&!ui.shot){ui.shot=1;ui.page=s.shotPage}if(VIEW=="onboarding"&&ui.page==4&&s.settings.accepted_recipients&&ui.acceptNext){ui.acceptNext=false;ui.page=5}draw()}};
 document.addEventListener("click",e=>{const b=e.target.closest("[data-a],[data-set],[data-ui]");if(!b||b.disabled)return;const d=b.dataset;
 if(d.set){post({action:"set",key:d.set,value:JSON.parse(d.v)});return}
 if(d.ui){if(d.ui=="next")ui.page=Math.min(PAGES.length-1,ui.page+1);if(d.ui=="pane")ui.pane=d.v;if(d.ui=="sel")ui.sel=d.v;if(d.ui=="replace")ui.replace=d.v;draw();return}

@@ -91,8 +91,6 @@ pub struct App {
     delegate: Option<Retained<Delegate>>,
     icons: Vec<Retained<NSImage>>,
     composer: Option<Composer>,
-    /// The "…" button asked for the menu: opened once the app is unborrowed.
-    menu_at: Option<NSPoint>,
     windows: HashMap<String, (Retained<NSWindow>, Retained<WKWebView>)>,
     rendered: HashMap<String, String>,
     status: Status,
@@ -172,7 +170,7 @@ define_class!(
             let button = with(|a| a.status_item.as_ref().and_then(|i| i.button(mtm))).flatten();
             if let Some(b) = button {
                 let at = NSPoint::new(0.0, b.bounds().size.height + 5.0);
-                pop_menu(self, at, Some(&b));
+                pop_menu(self, at, &b);
             }
         }
 
@@ -251,7 +249,6 @@ impl App {
             delegate: None,
             icons: Vec::new(),
             composer: None,
-            menu_at: None,
             windows: HashMap::new(),
             rendered: HashMap::new(),
             status: Status::Off,
@@ -1023,16 +1020,9 @@ impl App {
             }
             Cmd::Stop => self.stop(),
             Cmd::Hide => self.hide_composer(),
-            Cmd::Menu => self.menu_at = self.composer.as_ref().map(Composer::menu_at),
             Cmd::Pill(w) => {
                 if let Some(c) = &mut self.composer {
                     c.set_pill_width(w);
-                }
-            }
-            Cmd::Lines(n) => {
-                let pill = self.activity().pill().is_some();
-                if let Some(c) = &mut self.composer {
-                    c.set_size(self.mtm, pill, Some(n));
                 }
             }
         }
@@ -1081,7 +1071,7 @@ impl App {
         }
         let json = v.to_string();
         if let Some(c) = &mut self.composer {
-            c.set_size(self.mtm, pill, None);
+            c.set_pill(self.mtm, pill);
             if c.rendered != json {
                 web::render(&c.web, &json);
                 c.rendered = json;
@@ -1123,23 +1113,14 @@ impl App {
 
 /// From any web view.
 fn on_action(view: &str, json: &str) {
-    let Ok(v) = serde_json::from_str::<Value>(json) else {
-        return;
-    };
-    // The menu runs its own loop and its items reach the app: open it
-    // only once the app is no longer borrowed.
-    let menu = with(|a| {
-        a.action(view, &v);
-        a.menu_at.take().zip(a.delegate.clone())
-    });
-    if let Some(Some((at, d))) = menu {
-        pop_menu(&d, at, None);
+    if let Ok(v) = serde_json::from_str::<Value>(json) {
+        with(|a| a.action(view, &v));
     }
 }
 
-/// History, Settings, Stop (while working) and Quit, at `at` in `view`
-/// (screen points when `view` is None).
-fn pop_menu(target: &Delegate, at: NSPoint, view: Option<&objc2_app_kit::NSView>) {
+/// History, Settings, Stop (while working) and Quit, at `at` in `view`.
+/// Opened outside `with`: its items reach the app themselves.
+fn pop_menu(target: &Delegate, at: NSPoint, view: &objc2_app_kit::NSView) {
     let mtm = target.mtm();
     let busy = with(|a| a.activity().busy()).unwrap_or(false);
     let menu = NSMenu::new(mtm);
@@ -1167,7 +1148,7 @@ fn pop_menu(target: &Delegate, at: NSPoint, view: Option<&objc2_app_kit::NSView>
         item.setEnabled(on);
         menu.addItem(&item);
     }
-    menu.popUpMenuPositioningItem_atLocation_inView(None, at, view);
+    menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(view));
 }
 
 /// Ask macOS first (an app appears under a privacy setting only after it

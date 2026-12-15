@@ -1,5 +1,6 @@
-//! The composer: a small editor at the top of the screen, with a mic and a
-//! Stop button, and an activity pill below it. Placement, what the page may
+//! The composer: one slim capsule at the top of the screen holding the
+//! draft, a mic and (while working) Stop, and a smaller activity pill below
+//! it only while something is happening. Placement, what the page may
 //! ask for, and what the pill says. Pure and unit tested.
 
 use serde_json::Value;
@@ -10,19 +11,15 @@ pub const WIDTH: f64 = 400.0;
 pub const HEIGHT: f64 = 58.0;
 pub const TOP: f64 = 12.0;
 pub const SIDES: f64 = 24.0;
-/// Each extra line of a long draft; the editor grows to `MAX_LINES`, then scrolls.
-pub const LINE: f64 = 24.0;
-pub const MAX_LINES: u8 = 3;
 /// The pill row below the editor: its gap and height.
 pub const PILL_GAP: f64 = 6.0;
 pub const PILL_HEIGHT: f64 = 28.0;
 /// Longest request the page may send.
 pub const MAX_TEXT: usize = 4000;
 
-/// Panel height for a draft of `lines` lines, with or without the pill row.
-pub fn height(lines: u8, pill: bool) -> f64 {
-    let editor = HEIGHT + LINE * f64::from(lines.clamp(1, MAX_LINES) - 1);
-    if pill { editor + PILL_GAP + PILL_HEIGHT } else { editor }
+/// Panel height with or without the pill row.
+pub fn height(pill: bool) -> f64 {
+    if pill { HEIGHT + PILL_GAP + PILL_HEIGHT } else { HEIGHT }
 }
 
 /// The panel frame `[x, y, w, h]` (Cocoa, y up) for a screen's visible
@@ -37,10 +34,9 @@ pub fn place(visible: [f64; 4], h: f64) -> [f64; 4] {
 /// The glass behind the editor and the pill, in the panel's view
 /// (y up, origin bottom-left) for a panel `w` wide: the editor at the top,
 /// the pill (when `pill_w` is given) centred below it.
-pub fn surfaces(w: f64, lines: u8, pill_w: Option<f64>) -> ([f64; 4], Option<[f64; 4]>) {
-    let editor = height(lines, false);
-    let total = height(lines, pill_w.is_some());
-    let shell = [0.0, total - editor, w, editor];
+pub fn surfaces(w: f64, pill_w: Option<f64>) -> ([f64; 4], Option<[f64; 4]>) {
+    let total = height(pill_w.is_some());
+    let shell = [0.0, total - HEIGHT, w, HEIGHT];
     let pill = pill_w.map(|p| {
         let p = p.clamp(PILL_HEIGHT, w);
         [((w - p) / 2.0).round(), 0.0, p, PILL_HEIGHT]
@@ -59,10 +55,6 @@ pub enum Cmd {
     Stop,
     /// Escape: hide, keeping the draft.
     Hide,
-    /// The "…" button: the History / Settings / Stop / Quit menu.
-    Menu,
-    /// The draft now takes this many lines (1 to `MAX_LINES`).
-    Lines(u8),
     /// The pill's width in points, for the glass behind it.
     Pill(f64),
 }
@@ -79,11 +71,6 @@ pub fn parse(msg: &Value) -> Option<Cmd> {
         "talk" => Some(Cmd::Talk),
         "stop" => Some(Cmd::Stop),
         "hide" => Some(Cmd::Hide),
-        "menu" => Some(Cmd::Menu),
-        "lines" => {
-            let n = msg.get("n")?.as_u64()?;
-            (1..=u64::from(MAX_LINES)).contains(&n).then_some(Cmd::Lines(n as u8))
-        }
         "pill" => {
             let w = msg.get("w")?.as_f64()?;
             (w > 0.0 && w <= WIDTH).then_some(Cmd::Pill(w))
@@ -175,13 +162,11 @@ mod tests {
     fn centred_below_the_visible_top_and_top_anchored() {
         // 1512 x 982 screen, 37 pt menu bar: visible frame [0, 0, 1512, 945].
         let v = [0.0, 0.0, 1512.0, 945.0];
-        assert_eq!(place(v, height(1, false)), [556.0, 945.0 - 12.0 - 58.0, 400.0, 58.0]);
-        let tall = place(v, height(3, true));
-        assert_eq!(tall[3], 58.0 + 48.0 + 6.0 + 28.0);
+        assert_eq!(place(v, height(false)), [556.0, 945.0 - 12.0 - 58.0, 400.0, 58.0]);
+        let tall = place(v, height(true));
+        assert_eq!(tall[3], 58.0 + 6.0 + 28.0);
         assert_eq!(tall[1] + tall[3], 945.0 - TOP, "growing keeps the top edge");
         assert_eq!(tall[0], 556.0);
-        assert_eq!(height(9, false), height(3, false));
-        assert_eq!(height(0, false), HEIGHT);
     }
 
     #[test]
@@ -195,12 +180,12 @@ mod tests {
 
     #[test]
     fn glass_sits_behind_the_editor_and_the_centred_pill() {
-        let (shell, pill) = surfaces(400.0, 1, None);
+        let (shell, pill) = surfaces(400.0, None);
         assert_eq!((shell, pill), ([0.0, 0.0, 400.0, 58.0], None));
-        let (shell, pill) = surfaces(400.0, 2, Some(180.0));
-        assert_eq!(shell, [0.0, 34.0, 400.0, 82.0]);
+        let (shell, pill) = surfaces(400.0, Some(180.0));
+        assert_eq!(shell, [0.0, 34.0, 400.0, 58.0]);
         assert_eq!(pill, Some([110.0, 0.0, 180.0, 28.0]));
-        assert_eq!(surfaces(300.0, 1, Some(900.0)).1, Some([0.0, 0.0, 300.0, 28.0]));
+        assert_eq!(surfaces(300.0, Some(900.0)).1, Some([0.0, 0.0, 300.0, 28.0]));
     }
 
     #[test]
@@ -218,18 +203,15 @@ mod tests {
         assert_eq!(parse(&json!({"action": "ask", "text": "x", "composing": true})), None);
         assert_eq!(parse(&json!({"action": "ask", "text": 5})), None);
         assert_eq!(parse(&json!({"action": "ask"})), None);
-        for (a, c) in [("ready", Cmd::Ready), ("talk", Cmd::Talk), ("stop", Cmd::Stop), ("hide", Cmd::Hide), ("menu", Cmd::Menu)]
-        {
+        for (a, c) in [("ready", Cmd::Ready), ("talk", Cmd::Talk), ("stop", Cmd::Stop), ("hide", Cmd::Hide)] {
             assert_eq!(parse(&json!({ "action": a })), Some(c));
         }
-        for a in ["quit", "set", "saveKey", "open", "accept", "permission", "finish", "replay", "demo", "copy", ""] {
+        for a in
+            ["menu", "lines", "quit", "set", "saveKey", "open", "accept", "permission", "finish", "replay", "demo", "copy", ""]
+        {
             assert_eq!(parse(&json!({ "action": a, "key": "mode", "value": "drive" })), None, "{a}");
         }
         assert_eq!(parse(&json!("ask")), None);
-        assert_eq!(parse(&json!({"action": "lines", "n": 2})), Some(Cmd::Lines(2)));
-        for n in [json!(0), json!(4), json!(-1), json!(1.5), json!("2"), Value::Null] {
-            assert_eq!(parse(&json!({"action": "lines", "n": n})), None);
-        }
         assert_eq!(parse(&json!({"action": "pill", "w": 180.5})), Some(Cmd::Pill(180.5)));
         for w in [json!(0), json!(-3), json!(WIDTH + 1.0), json!("90"), Value::Null] {
             assert_eq!(parse(&json!({"action": "pill", "w": w})), None);
