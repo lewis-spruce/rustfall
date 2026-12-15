@@ -2,54 +2,46 @@
 
 Thanks for helping. A few rules keep this project safe to run on people's machines.
 
+## Issues first
+
+Pull requests are limited to collaborators. Open an issue first to report a bug or propose a change; if it fits, a collaborator picks it up or invites you.
+
 ## Setup
 
+You need Rust (`rustup`) and, on macOS, the Command Line Tools. From the repo root:
+
 ```bash
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -e ".[dev]"
-.venv/bin/python -m pytest
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
-### Windows development
-
-From the checkout in PowerShell:
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-.\.venv\Scripts\python.exe -m pytest
-```
-
-Keep Win32 calls behind platform checks. Test event encoding with a fake dispatcher, use synthetic frames, and bind local test servers to loopback only. The Swift app builds on macOS only.
+`make lint` and `make test` run the same. The client end-to-end tests build and start the brain (`rustfall serve --test-brain`) by themselves; set `RUSTFALL_BRAIN_BIN` to use a binary you built.
 
 ## Rules
 
-1. **Tests stay offline.** No network, no real screen injection. Use `providers/fake.py`, `decide/fake.py`, `httpx.MockTransport` and synthetic frames.
-2. **Dry-run stays the default.** Anything that injects input must go through `act/executor.py`, the safety gate and the kill switch.
-3. **No vendor SDKs.** Provider adapters use httpx directly and follow `providers/base.py` (`create(model, config)`, set `self.timing`, never put keys in errors).
+1. **Tests stay offline.** No network, no real screen capture or input. Use the fake providers and deciders (`brain/src/providers/fake.rs`, `brain/src/decide/fake.rs`), the fake OS backends (`clients/core/src/fakes.rs`), local loopback stubs and synthetic frames.
+2. **Dry-run stays the default.** Anything that injects input goes through the executor, the safety gate and the kill switch (Esc twice).
+3. **No vendor SDKs.** Provider adapters speak HTTP or WebSocket directly, implement the `Provider` trait in `brain/src/providers/base.rs`, record timing, and never put keys in errors.
 4. **No remote telemetry or analytics,** ever. Local JSONL only.
-5. **Pin exact versions** for any new dependency and explain why it is needed.
+5. **Pin exact versions** (`=x.y.z`) for any new dependency, commit the `Cargo.lock` change, and explain why it is needed.
 6. **No secrets in code, tests, fixtures or git history.**
 
 ## Adding a provider
 
-1. Add `src/freefall/providers/<vendor>.py` with `create(model, config) -> Provider`.
-2. Register the vendor alias in `providers/__init__.py` (`VENDORS`).
-3. Add a key env var default in `config.py` (`DEFAULT_KEY_ENVS`) and a base URL if needed.
-4. Add a mocked streaming test in `tests/test_providers.py`.
+1. Add `brain/src/providers/<vendor>.rs` implementing `Provider`.
+2. Register the vendor in `get_provider` in `brain/src/providers/mod.rs`.
+3. Add its key variable to `DEFAULT_KEY_ENVS` in `brain/src/config.rs`, and a base URL if needed.
+4. Add a mocked streaming test under `brain/tests/`.
 
 ## Adding a decider
 
-Implement `decide/base.py`'s `Decider` protocol in `decide/<name>.py` with `create(spec_rest, config)`, register it in `decide/__init__.py`, and test it with a mocked transport.
+Implement the `Decider` trait from `brain/src/decide/base.rs` in `brain/src/decide/<name>.rs`, register it in `brain/src/decide/mod.rs`, and test it against a local stub.
 
-## Windows and Linux clients
+## Protocol and clients
 
-The Windows and Linux clients are Rust, in `clients/` (shared core plus one
-crate per OS); every test runs on any OS with fake backends:
-`make test-clients`. The wire protocol is `protocol/freefall-protocol.v1.json`;
-change it first, then the brain and the clients (`make test-protocol`). Layout,
-technology choice and the first tasks per OS: `clients/MONOREPO.md`.
+The wire contract is `protocol/rustfall-protocol.v1.json`. Change it first, then the brain and `clients/core/src/protocol.rs`; see `protocol/README.md`. Client layout and rules: `clients/README.md`. Keep OS calls behind `cfg(target_os = ...)` so the shared crates build and test everywhere.
 
 ## Style
 
-Python 3.11+, type hints, small modules, plain docstrings that say why. Run `pytest` before sending a change.
+`cargo fmt` with the root `rustfmt.toml`, clippy clean, small modules, comments that say why.
