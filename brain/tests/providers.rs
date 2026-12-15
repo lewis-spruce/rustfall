@@ -16,7 +16,7 @@ use rustfall_brain::providers::anthropic;
 use rustfall_brain::providers::base::{Provider, StreamRequest};
 use rustfall_brain::providers::gemini::{self, default_thinking};
 use rustfall_brain::providers::get_provider;
-use rustfall_brain::providers::http::{HttpRequest, MockTransport, default_transport, post_json, sse_body};
+use rustfall_brain::providers::http::{HttpRequest, MockTransport, ReqwestTransport, default_transport, post_json, sse_body};
 use rustfall_brain::providers::openai_compatible::{self, Flavor, OpenAICompatibleProvider};
 use rustfall_brain::types::{Frame, Message};
 use serde_json::{Value, json};
@@ -355,4 +355,40 @@ fn pooled_client_is_not_reused_across_event_loops() {
     assert_eq!(call(url.clone()), json!({"ok": true}));
     // A second runtime: the first one (and its connection tasks) is gone.
     assert_eq!(call(url), json!({"ok": true}));
+}
+
+/// A 302 is an error, not a hop: the redirect target is never requested.
+#[tokio::test(flavor = "current_thread")]
+async fn redirects_are_not_followed() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let hits = Arc::new(AtomicUsize::new(0));
+    let target = TcpListener::bind("127.0.0.1:0").unwrap();
+    let target_url = format!("http://{}/second", target.local_addr().unwrap());
+    let h = hits.clone();
+    std::thread::spawn(move || {
+        for conn in target.incoming() {
+            let Ok(mut s) = conn else { continue };
+            h.fetch_add(1, Ordering::SeqCst);
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}");
+        }
+    });
+    let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin_url = format!("http://{}/first", origin.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for conn in origin.incoming() {
+            let Ok(mut s) = conn else { continue };
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut line = String::new();
+            while r.read_line(&mut line).unwrap_or(0) > 0 && line.trim_end() != "" {
+                line.clear();
+            }
+            let head = format!("HTTP/1.1 302 Found\r\nlocation: {target_url}\r\ncontent-length: 0\r\n\r\n");
+            let _ = s.write_all(head.as_bytes());
+        }
+    });
+    let t = ReqwestTransport::no_proxy(std::time::Duration::from_secs(5)).unwrap();
+    let r = post_json(&t, &origin_url, vec![("x-api-key".into(), "k".into())], &json!({"q": 1}), None).await;
+    assert!(r.is_err(), "{r:?}");
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
 }

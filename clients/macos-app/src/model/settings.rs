@@ -93,16 +93,24 @@ pub fn read_json<T: serde::de::DeserializeOwned>(p: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(p).ok()?).ok()
 }
 
-/// Atomic write (temp file + rename), owner-only directory contents.
+/// Atomic write (temp file + rename); directory 0700 and file 0600 (history
+/// holds prompts and step text).
 pub fn write_json<T: Serialize>(p: &Path, v: &T) {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     let Ok(bytes) = serde_json::to_vec_pretty(v) else {
         return;
     };
     if let Some(dir) = p.parent() {
-        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
     }
     let tmp = p.with_extension("tmp");
-    if std::fs::write(&tmp, bytes).is_ok() {
+    let written = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).and_then(|mut f| {
+        // A leftover temp file keeps its old mode on open.
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        f.write_all(&bytes)
+    });
+    if written.is_ok() {
         let _ = std::fs::rename(&tmp, p);
     }
 }
@@ -128,6 +136,26 @@ mod tests {
         // A retired key (follow_cursor) is ignored, not an error.
         std::fs::write(dir.join("s.json"), r#"{"provider":"Gemini","follow_cursor":false}"#).unwrap();
         assert_eq!(store.load().provider, "Gemini");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn writes_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = std::env::temp_dir().join(format!("ff-perm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sub = dir.join("a/b");
+        let f = sub.join("h.json");
+        write_json(&f, &vec!["secret"]);
+        assert_eq!((mode(&sub), mode(&f)), (0o700, 0o600));
+        // A loose leftover temp file is tightened, and so is the result.
+        let tmp = f.with_extension("tmp");
+        std::fs::write(&tmp, "x").unwrap();
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_json(&f, &vec!["again"]);
+        assert_eq!(mode(&f), 0o600);
+        assert_eq!(read_json::<Vec<String>>(&f).unwrap(), vec!["again"]);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
