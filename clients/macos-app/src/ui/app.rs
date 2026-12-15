@@ -194,7 +194,6 @@ impl App {
         let history = History { tasks: history_path.as_deref().and_then(settings::read_json).unwrap_or_default() };
         let mut b = Buddy::new(overlay::pointer(mtm));
         b.visible = settings.show_buddy;
-        b.follow_pointer = settings.follow_cursor;
         let buddy = Rc::new(RefCell::new(b));
         let mut brain = BrainProcess::new();
         brain.bundle_path = NSBundle::mainBundle().bundlePath().to_string();
@@ -952,7 +951,6 @@ impl App {
             }
             "model" => self.brain_settings_changed(),
             "show_buddy" => self.buddy.borrow_mut().visible = self.settings.show_buddy,
-            "follow_cursor" => self.buddy.borrow_mut().follow_pointer = self.settings.follow_cursor,
             "let_model_see_rustfall" => self.overlay.set_visible_to_capture(self.settings.let_model_see_rustfall),
             "voice_on" | "voice_rate" => self.speech = speech::make(&self.speech_settings()),
             _ => {}
@@ -1191,7 +1189,6 @@ impl App {
         let target = (f.origin.x + 316.0, top + 152.0);
         {
             let mut b = self.buddy.borrow_mut();
-            b.follow_pointer = false;
             b.tip = target;
             b.request_confirm("demo", "Press Search", 30.0);
         }

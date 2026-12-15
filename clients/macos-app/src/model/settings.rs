@@ -21,7 +21,6 @@ pub struct Settings {
     /// Seconds a confirmation waits before it counts as no.
     pub countdown: u32,
     pub show_buddy: bool,
-    pub follow_cursor: bool,
     pub let_model_see_rustfall: bool,
     pub onboarded: bool,
     /// Companies accepted in the disclosure; None before the first acceptance.
@@ -46,7 +45,6 @@ impl Default for Settings {
             confirm_risky: true,
             countdown: 3,
             show_buddy: true,
-            follow_cursor: true,
             let_model_see_rustfall: false,
             onboarded: false,
             accepted_recipients: None,
@@ -127,6 +125,9 @@ mod tests {
         std::fs::write(dir.join("s.json"), r#"{"provider":"Gemini"}"#).unwrap();
         let old = store.load();
         assert_eq!((old.provider.as_str(), old.countdown), ("Gemini", 3));
+        // A retired key (follow_cursor) is ignored, not an error.
+        std::fs::write(dir.join("s.json"), r#"{"provider":"Gemini","follow_cursor":false}"#).unwrap();
+        assert_eq!(store.load().provider, "Gemini");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

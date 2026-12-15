@@ -183,8 +183,10 @@ pub struct Buddy {
     pub state: State,
     pub label: String,
     pub tip: (f64, f64),
+    /// The user's master switch.
     pub visible: bool,
-    pub follow_pointer: bool,
+    /// Acting on screen since the last Idle.
+    pub acting: bool,
     pub flight: Option<Flight>,
     pub bubble: Option<Bubble>,
     pub confirm: Option<Confirm>,
@@ -192,26 +194,19 @@ pub struct Buddy {
     pub ripple: Option<((f64, f64), f64)>,
     pub mic_level: f64,
     pub time: f64,
-    velocity: (f64, f64),
-    last: f64,
     reset_at: Option<f64>,
     hold_until: Option<f64>,
     out: Vec<Out>,
 }
 
-/// Where the cursor rests relative to the pointer when idle.
+/// Where the cursor appears relative to the pointer.
 pub const REST_OFFSET: (f64, f64) = (24.0, 20.0);
 /// How long Guide marks stay up.
 pub const GUIDE_SECONDS: f64 = 6.0;
 
 impl Buddy {
     pub fn new(pointer: (f64, f64)) -> Buddy {
-        Buddy {
-            tip: (pointer.0 + REST_OFFSET.0, pointer.1 + REST_OFFSET.1),
-            visible: true,
-            follow_pointer: true,
-            ..Default::default()
-        }
+        Buddy { tip: (pointer.0 + REST_OFFSET.0, pointer.1 + REST_OFFSET.1), visible: true, ..Default::default() }
     }
 
     pub fn set_label(&mut self, label: &str, detail: Option<&str>) {
@@ -226,6 +221,11 @@ impl Buddy {
 
     pub fn set(&mut self, s: State, text: Option<String>) {
         self.state = s;
+        match s {
+            State::Idle => self.acting = false,
+            State::Working | State::Waiting => self.acting = true,
+            _ => {}
+        }
         self.label = text.unwrap_or_else(|| s.word().to_string());
         self.reset_at = matches!(s, State::Error | State::Done).then_some(self.time + 4.0);
         // Never drop a pending confirmation silently: leaving Waiting answers no.
@@ -263,6 +263,7 @@ impl Buddy {
     /// Fly the hotspot to a global point.
     pub fn fly(&mut self, target: (f64, f64)) {
         self.hold_until = None;
+        self.acting = true;
         self.flight = Some(Flight::plan(self.tip, target, self.time));
     }
 
@@ -288,10 +289,13 @@ impl Buddy {
         self.hold_until = None;
     }
 
+    /// Drawn only while acting on screen: never at rest, never trailing.
+    pub fn shown(&self) -> bool {
+        self.visible && (self.acting || self.flight.is_some() || !self.marks.is_empty())
+    }
+
     /// One frame at time `t` with the real pointer at `pointer`.
     pub fn advance(&mut self, pointer: (f64, f64), t: f64) -> Vec<Out> {
-        let dt = if self.last == 0.0 { 1.0 / 60.0 } else { (t - self.last).min(0.05) };
-        self.last = t;
         self.time = t;
         if let Some(f) = self.flight {
             self.tip = f.point(t);
@@ -299,17 +303,9 @@ impl Buddy {
                 self.flight = None;
                 self.ripple = Some((f.end, t));
             }
-        } else if self.follow_pointer
-            && !matches!(self.state, State::Working | State::Waiting)
-            && self.hold_until.is_none_or(|h| t >= h)
-        {
-            let target = (pointer.0 + REST_OFFSET.0, pointer.1 + REST_OFFSET.1);
-            let k: f64 = 120.0;
-            let damp = 2.0 * k.sqrt() * 0.72;
-            let ax = k * (target.0 - self.tip.0) - damp * self.velocity.0;
-            let ay = k * (target.1 - self.tip.1) - damp * self.velocity.1;
-            self.velocity = (self.velocity.0 + ax * dt, self.velocity.1 + ay * dt);
-            self.tip = (self.tip.0 + self.velocity.0 * dt, self.tip.1 + self.velocity.1 * dt);
+        } else if !self.shown() {
+            // Hidden: wait by the pointer so the next flight starts there.
+            self.tip = (pointer.0 + REST_OFFSET.0, pointer.1 + REST_OFFSET.1);
         }
         if self.reset_at.is_some_and(|r| t > r) {
             self.set(State::Idle, Some(String::new()));
@@ -383,5 +379,36 @@ mod tests {
         b.set(State::Done, None);
         b.advance((0.0, 0.0), 10.0);
         assert_eq!(b.state, State::Idle);
+    }
+
+    #[test]
+    fn shown_only_while_acting() {
+        let mut b = Buddy::new((0.0, 0.0));
+        b.advance((100.0, 100.0), 1.0);
+        assert!(!b.shown(), "idle stays hidden");
+        assert_eq!(b.tip, (100.0 + REST_OFFSET.0, 100.0 + REST_OFFSET.1));
+        b.advance((200.0, 200.0), 1.1);
+        assert_eq!(b.tip, (200.0 + REST_OFFSET.0, 200.0 + REST_OFFSET.1), "waits by the pointer");
+        for s in [State::Listening, State::Thinking, State::Done, State::Error] {
+            b.set(s, None);
+            assert!(!b.shown(), "{s:?} with nothing on screen stays hidden");
+        }
+        b.set(State::Idle, None);
+        b.fly((500.0, 500.0));
+        assert!(b.shown());
+        assert_eq!(b.flight.map(|f| f.start), Some((200.0 + REST_OFFSET.0, 200.0 + REST_OFFSET.1)));
+        b.advance((0.0, 0.0), 5.0);
+        assert!(b.shown());
+        assert_eq!(b.tip, (500.0, 500.0), "stays where it acted, no trailing");
+        b.set(State::Done, None);
+        b.advance((0.0, 0.0), 6.0);
+        assert!(b.shown(), "the done badge follows the action");
+        b.advance((0.0, 0.0), 10.5);
+        assert_eq!(b.state, State::Idle);
+        assert!(!b.shown(), "back to idle hides it");
+        b.set(State::Working, None);
+        assert!(b.shown());
+        b.visible = false;
+        assert!(!b.shown(), "the setting is the master switch");
     }
 }
