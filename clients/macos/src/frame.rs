@@ -5,19 +5,46 @@
 //! Buffers are 32-bit BGRA (or RGBA: only the luma weights differ), top row
 //! first, `bytes_per_row` apart.
 
-/// A frame's pixels.
+/// A frame's pixels. The fields are private so `data` always holds at least
+/// `height` rows of `bytes_per_row >= width * 4` bytes: CoreGraphics draws
+/// straight into it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pixels {
-    pub width: usize,
-    pub height: usize,
-    pub bytes_per_row: usize,
+    width: usize,
+    height: usize,
+    bytes_per_row: usize,
     /// BGRA, premultiplied or not; alpha is ignored.
-    pub data: Vec<u8>,
+    data: Vec<u8>,
 }
 
 impl Pixels {
     pub fn new(width: usize, height: usize) -> Self {
         Pixels { width, height, bytes_per_row: width * 4, data: vec![0; width * height * 4] }
+    }
+
+    /// Wrap an existing buffer. None unless rows are at least `width * 4`
+    /// bytes and `data` holds `height` of them.
+    pub fn from_raw(width: usize, height: usize, bytes_per_row: usize, data: Vec<u8>) -> Option<Self> {
+        let row_ok = width.checked_mul(4).is_some_and(|min| bytes_per_row >= min);
+        let len_ok = height.checked_mul(bytes_per_row).is_some_and(|need| data.len() >= need);
+        (row_ok && len_ok).then_some(Pixels { width, height, bytes_per_row, data })
+    }
+
+    pub fn width(&self) -> usize {
+        self.width
+    }
+    pub fn height(&self) -> usize {
+        self.height
+    }
+    pub fn bytes_per_row(&self) -> usize {
+        self.bytes_per_row
+    }
+    pub fn data(&self) -> &[u8] {
+        &self.data
+    }
+    /// The bytes, for writing in place; the length cannot change.
+    pub fn data_mut(&mut self) -> &mut [u8] {
+        &mut self.data
     }
 
     /// Black out everything outside `rects` (frame pixels `[x, y, w, h]`).
@@ -162,6 +189,16 @@ mod tests {
             }
         }
         p
+    }
+
+    #[test]
+    fn from_raw_refuses_short_buffers() {
+        assert!(Pixels::from_raw(4, 2, 16, vec![0; 32]).is_some());
+        assert!(Pixels::from_raw(4, 2, 20, vec![0; 40]).is_some(), "padded rows");
+        assert!(Pixels::from_raw(4, 2, 16, vec![0; 31]).is_none(), "one byte short");
+        assert!(Pixels::from_raw(4, 2, 12, vec![0; 32]).is_none(), "row narrower than width * 4");
+        assert!(Pixels::from_raw(usize::MAX, 2, 16, vec![0; 32]).is_none(), "overflow");
+        assert!(Pixels::from_raw(4, usize::MAX, 16, vec![0; 32]).is_none(), "overflow");
     }
 
     #[test]

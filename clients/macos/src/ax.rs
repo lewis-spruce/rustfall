@@ -144,9 +144,10 @@ impl AxNode {
         let Some(p) = NonNull::new(names as *mut CFArray).filter(|_| err == AXError::Success) else {
             return Vec::new();
         };
-        // SAFETY: +1 array of CFString.
-        let arr: CFRetained<CFArray<CFString>> = unsafe { CFRetained::cast_unchecked(CFRetained::from_raw(p)) };
-        arr.iter().map(|s| s.to_string()).collect()
+        // SAFETY: a +1 array; CFArray<CFType> claims nothing about the items,
+        // each is checked to be a CFString below.
+        let arr: CFRetained<CFArray<CFType>> = unsafe { CFRetained::cast_unchecked(CFRetained::from_raw(p)) };
+        arr.iter().filter_map(|v| v.downcast::<CFString>().ok().map(|s| s.to_string())).collect()
     }
 
     pub fn perform(&self, action: &str) -> bool {
@@ -343,13 +344,13 @@ pub fn ax_click(hit: &AxNode) -> Option<&'static str> {
 /// (inserts at the caret, like typing), else set the whole value; each
 /// checked by reading the value back.
 pub fn ax_insert(field: &AxNode, text: &str) -> Option<&'static str> {
-    if !field.is_text() {
+    if !may_insert(&field.role(), &field.subrole()) {
         return None;
     }
-    let before = field.string("AXValue").unwrap_or_default();
+    let before = field.value().unwrap_or_default();
     let t = CFString::from_str(text);
     if field.is_settable("AXSelectedText") && field.set("AXSelectedText", &t) {
-        let after = field.string("AXValue").unwrap_or_default();
+        let after = field.value().unwrap_or_default();
         if after != before && after.contains(text) {
             return Some("ax-insert");
         }
@@ -357,11 +358,18 @@ pub fn ax_insert(field: &AxNode, text: &str) -> Option<&'static str> {
     let whole = format!("{before}{text}");
     if field.is_settable("AXValue")
         && field.set("AXValue", &CFString::from_str(&whole))
-        && field.string("AXValue").as_deref() == Some(whole.as_str())
+        && field.value().as_deref() == Some(whole.as_str())
     {
         return Some("ax-value");
     }
     None
+}
+
+/// Only plain text fields take an AX insert. A secure field (role or
+/// subrole AXSecureTextField) never does: its value is never read, and the
+/// text goes in as keystrokes instead.
+fn may_insert(role: &str, subrole: &str) -> bool {
+    ax_map::is_text(role) && !ax_map::is_secure(role, subrole)
 }
 
 /// Return confirms and Escape cancels the focused element when it supports it.
@@ -533,6 +541,18 @@ impl Accessibility for MacAccessibility {
 mod tests {
     use super::*;
     use crate::poster::RecordingPoster;
+
+    /// A secure field is never inserted into by AX (so its value is never
+    /// read): by role or by subrole, e.g. an AXTextField with subrole
+    /// AXSecureTextField.
+    #[test]
+    fn secure_fields_never_take_an_ax_insert() {
+        assert!(may_insert("AXTextField", ""));
+        assert!(may_insert("AXTextArea", "AXSearchField"));
+        assert!(!may_insert("AXTextField", "AXSecureTextField"));
+        assert!(!may_insert("AXSecureTextField", ""));
+        assert!(!may_insert("AXButton", ""));
+    }
 
     #[test]
     fn flatten_is_depth_first() {

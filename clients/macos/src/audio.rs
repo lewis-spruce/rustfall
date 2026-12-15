@@ -167,23 +167,27 @@ mod mac {
                 let input = self.engine.inputNode();
                 let fmt = input.outputFormatForBus(0);
                 let rate = fmt.sampleRate();
+                // Runs on an AVAudioEngine thread with no pool of ours: drain
+                // each buffer's temporaries in a pool of its own.
                 let block = RcBlock::new(move |buf: std::ptr::NonNull<AVAudioPCMBuffer>, _t: std::ptr::NonNull<AVAudioTime>| {
-                    let buf = buf.as_ref();
-                    let n = buf.frameLength() as usize;
-                    let data = buf.floatChannelData();
-                    if data.is_null() || n == 0 {
-                        return;
-                    }
-                    let first = std::slice::from_raw_parts((*data).as_ptr(), n);
-                    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-                    let samples = s.resampler.get_or_insert_with(|| Resampler::new(rate)).convert(first);
-                    if samples.is_empty() {
-                        return;
-                    }
-                    on_level(level(&samples));
-                    for c in s.chunker.push(&samples) {
-                        on_chunk(c);
-                    }
+                    objc2::rc::autoreleasepool(|_| {
+                        let buf = buf.as_ref();
+                        let n = buf.frameLength() as usize;
+                        let data = buf.floatChannelData();
+                        if data.is_null() || n == 0 {
+                            return;
+                        }
+                        let first = std::slice::from_raw_parts((*data).as_ptr(), n);
+                        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+                        let samples = s.resampler.get_or_insert_with(|| Resampler::new(rate)).convert(first);
+                        if samples.is_empty() {
+                            return;
+                        }
+                        on_level(level(&samples));
+                        for c in s.chunker.push(&samples) {
+                            on_chunk(c);
+                        }
+                    })
                 });
                 input.installTapOnBus_bufferSize_format_block(0, 1024, Some(&fmt), RcBlock::as_ptr(&block));
                 self.engine.startAndReturnError().map_err(|e| e.localizedDescription().to_string())?;

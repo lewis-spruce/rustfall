@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::AllocAnyThread;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2_core_foundation::{CFDictionary, CFMutableData, CFNumber, CFRetained, CFString, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo, CGImageByteOrderInfo,
@@ -41,11 +41,14 @@ use crate::geometry::{MAX_EDGE, ShotMapping, frame_size, mask_rects};
 use crate::process::{MacProbe, binding_of};
 use crate::sys;
 
-/// Moves a value across the completion handler's thread.
+/// Moves a completion handler's result to the waiting thread.
 struct Sendable<T>(T);
-// SAFETY: the wrapped Objective-C objects are only handed from the completion
-// handler to the waiting thread, never used on both at once.
-unsafe impl<T> Send for Sendable<T> {}
+// SAFETY: these results are only handed from the completion handler to the
+// waiting thread, never used on both at once. Limited to the two concrete
+// types sent here so no other value can be smuggled across threads.
+unsafe impl Send for Sendable<Result<Retained<SCShareableContent>, String>> {}
+// SAFETY: as above; CGImage is immutable.
+unsafe impl Send for Sendable<Result<CFRetained<CGImage>, String>> {}
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// kCVPixelFormatType_32BGRA.
@@ -103,8 +106,12 @@ pub fn render(image: &CGImage, w: usize, h: usize) -> Result<Pixels, String> {
 fn bitmap(px: &mut Pixels) -> Result<CFRetained<CGContext>, String> {
     let space = CGColorSpace::new_device_rgb().ok_or("no RGB colour space")?;
     let info = CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::PremultipliedFirst.0;
-    // SAFETY: `px.data` is width * height * 4 bytes, rows `bytes_per_row` apart, and outlives the context.
-    unsafe { CGBitmapContextCreate(px.data.as_mut_ptr().cast(), px.width, px.height, 8, px.bytes_per_row, Some(&space), info) }
+    let (w, h, bpr) = (px.width(), px.height(), px.bytes_per_row());
+    let data = px.data_mut();
+    // Pixels guarantees this; checked again because CoreGraphics writes blind.
+    assert!(bpr >= w * 4 && data.len() >= h * bpr, "pixel buffer smaller than its size");
+    // SAFETY: `data` holds `h` rows `bpr >= w * 4` bytes apart (asserted above) and outlives the context.
+    unsafe { CGBitmapContextCreate(data.as_mut_ptr().cast(), w, h, 8, bpr, Some(&space), info) }
         .ok_or_else(|| "cannot create a bitmap".to_string())
 }
 
@@ -187,7 +194,15 @@ impl Capture for MacCapture {
             .collect()
     }
 
+    /// One frame inside its own autorelease pool: the session thread has no
+    /// run loop to drain one, so per-frame Objective-C temporaries would pile up.
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
+        autoreleasepool(|_| self.grab_frame(display, plan))
+    }
+}
+
+impl MacCapture {
+    fn grab_frame(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
         let d = sys::display(display).ok_or("display not active (unknown, or asleep)")?;
         let area = d.with_region(plan.region);
         let (w, h) = frame_size(area.width_pt, area.height_pt, area.scale, self.max_edge);
@@ -282,14 +297,14 @@ mod tests {
         let mut px = Pixels::new(w, h);
         for y in 0..h {
             for x in 0..w {
-                let o = y * px.bytes_per_row + x * 4;
+                let o = y * px.bytes_per_row() + x * 4;
                 let v = if (16..856).contains(&x) && (16..560).contains(&y) { 35 } else { 220 };
-                px.data[o..o + 4].copy_from_slice(&[v, v, v, 255]);
+                px.data_mut()[o..o + 4].copy_from_slice(&[v, v, v, 255]);
             }
         }
         assert_eq!(px.mask(&[[16, 16, 840, 544]]), 1);
         let back = decode_jpeg(&encode_jpeg(&mut px, 0.7).unwrap()).unwrap();
-        assert_eq!((back.width, back.height), (w, h));
+        assert_eq!((back.width(), back.height()), (w, h));
         let mut lit = 0;
         for y in 0..h {
             for x in 0..w {
@@ -324,6 +339,6 @@ mod tests {
         assert_eq!(f.owner, None);
         assert!(matches!(f.change, Change::Changed(_)), "the first frame counts as changed");
         let back = decode_jpeg(&f.jpeg).unwrap();
-        assert_eq!((back.width as u32, back.height as u32), (f.width, f.height));
+        assert_eq!((back.width() as u32, back.height() as u32), (f.width, f.height));
     }
 }

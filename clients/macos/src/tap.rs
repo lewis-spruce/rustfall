@@ -39,16 +39,27 @@ unsafe extern "C-unwind" fn callback(
     event: NonNull<CGEvent>,
     info: *mut c_void,
 ) -> *mut CGEvent {
+    // A panic must not unwind into CoreGraphics: the event passes unchanged.
     // SAFETY: `info` is the Ctx the tap was created with; it outlives the tap thread's run loop.
-    let ctx = unsafe { &*(info as *const Ctx) };
+    guarded(event, || objc2::rc::autoreleasepool(|_| observe(unsafe { &*(info as *const Ctx) }, ty, event)))
+}
+
+/// Run `f`; on a panic, hand `event` back unchanged (a listen-only tap never
+/// swallows input).
+fn guarded(event: NonNull<CGEvent>, f: impl FnOnce()) -> *mut CGEvent {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    event.as_ptr()
+}
+
+fn observe(ctx: &Ctx, ty: CGEventType, event: NonNull<CGEvent>) {
     if ty == CGEventType::TapDisabledByTimeout || ty == CGEventType::TapDisabledByUserInput {
         if let Some(p) = &ctx.port {
             CGEvent::tap_enable(p, true);
         }
-        return event.as_ptr();
+        return;
     }
     let Some(kind) = kind_of(ty.0) else {
-        return event.as_ptr();
+        return;
     };
     // SAFETY: the event is valid for this callback.
     let ev = unsafe { event.as_ref() };
@@ -62,7 +73,6 @@ unsafe extern "C-unwind" fn callback(
         o.y = Some(p.y);
     }
     let _ = ctx.tx.send(o);
-    event.as_ptr()
 }
 
 /// A running tap. Dropping it stops the tap thread.
@@ -110,6 +120,9 @@ impl InputTap {
                 unsafe { (*ctx).port = Some(port.clone()) };
                 let source = CFMachPort::new_run_loop_source(None, Some(&port), 0);
                 let Some(rl) = CFRunLoop::current() else {
+                    port.invalidate();
+                    // SAFETY: the tap never ran (no run loop) and is invalidated.
+                    drop(unsafe { Box::from_raw(ctx) });
                     let _ = ready_tx.send(Err("no run loop".into()));
                     return;
                 };
@@ -158,5 +171,14 @@ mod tests {
         }
         let err = InputTap::start().err().unwrap();
         assert!(err.contains("Input Monitoring"));
+    }
+
+    /// A panic inside the callback body is caught and the event passes
+    /// through unchanged (it must never unwind into CoreGraphics).
+    #[test]
+    fn a_panicking_callback_passes_the_event_through() {
+        let event = NonNull::<CGEvent>::dangling();
+        assert_eq!(guarded(event, || panic!("boom")), event.as_ptr());
+        assert_eq!(guarded(event, || ()), event.as_ptr());
     }
 }
