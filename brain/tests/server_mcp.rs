@@ -10,11 +10,12 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
 
-use rustfall_brain::capture::backends::StaticCapture;
-use rustfall_brain::capture::capturer::Capturer;
+use rustfall_brain::capture::ring::FrameRing;
+use rustfall_brain::clock::SessionClock;
 use rustfall_brain::config::Config;
+use rustfall_brain::host::{CaptureSettings, Grabbed, Grabber, ScreenCapture};
 use rustfall_brain::mcp::{Bridge, Server, http};
-use rustfall_brain::server::session::{LocalCapture, capturer_for};
+use rustfall_brain::server::session::LocalCapture;
 use rustfall_brain::server::{Factories, Session};
 use rustfall_brain::types::DisplayGeometry;
 use server_support::*;
@@ -98,23 +99,41 @@ fn http_auth() {
     });
 }
 
-/// A capture that grabs one frame when started (no thread, no screen).
-struct OneShot(Capturer);
+/// A white 128x96 screen, scaled and encoded with the capture settings.
+struct White(CaptureSettings);
 
-impl LocalCapture for OneShot {
-    fn start(&mut self) {
-        self.0.capture_once().unwrap();
+impl Grabber for White {
+    fn grab(&mut self) -> std::result::Result<Grabbed, String> {
+        let img = rustfall_brain::capture::downscale(
+            &image::RgbImage::from_pixel(128, 96, image::Rgb([255, 255, 255])),
+            self.0.max_edge,
+        );
+        let jpeg = rustfall_brain::capture::encode_jpeg(&img, self.0.jpeg_quality).map_err(|e| e.message)?;
+        Ok(Grabbed { jpeg, width: img.width(), height: img.height(), changed: Some(true) })
     }
-    fn stop(&mut self) {}
+}
+
+/// The session's capture, over a fake screen (no screen is read).
+struct Fake(ScreenCapture);
+
+impl LocalCapture for Fake {
+    fn start(&mut self) {
+        self.0.start();
+    }
+    fn stop(&mut self) {
+        self.0.stop();
+    }
 }
 
 fn one_shot(seen: Arc<Mutex<Vec<(f64, u32, u8)>>>) -> Factories {
     Factories {
-        capture: Arc::new(move |cfg: &Config, ring, clock| {
-            let backend = Box::new(StaticCapture { image: image::RgbImage::from_pixel(128, 96, image::Rgb([255, 255, 255])) });
-            let c = capturer_for(cfg, backend, DisplayGeometry::new(1, 0.0, 0.0, 128.0, 96.0, 1.0), ring, clock);
-            seen.lock().unwrap().push((c.fps, c.max_edge, c.jpeg_quality));
-            Ok(Box::new(OneShot(c)) as Box<dyn LocalCapture>)
+        capture: Arc::new(move |cfg: &Config, ring: Arc<FrameRing>, clock: SessionClock| {
+            let settings = CaptureSettings::from_config(cfg);
+            seen.lock().unwrap().push((settings.fps, settings.max_edge, settings.jpeg_quality));
+            let display = DisplayGeometry::new(1, 0.0, 0.0, 128.0, 96.0, 1.0);
+            let c =
+                ScreenCapture::with_grabber("white", Box::new(move || Box::new(White(settings))), display, settings, clock, ring);
+            Ok(Box::new(Fake(c)) as Box<dyn LocalCapture>)
         }),
         ..Factories::default()
     }

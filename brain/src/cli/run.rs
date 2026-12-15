@@ -5,16 +5,12 @@ use std::sync::Arc;
 
 use super::{FlagOverrides, Io, RunArgs, config_from_args, vendor_has_key};
 use crate::act::executor::{CommandSink, Executor};
-use crate::act::interrupt::UserInputMonitor;
 use crate::brain::{Brain, BrainConfig, printer, timing_table};
-use crate::capture::backends::make_backend;
-use crate::capture::capturer::Capturer;
-use crate::capture::displays::{cursor_position, pick_display};
-use crate::capture::gate::ChangeGate;
 use crate::capture::ring::{FrameRing, FrameSource};
 use crate::clock::SessionClock;
 use crate::config::{Config, ConfigError, split_spec};
 use crate::decide::get_decider;
+use crate::host::{CAPTURE_BACKEND, CaptureSettings, ScreenCapture, StopTap, check_capture, cursor_position, pick_display};
 use crate::pyfmt::{J, py_g};
 use crate::safety::gate::{SafetyGate, terminal_confirm};
 use crate::safety::killswitch::KillSwitch;
@@ -125,9 +121,11 @@ async fn run_async(args: &RunArgs, cfg: Config) -> i32 {
             .with("config", config),
     );
 
-    let setup =
-        pick_display(cfg.display).and_then(|d| Ok((d, make_backend(&args.common.capture_backend, &cfg.exclude_bundle_ids)?)));
-    let (display, backend) = match setup {
+    let setup = pick_display(cfg.display).and_then(|d| {
+        check_capture(&args.common.capture_backend, &cfg.exclude_bundle_ids)?;
+        Ok(d)
+    });
+    let display = match setup {
         Ok(v) => v,
         Err(e) => {
             out(&format!("capture unavailable: {}", e.message));
@@ -136,20 +134,9 @@ async fn run_async(args: &RunArgs, cfg: Config) -> i32 {
         }
     };
     let ring = Arc::new(FrameRing::new(cfg.ring_size.max(1) as usize));
-    let backend_name = backend.name().to_string();
-    let mut capturer = Capturer::new(
-        backend,
-        display,
-        clock,
-        ring.clone(),
-        cfg.fps,
-        cfg.max_edge.max(1) as u32,
-        cfg.jpeg_quality.clamp(1, 100) as u8,
-        ChangeGate::new(cfg.change_threshold, cfg.heartbeat_s),
-    );
-    let unit = if cfg!(windows) { "px" } else { "pt" };
+    let mut capturer = ScreenCapture::screen(display, CaptureSettings::from_config(&cfg), clock, ring.clone());
     out(&format!(
-        "capture: {backend_name} display {} {:.0}x{:.0} {unit} @{}x, <= {} px, {} fps max, change-gated",
+        "capture: {CAPTURE_BACKEND} display {} {:.0}x{:.0} pt @{}x, <= {} px, {} fps max, change-gated",
         display.display_id,
         display.width_pt,
         display.height_pt,
@@ -213,13 +200,11 @@ async fn run_async(args: &RunArgs, cfg: Config) -> i32 {
     brain.killswitch = killswitch.clone();
     brain.print = out.clone();
     brain.cursor = Some(Arc::new(|| cursor_position().ok()));
-    if !cfg!(windows) {
-        brain.ax_chain = Some(Arc::new(|x, y| crate::act::ax::element_chain(x, y, 4)));
-    }
+    brain.ax_chain = Some(Arc::new(|x, y| crate::host::ax_chain(x, y, 4)));
     let brain_cell: Arc<std::sync::OnceLock<Arc<Brain>>> = Arc::new(std::sync::OnceLock::new());
-    let mut monitor = None;
+    let mut monitor: Option<StopTap> = None;
     if !args.no_tap {
-        let on_input: Option<crate::act::interrupt::InputCallback> = if live {
+        let on_input: Option<crate::host::InputCallback> = if live {
             let cell = brain_cell.clone();
             Some(Arc::new(move |kind: &str| {
                 if let Some(b) = cell.get() {
@@ -230,31 +215,37 @@ async fn run_async(args: &RunArgs, cfg: Config) -> i32 {
             None
         };
         let o2 = out.clone();
-        let m = UserInputMonitor::new(killswitch.clone(), on_input, Some(Arc::new(move || o2("KILL SWITCH: Esc x2, stopping"))));
-        m.start();
-        let m2 = m.clone();
-        brain.user_idle = Some(Arc::new(move || m2.idle_for()));
-        if let Some(err) = m.error() {
-            out(&format!("warning: {err}; Esc x2 and user-input interruption are OFF"));
-            if live {
-                out("refusing --live without the input monitor");
-                m.stop();
-                capturer.stop();
-                tele.close();
-                return 2;
+        match StopTap::start(killswitch.clone(), on_input, Some(Arc::new(move || o2("KILL SWITCH: Esc x2, stopping")))) {
+            Ok(m) => {
+                brain.user_idle = Some(m.idle_fn());
+                let tail = if live { "; your input pauses the agent" } else { "" };
+                out(&format!("input tap on: Esc twice within 1 s stops everything{tail}"));
+                monitor = Some(m);
             }
-        } else {
-            let tail = if live { "; your input pauses the agent" } else { "" };
-            out(&format!("input tap on: Esc twice within 1 s stops everything{tail}"));
+            Err(err) => {
+                out(&format!("warning: {err}; Esc x2 and user-input interruption are OFF"));
+                if live {
+                    out("refusing --live without the input monitor");
+                    capturer.stop();
+                    tele.close();
+                    return 2;
+                }
+            }
         }
-        monitor = Some(m);
+    }
+    if live && monitor.is_none() {
+        // Unreachable through cmd_run (it refuses --live --no-tap); kept so live never runs untapped.
+        out("refusing --live without the input monitor");
+        capturer.stop();
+        tele.close();
+        return 2;
     }
     let brain = Arc::new(brain);
     let _ = brain_cell.set(brain.clone());
 
-    let stop_early = |capturer: &mut Capturer, code: i32| {
+    let stop_early = |capturer: &mut ScreenCapture, monitor: &mut Option<StopTap>, code: i32| {
         capturer.stop();
-        if let Some(m) = &monitor {
+        if let Some(m) = monitor {
             m.stop();
         }
         code
@@ -266,11 +257,11 @@ async fn run_async(args: &RunArgs, cfg: Config) -> i32 {
         match crate::audio::voice::start_voice(args.voice_file.as_deref(), &cfg, Some(decider.clone()), sink, out.clone()).await {
             Err(e) => {
                 out(&format!("voice input unavailable: {e}"));
-                return stop_early(&mut capturer, 2);
+                return stop_early(&mut capturer, &mut monitor, 2);
             }
             Ok((None, _)) => {
                 out("no utterance addressed to the agent; nothing to do");
-                return stop_early(&mut capturer, 1);
+                return stop_early(&mut capturer, &mut monitor, 1);
             }
             Ok((text, worker)) => {
                 task_text = text;
@@ -280,7 +271,7 @@ async fn run_async(args: &RunArgs, cfg: Config) -> i32 {
     }
     let Some(task_text) = task_text.filter(|t| !t.is_empty()) else {
         out("nothing to do: pass --text or --voice/--voice-file");
-        return stop_early(&mut capturer, 2);
+        return stop_early(&mut capturer, &mut monitor, 2);
     };
     out(&format!("task: {task_text}"));
     let result = tokio::select! {
@@ -289,7 +280,7 @@ async fn run_async(args: &RunArgs, cfg: Config) -> i32 {
     };
     executor.release_all();
     capturer.stop();
-    if let Some(m) = &monitor {
+    if let Some(m) = &mut monitor {
         m.stop();
     }
     let Some(result) = result else {

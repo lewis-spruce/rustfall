@@ -74,15 +74,6 @@ pub trait LocalCapture: Send {
     fn stop(&mut self);
 }
 
-impl LocalCapture for crate::capture::capturer::Capturer {
-    fn start(&mut self) {
-        crate::capture::capturer::Capturer::start(self)
-    }
-    fn stop(&mut self) {
-        crate::capture::capturer::Capturer::stop(self)
-    }
-}
-
 pub type ProviderFactory = Arc<dyn Fn(&str, &Config) -> Result<Arc<dyn Provider>> + Send + Sync>;
 pub type DeciderFactory = Arc<dyn Fn(&str, &Config) -> Result<Arc<dyn Decider>> + Send + Sync>;
 pub type SttFactory = Arc<dyn Fn(&str, &Config) -> Result<Arc<dyn Stt>> + Send + Sync>;
@@ -108,30 +99,13 @@ impl Default for Factories {
     }
 }
 
+/// A session without a client captures this computer's screen itself,
+/// through the OS client's backend and the client core's capture planning
+/// (full screen, rustfall's own windows left out).
 fn real_capture(cfg: &Config, ring: Arc<FrameRing>, clock: SessionClock) -> Result<Box<dyn LocalCapture>> {
-    use crate::capture::{backends::make_backend, displays::pick_display};
-    let backend = make_backend("auto", &cfg.exclude_bundle_ids)?;
-    Ok(Box::new(capturer_for(cfg, backend, pick_display(cfg.display)?, ring, clock)))
-}
-
-/// A capturer with the config's capture settings (fps, size, quality, change gate).
-pub fn capturer_for(
-    cfg: &Config,
-    backend: Box<dyn crate::capture::backends::CaptureBackend>,
-    display: crate::types::DisplayGeometry,
-    ring: Arc<FrameRing>,
-    clock: SessionClock,
-) -> crate::capture::capturer::Capturer {
-    crate::capture::capturer::Capturer::new(
-        backend,
-        display,
-        clock,
-        ring,
-        cfg.fps,
-        cfg.max_edge.clamp(1, u32::MAX as i64) as u32,
-        cfg.jpeg_quality.clamp(1, 100) as u8,
-        crate::capture::gate::ChangeGate::new(cfg.change_threshold, cfg.heartbeat_s),
-    )
+    crate::host::check_capture("auto", &cfg.exclude_bundle_ids)?;
+    let display = crate::host::pick_display(cfg.display)?;
+    Ok(Box::new(crate::host::ScreenCapture::screen(display, crate::host::CaptureSettings::from_config(cfg), clock, ring)))
 }
 
 /// The planner stand-in for instant commands: they never call a model.

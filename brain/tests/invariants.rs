@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 use common_brain::{Opts, make};
 use rustfall_brain::act::events::OsEvent;
 use rustfall_brain::act::executor::{Executor, InputBackend};
-use rustfall_brain::act::interrupt::{ESC_KEYCODE, UserInputMonitor};
 use rustfall_brain::brain::BrainConfig;
 use rustfall_brain::clock::SessionClock;
 use rustfall_brain::commands::{LineOpts, parse_line};
@@ -108,11 +107,12 @@ async fn gate_asks_before_sends_deletes_payments_and_credentials() {
 #[tokio::test(flavor = "current_thread")]
 async fn esc_twice_stops_a_running_loop() {
     let h = make(&[&"click 1 1\n".repeat(50)], Opts { delay: 0.01, ..Opts::default() });
-    let mon = UserInputMonitor::new(h.killswitch.clone(), None, None);
+    let ks = h.killswitch.clone();
     let (result, ()) = tokio::join!(h.brain.run("t"), async move {
         tokio::time::sleep(std::time::Duration::from_millis(40)).await;
-        mon.handle("key_down", Some(ESC_KEYCODE), false, Some(10.0));
-        mon.handle("key_down", Some(ESC_KEYCODE), false, Some(10.4));
+        // What the stop tap does on Esc, Esc (rustfall_brain::host::StopTap).
+        assert!(!ks.on_escape(10.0));
+        assert!(ks.on_escape(10.4));
     });
     assert_eq!(result.status, "stopped");
     assert!(result.timings.len() < 50);

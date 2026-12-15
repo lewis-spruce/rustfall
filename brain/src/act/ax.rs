@@ -1,8 +1,5 @@
-//! Accessibility (AX) helpers: read the element under a point, press it.
-//!
-//! Reading needs the Accessibility permission. All calls fail soft (return
-//! empty) so the agent keeps working from pixels when AX is unavailable.
-//! Secure text fields are never read: their value is not requested.
+//! Accessibility (AX) elements as the planner sees them. Reading them is
+//! `crate::host::ax_chain`; secure text fields are never read.
 
 use crate::pyfmt::{py_repr, take_chars};
 
@@ -32,19 +29,6 @@ impl AxElement {
         let role = if role.is_empty() { "element" } else { role };
         format!("{role} {}", py_repr(&name)).trim().to_string()
     }
-}
-
-#[cfg(target_os = "macos")]
-pub use crate::act::macos::ax::{element_chain, is_trusted};
-
-#[cfg(not(target_os = "macos"))]
-pub fn element_chain(_gx: f64, _gy: f64, _depth: usize) -> Vec<AxElement> {
-    Vec::new()
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn is_trusted() -> bool {
-    false
 }
 
 #[cfg(test)]

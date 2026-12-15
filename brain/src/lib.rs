@@ -3,7 +3,8 @@
 //! Module map (each mirrors the module of the same name in the Python brain):
 //! commands (line grammar), safety (gate, kill switch), decide (deciders),
 //! providers (model adapters), brain (prompt, planner loop), capture and act
-//! (macOS screen capture and input), telemetry (JSONL run logs), cli.
+//! (frames and input planning), host (this computer, through the OS client
+//! backends), telemetry (JSONL run logs), cli.
 
 pub mod act;
 pub mod audio;
@@ -18,6 +19,7 @@ pub mod decide;
 pub mod elements;
 pub mod env;
 pub mod error;
+pub mod host;
 pub mod instant;
 pub mod live;
 pub mod mcp;

@@ -48,44 +48,14 @@ fn key_env_for_app(provider: &str) -> Option<&'static str> {
 
 pub type Perm = (String, String, String);
 
+#[cfg(test)]
 fn perm(name: &str, status: &str, why: &str) -> Perm {
     (name.into(), status.into(), why.into())
 }
 
-#[cfg(target_os = "macos")]
+/// Permission rows, read through the macOS client (preflight only, never prompts).
 pub fn perm_checks() -> Vec<Perm> {
-    use crate::act::macos as m;
-    let ok = |b: bool| if b { "ok" } else { "MISSING" };
-    let mut rows = vec![
-        perm("Screen Recording", ok(m::screen_capture_allowed()), "capture"),
-        perm("Input Monitoring", ok(m::listen_allowed()), "user-input interrupt, Esc x2"),
-        perm("Post events", ok(m::post_allowed()), "--live injection"),
-        perm("Accessibility", ok(crate::act::ax::is_trusted()), "AX inspect, --live injection"),
-    ];
-    let mic = match m::microphone_status() {
-        Some(0) => "not asked yet".to_string(),
-        Some(1) => "restricted".into(),
-        Some(2) => "DENIED".into(),
-        Some(3) => "ok".into(),
-        Some(n) => n.to_string(),
-        None => "unknown (AVFoundation unavailable)".into(),
-    };
-    rows.push(perm("Microphone", &mic, "--voice"));
-    rows
-}
-
-#[cfg(windows)]
-pub fn perm_checks() -> Vec<Perm> {
-    vec![
-        perm("Screen capture", "ok", "capture (no permission prompt on Windows)"),
-        perm("Input injection", "limited", "--live (not implemented yet)"),
-        perm("Microphone", "not checked", "--voice (not implemented yet)"),
-    ]
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-pub fn perm_checks() -> Vec<Perm> {
-    vec![perm("Quartz", "ERROR not macOS", "")]
+    crate::host::permission_rows()
 }
 
 pub fn is_loopback(url: &str) -> bool {
@@ -427,15 +397,14 @@ pub fn cmd_doctor(args: &DoctorArgs, io: &mut Io) -> Result<i32, ConfigError> {
     for (name, status, why) in &perms {
         let _ = writeln!(out, "  {name:<17} {status:<14} {why}");
     }
-    match crate::capture::displays::list_displays() {
+    match crate::host::list_displays() {
         Ok(displays) => {
             let _ = writeln!(out, "\nDisplays:");
-            let unit = if cfg!(windows) { "px" } else { "pt" };
             for d in displays {
                 let main = if d.is_main { " main" } else { "" };
                 let _ = writeln!(
                     out,
-                    "  id {}{main}: origin ({:.0},{:.0}) {:.0}x{:.0} {unit} @{}x",
+                    "  id {}{main}: origin ({:.0},{:.0}) {:.0}x{:.0} pt @{}x",
                     d.display_id,
                     d.x,
                     d.y,
@@ -444,7 +413,7 @@ pub fn cmd_doctor(args: &DoctorArgs, io: &mut Io) -> Result<i32, ConfigError> {
                     py_g(d.scale)
                 );
             }
-            match crate::capture::displays::cursor_position() {
+            match crate::host::cursor_position() {
                 Ok((cx, cy)) => {
                     let _ = writeln!(out, "  cursor at ({cx:.0},{cy:.0})");
                 }

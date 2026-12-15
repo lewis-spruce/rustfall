@@ -41,10 +41,10 @@ http-body-util = "=0.1.5"
 getrandom = "=0.4.4"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# ScreenCaptureKit is Objective-C only; CoreGraphics, CoreFoundation and the
-# AX API are called through plain C declarations in src/act/macos/ffi.rs.
-block2 = "=0.6.2"
-objc2 = "=0.6.5"
+# `rustfall run`, `bench` and `doctor` drive this Mac through the macOS client's
+# backends (capture, input, the stop tap, AX); the brain has no OS code.
+rustfall-macos = { path = "../clients/macos" }
+rustfall-client-core.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 rusqlite = { version = "=0.44.0", features = ["bundled"] }

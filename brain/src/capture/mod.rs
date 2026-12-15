@@ -1,7 +1,5 @@
-//! Screen capture: continuous, change-gated, downscaled, timestamped frames.
-pub mod backends;
-pub mod capturer;
-pub mod displays;
+//! Frames: the ring the planner reads, and the image helpers and change gate.
+//! Grabbing the screen is the OS clients' job (`crate::host` on this computer).
 pub mod gate;
 pub mod ring;
 

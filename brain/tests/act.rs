@@ -1,6 +1,6 @@
 //! Port of tests/test_act.py (the mapping tests live in src/act/mapping.rs,
-//! the keyboard-layout tests in src/act/quartz.rs, the input-monitor test in
-//! src/act/interrupt.rs and parse_combo_aliases in src/act/keys.rs), plus
+//! the keyboard-layout and input-monitor tests in the rustfall-macos client,
+//! and parse_combo_aliases in src/act/keys.rs), plus
 //! tests/test_mouse_hold.py.
 
 use std::sync::{Arc, Mutex};

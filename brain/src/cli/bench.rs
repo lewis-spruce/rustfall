@@ -20,47 +20,42 @@ pub fn cmd_bench(args: &BenchArgs, io: &mut Io) -> Result<i32, ConfigError> {
         &args.common,
         FlagOverrides { provider: None, decider: None, max_turns: None, fps: None, stt: None, runs_dir: None },
     )?;
-    let display = crate::capture::displays::pick_display(cfg.display);
-    let backend = crate::capture::backends::make_backend(&args.common.capture_backend, &cfg.exclude_bundle_ids);
-    let (display, mut backend) = match (display, backend) {
-        (Ok(d), Ok(b)) => (d, b),
-        (Err(e), _) | (_, Err(e)) => {
+    let grabber = crate::host::pick_display(cfg.display).and_then(|d| {
+        crate::host::check_capture(&args.common.capture_backend, &cfg.exclude_bundle_ids)?;
+        crate::host::screen_grabber(d, crate::host::CaptureSettings::from_config(&cfg))
+    });
+    let mut grabber = match grabber {
+        Ok(g) => g,
+        Err(e) => {
             let _ = writeln!(io.err, "capture unavailable: {e}");
             return Ok(2);
         }
     };
-    let (mut grabs, mut encs, mut sizes) = (vec![], vec![], vec![]);
+    let (mut grabs, mut sizes) = (vec![], vec![]);
     let mut dims = (0, 0);
     for _ in 0..args.n.max(1) {
         let t0 = Instant::now();
-        let img = match backend.grab(&display, cfg.max_edge as u32) {
-            Ok(i) => i,
+        let g = match grabber.grab() {
+            Ok(g) => g,
             Err(e) => {
                 let _ = writeln!(io.err, "capture unavailable: {e}");
                 return Ok(2);
             }
         };
-        let t1 = Instant::now();
-        let jpeg = crate::capture::gate::encode_jpeg(&img, cfg.jpeg_quality as u8).unwrap_or_default();
-        grabs.push(t1.duration_since(t0).as_secs_f64() * 1000.0);
-        encs.push(t1.elapsed().as_secs_f64() * 1000.0);
-        sizes.push(jpeg.len());
-        dims = img.dimensions();
+        grabs.push(t0.elapsed().as_secs_f64() * 1000.0);
+        sizes.push(g.jpeg.len());
+        dims = (g.width, g.height);
     }
-    let med = |mut xs: Vec<f64>| {
-        xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        xs[xs.len() / 2]
-    };
+    grabs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     sizes.sort();
     let _ = writeln!(
         io.out,
-        "capture {}: {}x{}, grab median {:.1} ms, jpeg q{} median {:.1} ms, {} KB",
-        backend.name(),
+        "capture {}: {}x{}, grab + jpeg q{} median {:.1} ms, {} KB",
+        crate::host::CAPTURE_BACKEND,
         dims.0,
         dims.1,
-        med(grabs),
         cfg.jpeg_quality,
-        med(encs),
+        grabs[grabs.len() / 2],
         sizes[sizes.len() / 2] / 1024
     );
     if let Some(spec) = &args.provider {
