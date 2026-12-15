@@ -118,6 +118,7 @@ A local model keeps it all on your Mac. Settings > Privacy switches between the 
 
 - **Dry-run by default.** The command line posts nothing unless you pass `--live` and confirm. In the app, Drive mode needs its own opt-in in Settings.
 - **Asks before what you cannot undo.** Sending a message or email, deleting, purchases and payments, and entering credentials ask first. Settings > Safety can turn confirmations off; deny rules still hold.
+- **Deny rules are best effort.** Typed shell text such as `sudo` or `rm -rf` is refused by pattern matching, which an obfuscated command can get past. It is a seatbelt, not a security boundary: confirmations, dry-run and the kill switch are what keep you in control.
 - **Esc twice stops everything.** Held keys are released. `--live` refuses to start if it cannot listen for this.
 - **Your input wins.** In the CLI and in Drive and Dry-run, moving the mouse or typing stops the agent. For assistive pointers, Settings > Safety > Pointer tolerance > Assistive ignores drift but still honours a deliberate move, click or key.
 - **Passwords stay out.** Password and secure field values are never read or sent.

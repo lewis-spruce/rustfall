@@ -18,6 +18,7 @@ Report privately through GitHub's private vulnerability reporting: the **Securit
 
 ## What you should know
 
+- The deny rules (dangerous shell text such as `sudo`, `rm -rf` or `curl | sh`) are best-effort pattern matching, not a security boundary. An obfuscated command can get past them; a bypass of the deny regex alone is not treated as a vulnerability. Confirmations and dry-run are the controls to rely on.
 - Screenshots of your screen are sent to the model provider you choose, and to the decision provider for risk and verification checks. Use a local model (`ollama:`) if that is not acceptable.
 - `runs/*.jsonl` contains the prompts, typed text and model output. Keep it private.
 - Exclude apps from capture with `--exclude-app <bundle id>` (for example a password manager).
