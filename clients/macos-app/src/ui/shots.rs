@@ -1,8 +1,9 @@
 //! `rustfall-app --shot NAME [--theme light|dark] [--frame-file PATH]`:
 //! render one window with sample data so the design can be compared with
 //! the Swift app's shots. No brain, no microphone, no hotkey, nothing saved.
-//! Names: popover, onboarding, onboarding-model, onboarding-share,
-//! onboarding-try, onboarding-sayhi, disclosure, settings, history, overlay.
+//! Names: composer, composer-draft, composer-working, composer-listening,
+//! onboarding, onboarding-model, onboarding-share, onboarding-try,
+//! onboarding-sayhi, disclosure, settings, history, overlay.
 
 use std::ptr::NonNull;
 
@@ -36,8 +37,9 @@ pub fn run(name: &str, theme: Option<&str>, frame_file: Option<String>) {
     // The overlay is its own window: capture the stage's rect (`-R`) instead.
     let out = if name == "overlay" { app::with(|a| a.stage_rect()).unwrap_or_default() } else { number.to_string() };
     let started = std::time::Instant::now();
+    let shot = name.to_string();
     let block = RcBlock::new(move |_t: NonNull<NSTimer>| {
-        app::with(|a| a.shot_tick(page));
+        app::with(|a| a.shot_tick(page, &shot));
         let s = started.elapsed().as_secs_f64();
         if s > 1.5
             && let Some(p) = &frame_file

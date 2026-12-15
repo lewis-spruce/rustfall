@@ -1,4 +1,4 @@
-//! Tasks and their steps, for the popover and History. Kept in
+//! Tasks and their steps, for History. Kept in
 //! Application Support as JSON (last 200 tasks).
 
 use std::time::{SystemTime, UNIX_EPOCH};

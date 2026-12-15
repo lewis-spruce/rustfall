@@ -1,4 +1,4 @@
-//! The bundled web UI (popover, onboarding, settings, history, disclosure)
+//! The bundled web UI (composer, onboarding, settings, history, disclosure)
 //! in a WKWebView. Rust pushes state with `ff.render(json)`; the page posts
 //! actions as JSON strings to the `ff` message handler.
 
@@ -49,7 +49,7 @@ impl Handler {
     }
 }
 
-/// A web view showing `view` (popover, onboarding, settings, history,
+/// A web view showing `view` (composer, onboarding, settings, history,
 /// disclosure). `on(view, json)` gets every action.
 pub fn make(mtm: MainThreadMarker, view: &str, size: (f64, f64), on: impl Fn(&str, &str) + 'static) -> Retained<WKWebView> {
     // SAFETY: plain WebKit setup on the main thread.
@@ -59,9 +59,9 @@ pub fn make(mtm: MainThreadMarker, view: &str, size: (f64, f64), on: impl Fn(&st
         config.userContentController().addScriptMessageHandler_name(ProtocolObject::from_ref(&*handler), ns_string!("ff"));
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(size.0, size.1));
         let web = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config);
-        // Transparent until the page paints (the popover's material shows).
+        // Transparent: the composer draws its own rounded surface.
         web.setValue_forKey(Some(&NSNumber::new_bool(false)), ns_string!("drawsBackground"));
-        let html = PAGE.replace("__WIN__", if view == "popover" { "" } else { "win" }).replace("__VIEW__", view);
+        let html = PAGE.replace("__WIN__", if view == "composer" { "" } else { "win" }).replace("__VIEW__", view);
         web.loadHTMLString_baseURL(&NSString::from_str(&html), None);
         web
     }
@@ -69,7 +69,11 @@ pub fn make(mtm: MainThreadMarker, view: &str, size: (f64, f64), on: impl Fn(&st
 
 /// Push state to the page.
 pub fn render(web: &WKWebView, json: &str) {
-    let js = format!("window.ff && ff.render({json})");
+    eval(web, &format!("window.ff && ff.render({json})"));
+}
+
+/// Run one of our own scripts in the page.
+pub fn eval(web: &WKWebView, js: &str) {
     // SAFETY: evaluating our own script; no completion handler.
-    unsafe { web.evaluateJavaScript_completionHandler(&NSString::from_str(&js), None) };
+    unsafe { web.evaluateJavaScript_completionHandler(&NSString::from_str(js), None) };
 }

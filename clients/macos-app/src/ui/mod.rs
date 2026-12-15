@@ -1,4 +1,5 @@
 pub mod app;
+pub mod composer;
 pub mod hotkey;
 pub mod overlay;
 pub mod shots;

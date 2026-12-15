@@ -4,6 +4,7 @@
 # shots in .scratch/ui/swift/ for side-by-side comparison.
 #
 #   scripts/ui-shots.sh            (build first: cargo build -p rustfall-app)
+#   scripts/ui-shots.sh composer composer-draft   only these
 set -eu
 cd "$(dirname "$0")/../../.."
 OUT=".scratch/ui/rust"
@@ -23,8 +24,9 @@ shot() {  # name theme
   wait "$pid" 2>/dev/null || true
   echo "$OUT/$1-$2.png"
 }
+ALL="composer composer-draft composer-working composer-listening onboarding onboarding-model onboarding-share onboarding-try onboarding-sayhi disclosure settings history overlay"
 for theme in light dark; do
-  for w in popover onboarding onboarding-model onboarding-share onboarding-try onboarding-sayhi disclosure settings history overlay; do
+  for w in ${*:-$ALL}; do
     shot "$w" "$theme"
   done
 done

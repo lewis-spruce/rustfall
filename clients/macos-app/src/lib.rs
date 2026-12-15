@@ -1,4 +1,4 @@
-//! rustfall menu-bar app: the status item and popover, onboarding, settings
+//! rustfall menu-bar app: the status item and composer, onboarding, settings
 //! and history (one bundled web UI in a WKWebView), the companion overlay
 //! (native AppKit, drawing the Ember cursor), push to talk on ⌃Space, and
 //! the local brain. Sessions run through `rustfall_macos::session`.

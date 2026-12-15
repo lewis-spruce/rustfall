@@ -1,5 +1,5 @@
-//! The app: status item and popover, windows, the overlay, push to talk, the
-//! brain and the session. One `App` lives on the main thread; AppKit
+//! The app: status item and composer, windows, the overlay, push to talk,
+//! the brain and the session. One `App` lives on the main thread; AppKit
 //! callbacks and the 60 Hz timer reach it through [`with`].
 
 use std::cell::RefCell;
@@ -14,15 +14,14 @@ use std::time::{Duration, Instant};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject, ProtocolObject};
-use objc2::{MainThreadOnly, define_class, msg_send, sel};
+use objc2::{MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSBezierPath, NSColor, NSEvent,
-    NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSPasteboard, NSPasteboardTypeString, NSPopover, NSPopoverBehavior,
-    NSStatusBar, NSStatusItem, NSViewController, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
+    NSEventMask, NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuItem, NSPasteboard, NSPasteboardTypeString,
+    NSStatusBar, NSStatusItem, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSBundle, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString, NSTimer, NSURL,
-    ns_string,
+    MainThreadMarker, NSBundle, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSTimer, NSURL, ns_string,
 };
 use objc2_web_kit::WKWebView;
 use serde_json::{Value, json};
@@ -39,10 +38,12 @@ use rustfall_macos::session::{self, SessionEvent, SessionHandle, SessionOptions}
 use rustfall_macos::speech::{self, SpeechEngine, SpeechSettings};
 use rustfall_macos::takeover::PointerTolerance;
 
+use super::composer::Composer;
 use super::hotkey::{self, Hotkey};
 use super::overlay::{self, Overlay};
 use super::web;
 use crate::model::buddy::{Buddy, Mark, Out, State};
+use crate::model::composer::{self, Activity, Cmd, PillControl};
 use crate::model::history::{self, History};
 use crate::model::settings::{self, Settings, Store};
 use crate::model::{TALK_SHORTCUT, VERSION, disclosure};
@@ -87,9 +88,11 @@ pub struct App {
     buddy: overlay::Shared,
     overlay: Overlay,
     status_item: Option<Retained<NSStatusItem>>,
+    delegate: Option<Retained<Delegate>>,
     icons: Vec<Retained<NSImage>>,
-    popover: Retained<NSPopover>,
-    popover_web: Option<Retained<WKWebView>>,
+    composer: Option<Composer>,
+    /// The "…" button asked for the menu: opened once the app is unborrowed.
+    menu_at: Option<NSPoint>,
     windows: HashMap<String, (Retained<NSWindow>, Retained<WKWebView>)>,
     rendered: HashMap<String, String>,
     status: Status,
@@ -154,9 +157,43 @@ define_class!(
     }
 
     impl Delegate {
-        #[unsafe(method(togglePopover:))]
-        fn toggle_popover(&self, _sender: Option<&AnyObject>) {
-            with(|a| a.toggle_popover());
+        /// Primary click: summon or hide the composer. Secondary (or
+        /// Control) click: the menu.
+        #[unsafe(method(statusClicked:))]
+        fn status_clicked(&self, _sender: Option<&AnyObject>) {
+            let mtm = self.mtm();
+            let secondary = NSApplication::sharedApplication(mtm).currentEvent().is_some_and(|e| {
+                e.r#type() == NSEventType::RightMouseUp || e.modifierFlags().contains(NSEventModifierFlags::Control)
+            });
+            if !secondary {
+                with(|a| a.toggle_composer());
+                return;
+            }
+            let button = with(|a| a.status_item.as_ref().and_then(|i| i.button(mtm))).flatten();
+            if let Some(b) = button {
+                let at = NSPoint::new(0.0, b.bounds().size.height + 5.0);
+                pop_menu(self, at, Some(&b));
+            }
+        }
+
+        #[unsafe(method(menuHistory:))]
+        fn menu_history(&self, _sender: Option<&AnyObject>) {
+            with(|a| a.show("history"));
+        }
+
+        #[unsafe(method(menuSettings:))]
+        fn menu_settings(&self, _sender: Option<&AnyObject>) {
+            with(|a| a.show("settings"));
+        }
+
+        #[unsafe(method(menuStop:))]
+        fn menu_stop(&self, _sender: Option<&AnyObject>) {
+            with(|a| a.stop());
+        }
+
+        #[unsafe(method(menuQuit:))]
+        fn menu_quit(&self, _sender: Option<&AnyObject>) {
+            with(|a| a.quit = true);
         }
     }
 );
@@ -200,7 +237,6 @@ impl App {
         let mut brain = BrainProcess::new();
         brain.bundle_path = NSBundle::mainBundle().bundlePath().to_string();
         let (brain_tx, brain_rx) = channel();
-        let popover = NSPopover::new(mtm);
         App {
             mtm,
             launch,
@@ -212,9 +248,10 @@ impl App {
             overlay: Overlay::new(buddy.clone()),
             buddy,
             status_item: None,
+            delegate: None,
             icons: Vec::new(),
-            popover,
-            popover_web: None,
+            composer: None,
+            menu_at: None,
             windows: HashMap::new(),
             rendered: HashMap::new(),
             status: Status::Off,
@@ -254,18 +291,14 @@ impl App {
             // SAFETY: the delegate lives for the whole run.
             unsafe {
                 b.setTarget(Some(delegate));
-                b.setAction(Some(sel!(togglePopover:)));
+                b.setAction(Some(sel!(statusClicked:)));
             }
-            b.setToolTip(Some(&NSString::from_str(&format!("rustfall: hold {TALK_SHORTCUT} to talk"))));
+            b.sendActionOn(NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp);
+            b.setToolTip(Some(&NSString::from_str(&format!("rustfall: click to ask, hold {TALK_SHORTCUT} to talk"))));
         }
         self.status_item = Some(item);
-        self.popover.setBehavior(NSPopoverBehavior::Transient);
-        let web = web::make(mtm, "popover", (360.0, 560.0), on_action);
-        let vc = NSViewController::new(mtm);
-        vc.setView(&web);
-        self.popover.setContentViewController(Some(&vc));
-        self.popover.setContentSize(NSSize::new(360.0, 560.0));
-        self.popover_web = Some(web);
+        self.delegate = Some(delegate.retain());
+        self.composer = Some(Composer::new(mtm, on_action));
         self.overlay.show(mtm);
         self.overlay.set_visible_to_capture(self.settings.let_model_see_rustfall);
         self.speech = speech::make(&self.speech_settings());
@@ -327,20 +360,33 @@ impl App {
 
     // ------------------------------------------------------------ windows
 
-    fn toggle_popover(&mut self) {
-        let Some(b) = self.status_item.as_ref().and_then(|i| i.button(self.mtm)) else {
-            return;
-        };
-        if self.popover.isShown() {
-            self.popover.close();
+    fn toggle_composer(&mut self) {
+        if !self.settings.onboarded {
+            self.show("onboarding");
+        } else if self.composer.as_ref().is_some_and(Composer::is_shown) {
+            self.hide_composer();
         } else {
-            self.dirty = true;
-            self.popover.showRelativeToRect_ofView_preferredEdge(b.bounds(), &b, NSRectEdge::MinY);
+            self.summon();
+        }
+    }
+
+    /// Show the composer (one retained panel, so never a second one).
+    fn summon(&mut self) {
+        if let Some(c) = &mut self.composer {
+            c.show(self.mtm);
+        }
+        self.dirty = true;
+    }
+
+    /// Hide, keeping the draft. A held or clicked mic ends first.
+    fn hide_composer(&mut self) {
+        self.stop_listening();
+        if let Some(c) = &mut self.composer {
+            c.hide();
         }
     }
 
     fn show(&mut self, name: &str) {
-        self.popover.close();
         let app = NSApplication::sharedApplication(self.mtm);
         if let Some((w, _)) = self.windows.get(name) {
             w.makeKeyAndOrderFront(None);
@@ -650,6 +696,13 @@ impl App {
             }
         }
         self.overlay.refresh(pointer);
+        // The composer's level meter, apart from its text (15 Hz).
+        if self.listening
+            && self.ticks % 4 == 0
+            && let Some(c) = self.composer.as_ref().filter(|c| c.is_shown())
+        {
+            c.eval(&format!("window.ff && ff.level({:.3})", f64::from_bits(self.level.load(Ordering::Relaxed))));
+        }
         // Status icon and web views (4 Hz, or at once after a change).
         if self.dirty || self.ticks % 15 == 0 {
             self.dirty = false;
@@ -843,13 +896,8 @@ impl App {
 
     fn render_all(&mut self) {
         let json = self.state_json().to_string();
-        let mut views: Vec<(String, Retained<WKWebView>)> =
-            self.windows.iter().map(|(k, (_, w))| (k.clone(), w.clone())).collect();
-        if self.popover.isShown()
-            && let Some(w) = &self.popover_web
-        {
-            views.push(("popover".into(), w.clone()));
-        }
+        let views: Vec<(String, Retained<WKWebView>)> = self.windows.iter().map(|(k, (_, w))| (k.clone(), w.clone())).collect();
+        self.render_composer(None);
         for (name, w) in views {
             if self.rendered.get(&name) != Some(&json) {
                 web::render(&w, &json);
@@ -861,18 +909,17 @@ impl App {
     /// An action from a web view (a JSON object with an `action`).
     pub fn action(&mut self, view: &str, msg: &Value) {
         self.dirty = true;
+        if view == "composer" {
+            // The composer may only do what its allowlist names.
+            if let Some(cmd) = composer::parse(msg) {
+                self.composer_action(cmd);
+            }
+            return;
+        }
         let str_ = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         match msg.get("action").and_then(Value::as_str).unwrap_or("") {
             "ready" => {
                 self.rendered.remove(view);
-            }
-            "size" => {
-                if view == "popover"
-                    && let Some(h) = msg.get("h").and_then(Value::as_f64)
-                {
-                    self.popover.setContentSize(NSSize::new(360.0, h.clamp(200.0, 760.0)));
-                    self.shot_size(h);
-                }
             }
             "ask" => self.ask(&str_("text")),
             "stop" => self.stop(),
@@ -947,6 +994,89 @@ impl App {
         }
     }
 
+    fn composer_action(&mut self, cmd: Cmd) {
+        match cmd {
+            Cmd::Ready => {
+                if let Some(c) = &mut self.composer {
+                    c.rendered.clear();
+                }
+            }
+            Cmd::Ask(text) => {
+                self.ask(&text);
+                // The agent acts in the user's app: hand its keyboard back.
+                if let Some(c) = &self.composer {
+                    c.yield_focus();
+                }
+            }
+            Cmd::Talk => {
+                if self.listening {
+                    self.stop_listening()
+                } else {
+                    self.start_listening()
+                }
+            }
+            Cmd::Stop => self.stop(),
+            Cmd::Hide => self.hide_composer(),
+            Cmd::Menu => self.menu_at = self.composer.as_ref().map(Composer::menu_at),
+            Cmd::Lines(n) => {
+                let pill = self.activity().pill().is_some();
+                if let Some(c) = &mut self.composer {
+                    c.set_size(self.mtm, pill, Some(n));
+                }
+            }
+        }
+    }
+
+    /// What the composer shows besides the draft.
+    fn activity(&self) -> Activity {
+        let b = self.buddy.borrow();
+        let error = match (&self.status, b.state) {
+            (_, State::Error) => Some(b.label.clone()),
+            (Status::Unreachable(why), _) => Some(why.clone()),
+            _ => None,
+        };
+        Activity {
+            listening: self.listening,
+            queued: !self.pending.is_empty(),
+            connecting: self.status == Status::Connecting,
+            working: (b.state == State::Working).then(|| b.label.clone()),
+            phase: matches!(b.state, State::Thinking | State::Paused).then(|| b.state.word().to_string()),
+            dry_run: self.mode() == Mode::DryRun,
+            approval: b.confirm.as_ref().map(|c| c.summary.clone()),
+            error,
+        }
+    }
+
+    /// Minimal state for the composer: no settings, keys or history.
+    fn composer_state(&self) -> Value {
+        let a = self.activity();
+        let pill = a.pill().map(|p| json!({"text": p.text, "notice": p.notice, "end": p.control == PillControl::End}));
+        json!({
+            "listening": a.listening,
+            "busy": a.busy(),
+            "pill": pill,
+            "micOff": matches!(permissions::microphone(), MicStatus::Denied | MicStatus::Restricted),
+            "talk": TALK_SHORTCUT,
+        })
+    }
+
+    /// Patch the composer when its state changed; size it for the pill.
+    fn render_composer(&mut self, extra: Option<(&str, Value)>) {
+        let mut v = self.composer_state();
+        let pill = !v["pill"].is_null();
+        if let Some((k, x)) = extra {
+            v[k] = x;
+        }
+        let json = v.to_string();
+        if let Some(c) = &mut self.composer {
+            c.set_size(self.mtm, pill, None);
+            if c.rendered != json {
+                web::render(&c.web, &json);
+                c.rendered = json;
+            }
+        }
+    }
+
     /// Change one setting by its JSON name, with its side effects.
     fn set(&mut self, key: &str, value: Value) {
         let mut v = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
@@ -981,9 +1111,51 @@ impl App {
 
 /// From any web view.
 fn on_action(view: &str, json: &str) {
-    if let Ok(v) = serde_json::from_str::<Value>(json) {
-        with(|a| a.action(view, &v));
+    let Ok(v) = serde_json::from_str::<Value>(json) else {
+        return;
+    };
+    // The menu runs its own loop and its items reach the app: open it
+    // only once the app is no longer borrowed.
+    let menu = with(|a| {
+        a.action(view, &v);
+        a.menu_at.take().zip(a.delegate.clone())
+    });
+    if let Some(Some((at, d))) = menu {
+        pop_menu(&d, at, None);
     }
+}
+
+/// History, Settings, Stop (while working) and Quit, at `at` in `view`
+/// (screen points when `view` is None).
+fn pop_menu(target: &Delegate, at: NSPoint, view: Option<&objc2_app_kit::NSView>) {
+    let mtm = target.mtm();
+    let busy = with(|a| a.activity().busy()).unwrap_or(false);
+    let menu = NSMenu::new(mtm);
+    menu.setAutoenablesItems(false);
+    for (title, action, on) in [
+        ("History", sel!(menuHistory:), true),
+        ("Settings…", sel!(menuSettings:), true),
+        ("Stop", sel!(menuStop:), busy),
+        ("Quit rustfall", sel!(menuQuit:), true),
+    ] {
+        if title == "Quit rustfall" || title == "Stop" {
+            menu.addItem(&NSMenuItem::separatorItem(mtm));
+        }
+        // SAFETY: the delegate implements each selector and outlives the menu.
+        let item = unsafe {
+            let i = NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(title),
+                Some(action),
+                ns_string!(""),
+            );
+            i.setTarget(Some(target));
+            i
+        };
+        item.setEnabled(on);
+        menu.addItem(&item);
+    }
+    menu.popUpMenuPositioningItem_atLocation_inView(None, at, view);
 }
 
 /// Ask macOS first (an app appears under a privacy setting only after it
@@ -1156,17 +1328,8 @@ impl App {
 
     /// Show one window for a screenshot; returns its window number.
     pub fn shot_window(&mut self, name: &str) -> isize {
-        let mtm = self.mtm;
-        if name == "popover" {
-            let w = make_window(mtm, (360.0, 560.0), "rustfall");
-            w.setStyleMask(NSWindowStyleMask::Borderless);
-            let web = web::make(mtm, "popover", (360.0, 560.0), on_action);
-            w.setContentView(Some(&web));
-            w.center();
-            w.orderFrontRegardless();
-            let n = w.windowNumber();
-            self.windows.insert("popover".into(), (w, web));
-            return n;
+        if let Some(variant) = name.strip_prefix("composer") {
+            return self.shot_composer(variant);
         }
         let view = name.split('-').next().unwrap_or(name).to_string();
         self.show(&view);
@@ -1176,19 +1339,42 @@ impl App {
         w.windowNumber()
     }
 
-    pub fn shot_tick(&mut self, page: Option<usize>) {
+    /// The composer: idle (""), "-draft", "-working" or "-listening".
+    fn shot_composer(&mut self, variant: &str) -> isize {
+        {
+            let mut b = self.buddy.borrow_mut();
+            match variant {
+                "-working" => b.set(State::Working, Some("Pressing Search".into())),
+                _ => b.set(State::Idle, Some(String::new())),
+            }
+        }
+        self.listening = variant == "-listening"; // the look only: no microphone
+        let c = Composer::new(self.mtm, on_action);
+        c.set_visible_to_capture(true); // shot only: let screencapture see it
+        self.composer = Some(c);
+        self.render_composer(None);
+        let c = self.composer.as_mut().expect("just made");
+        c.show_for_shot(self.mtm);
+        c.number()
+    }
+
+    pub fn shot_tick(&mut self, page: Option<usize>, name: &str) {
         let mut v = self.state_json();
         v["shotPage"] = json!(page);
         let json = v.to_string();
         for (_, w) in self.windows.values() {
             web::render(w, &json);
         }
-    }
-
-    /// Where the popover web view reports its height in a shot.
-    pub fn shot_size(&self, h: f64) {
-        if let Some((w, _)) = self.windows.get("popover") {
-            w.setContentSize(NSSize::new(360.0, h));
+        if self.composer.is_some() {
+            let draft = (name == "composer-draft").then(|| ("shotDraft", json!("Rename the Q4 deck and move it to Shared")));
+            self.render_composer(draft);
+            if self.listening
+                && let Some(c) = &self.composer
+            {
+                self.ticks += 1;
+                let level = 0.3 + 0.15 * (self.ticks as f64 * 0.35).sin();
+                c.eval(&format!("window.ff && ff.level({level:.3})"));
+            }
         }
     }
 }

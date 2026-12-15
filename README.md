@@ -69,9 +69,9 @@ Settings come from `~/.config/rustfall/config.toml`, `./rustfall.toml` (which ma
 
 To run the brain yourself, start `rustfall serve` first and the app uses it as is. Keys saved in the app are not sent to a brain you started; export them before `rustfall serve`.
 
-**Ask** by typing in the popover. The talk shortcut (hold ⌃Space) is in the UI, but live microphone input is not wired up yet. Before you have a model key, try an instant command such as "scroll down" from the onboarding dry run.
+**Ask** by clicking the menu-bar icon: a small box opens at the top of the screen. Type and press Return (Shift-Return for a new line), or click its mic; Escape hides it and keeps your draft. While a task runs, a short line under the box says what it is doing, with a Stop button beside the box. Right-click (or Control-click) the icon, or click ••• in the box, for History, Settings, Stop and Quit. The talk shortcut (hold ⌃Space) is in the UI, but live microphone input is not wired up yet. Before you have a model key, try an instant command such as "scroll down" from the onboarding dry run.
 
-**Four modes**, picked in the popover:
+**Four modes**, picked in Settings > General:
 
 | Mode | What it does | Your pointer |
 |---|---|---|
