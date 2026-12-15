@@ -1,0 +1,582 @@
+//! The Accessibility API: the bound target's element tree and actions on its
+//! elements, the core's `Accessibility` seam. Ported from `AXNode` (AX.swift),
+//! `AXSearch.collect` (LiveSupport.swift), `ElementReader` (Elements.swift)
+//! and `Executor.executeElement` / `axClick` / `axType` / `axPress`.
+//!
+//! Privacy: only the bound app instance (pid plus start time) is read, never
+//! another app; secure text fields and everything under them are never read
+//! (no value, no children); every read is bounded so a huge tree cannot stall
+//! the session. Needs Accessibility; without it every read is empty.
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::c_void;
+use std::ptr::NonNull;
+
+use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
+use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CGPoint, CGSize};
+
+use freefall_client_core::backend::{Accessibility, AxAction};
+use freefall_client_core::privacy::{ProcessProbe, TargetBinding};
+use freefall_client_core::protocol::{AxElement, Mode};
+
+use crate::ax_map::{self, AxRaw, ElementSnapshot, PRESS_ROLES};
+use crate::events::{HeldState, Kind, OsEvent, chunks};
+use crate::geometry::ShotMapping;
+use crate::poster::{CgPoster, PostTarget};
+use crate::process::{MacProbe, binding_of};
+
+/// Nodes visited per read, like the Swift walk.
+pub const MAX_NODES: usize = 4000;
+/// Seconds an app may take to answer one AX call.
+pub const MESSAGING_TIMEOUT_S: f32 = 1.5;
+
+/// One accessibility element. Every call fails soft (None/false).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AxNode(pub CFRetained<AXUIElement>);
+
+impl AxNode {
+    pub fn application(pid: i32) -> AxNode {
+        // SAFETY: creates a reference to the app's accessibility element.
+        let app = unsafe { AXUIElement::new_application(pid) };
+        // SAFETY: plain setter on a valid element.
+        unsafe { app.set_messaging_timeout(MESSAGING_TIMEOUT_S) };
+        AxNode(app)
+    }
+
+    pub fn attr(&self, name: &str) -> Option<CFRetained<CFType>> {
+        let key = CFString::from_str(name);
+        let mut v: *const CFType = std::ptr::null();
+        // SAFETY: `v` is a valid out pointer; a copied value is owned (+1).
+        let err = unsafe { self.0.copy_attribute_value(&key, NonNull::from(&mut v)) };
+        if err != AXError::Success {
+            return None;
+        }
+        // SAFETY: on success `v` is a +1 CFTypeRef or null.
+        NonNull::new(v as *mut CFType).map(|p| unsafe { CFRetained::from_raw(p) })
+    }
+
+    pub fn string(&self, name: &str) -> Option<String> {
+        let v = self.attr(name)?;
+        let v = match v.downcast::<CFString>() {
+            Ok(s) => return Some(s.to_string()),
+            Err(v) => v,
+        };
+        let n = v.downcast::<CFNumber>().ok()?;
+        n.as_i64().map(|i| i.to_string()).or_else(|| n.as_f64().map(|f| f.to_string()))
+    }
+
+    pub fn string_or_empty(&self, name: &str) -> String {
+        self.string(name).unwrap_or_default()
+    }
+
+    pub fn boolean(&self, name: &str) -> Option<bool> {
+        self.attr(name)?.downcast::<CFBoolean>().ok().map(|b| b.as_bool())
+    }
+
+    pub fn element(&self, name: &str) -> Option<AxNode> {
+        self.attr(name)?.downcast::<AXUIElement>().ok().map(AxNode)
+    }
+
+    pub fn elements(&self, name: &str) -> Vec<AxNode> {
+        let Some(arr) = self.attr(name).and_then(|v| v.downcast::<CFArray>().ok()) else { return Vec::new() };
+        // SAFETY: element-valued attributes are arrays of AXUIElement; checked per item below.
+        let arr: CFRetained<CFArray<CFType>> = unsafe { CFRetained::cast_unchecked(arr) };
+        arr.iter().filter_map(|v| v.downcast::<AXUIElement>().ok().map(AxNode)).collect()
+    }
+
+    pub fn role(&self) -> String {
+        self.string_or_empty("AXRole")
+    }
+    pub fn subrole(&self) -> String {
+        self.string_or_empty("AXSubrole")
+    }
+    pub fn is_secure(&self) -> bool {
+        ax_map::is_secure(&self.role(), &self.subrole())
+    }
+    pub fn is_text(&self) -> bool {
+        ax_map::is_text(&self.role())
+    }
+    pub fn enabled(&self) -> bool {
+        self.boolean("AXEnabled").unwrap_or(true)
+    }
+    pub fn children(&self) -> Vec<AxNode> {
+        self.elements("AXChildren")
+    }
+    pub fn parent(&self) -> Option<AxNode> {
+        self.element("AXParent")
+    }
+    pub fn focused(&self) -> Option<AxNode> {
+        self.element("AXFocusedUIElement")
+    }
+    /// Value, never of a secure field.
+    pub fn value(&self) -> Option<String> {
+        if self.is_secure() { None } else { self.string("AXValue") }
+    }
+
+    pub fn pid(&self) -> i32 {
+        let mut p: libc::pid_t = 0;
+        // SAFETY: `p` is a valid out pointer.
+        unsafe { self.0.pid(NonNull::from(&mut p)) };
+        p
+    }
+
+    /// Frame in global points.
+    pub fn frame(&self) -> Option<[f64; 4]> {
+        let pos = self.attr("AXPosition")?.downcast::<AXValue>().ok()?;
+        let size = self.attr("AXSize")?.downcast::<AXValue>().ok()?;
+        let mut p = CGPoint { x: 0.0, y: 0.0 };
+        let mut s = CGSize { width: 0.0, height: 0.0 };
+        // SAFETY: out pointers of the matching AXValue types.
+        let ok = unsafe {
+            pos.value(AXValueType::CGPoint, NonNull::from(&mut p).cast::<c_void>())
+                && size.value(AXValueType::CGSize, NonNull::from(&mut s).cast::<c_void>())
+        };
+        ok.then_some([p.x, p.y, s.width, s.height])
+    }
+
+    pub fn actions(&self) -> Vec<String> {
+        let mut names: *const CFArray = std::ptr::null();
+        // SAFETY: `names` is a valid out pointer; the copied array is owned.
+        let err = unsafe { self.0.copy_action_names(NonNull::from(&mut names)) };
+        let Some(p) = NonNull::new(names as *mut CFArray).filter(|_| err == AXError::Success) else { return Vec::new() };
+        // SAFETY: +1 array of CFString.
+        let arr: CFRetained<CFArray<CFString>> = unsafe { CFRetained::cast_unchecked(CFRetained::from_raw(p)) };
+        arr.iter().map(|s| s.to_string()).collect()
+    }
+
+    pub fn perform(&self, action: &str) -> bool {
+        // SAFETY: valid element and action name.
+        unsafe { self.0.perform_action(&CFString::from_str(action)) == AXError::Success }
+    }
+
+    pub fn set(&self, name: &str, value: &CFType) -> bool {
+        // SAFETY: valid element, attribute and value.
+        unsafe { self.0.set_attribute_value(&CFString::from_str(name), value) == AXError::Success }
+    }
+
+    pub fn is_settable(&self, name: &str) -> bool {
+        let mut settable: u8 = 0;
+        // SAFETY: `settable` is a valid out pointer.
+        let err = unsafe { self.0.is_attribute_settable(&CFString::from_str(name), NonNull::from(&mut settable)) };
+        err == AXError::Success && settable != 0
+    }
+
+    pub fn focus(&self) -> bool {
+        self.set("AXFocused", CFBoolean::new(true))
+    }
+
+    /// Hit test. On an application element the app answers, even under other windows.
+    pub fn element_at(&self, x: f64, y: f64) -> Option<AxNode> {
+        let mut out: *const AXUIElement = std::ptr::null();
+        // SAFETY: `out` is a valid out pointer; the element is owned (+1).
+        let err = unsafe { self.0.copy_element_at_position(x as f32, y as f32, NonNull::from(&mut out)) };
+        NonNull::new(out as *mut AXUIElement).filter(|_| err == AXError::Success).map(|p| AxNode(unsafe { CFRetained::from_raw(p) }))
+    }
+
+    /// Every window that can be reached: AXWindows can be empty (windows on
+    /// another Space), so also the main and focused window and window children.
+    pub fn all_windows(&self) -> Vec<AxNode> {
+        let mut out = self.elements("AXWindows");
+        let focused = self.focused();
+        let extra = [
+            self.element("AXMainWindow"),
+            self.element("AXFocusedWindow"),
+            focused.as_ref().and_then(|f| f.element("AXWindow")),
+            focused.filter(|f| f.role() == "AXWindow"),
+        ];
+        for w in extra.into_iter().flatten() {
+            if !out.contains(&w) {
+                out.push(w);
+            }
+        }
+        for c in self.children() {
+            if c.role() == "AXWindow" && !out.contains(&c) {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// Hit test with a fallback: when the app answers coarsely (a container,
+    /// or nothing right after launch), the smallest element holding the point.
+    pub fn element_or_deepest(&self, x: f64, y: f64) -> Option<AxNode> {
+        let holds = |f: Option<[f64; 4]>| f.is_some_and(|f| x >= f[0] && x < f[0] + f[2] && y >= f[1] && y < f[1] + f[3]);
+        let hit = self.element_at(x, y).filter(|h| h.role() == "AXApplication" || holds(h.frame()));
+        const CONTAINERS: [&str; 6] = ["AXApplication", "AXWindow", "AXGroup", "AXScrollArea", "AXSplitGroup", "AXLayoutArea"];
+        if let Some(h) = &hit
+            && !CONTAINERS.contains(&h.role().as_str())
+        {
+            return hit;
+        }
+        let roots = match &hit {
+            Some(h) if h.role() != "AXApplication" => vec![h.clone()],
+            _ => self.all_windows(),
+        };
+        let mut stack: Vec<AxNode> = roots.into_iter().filter(|n| holds(n.frame())).collect();
+        let mut best: Option<(AxNode, f64)> = None;
+        let mut seen = 0;
+        while let Some(n) = stack.pop() {
+            seen += 1;
+            if seen > 3000 {
+                break;
+            }
+            let Some(f) = n.frame().filter(|f| holds(Some(*f))) else { continue };
+            let area = f[2] * f[3];
+            if best.as_ref().is_none_or(|b| area <= b.1) {
+                best = Some((n.clone(), area));
+            }
+            stack.extend(n.children());
+        }
+        best.map(|b| b.0)
+    }
+
+    /// The fields the mapper needs. Secure fields: no value.
+    pub fn raw(&self) -> AxRaw {
+        let role = self.role();
+        let subrole = self.subrole();
+        let secure = ax_map::is_secure(&role, &subrole);
+        AxRaw {
+            title: self.string_or_empty("AXTitle"),
+            description: self.string_or_empty("AXDescription"),
+            placeholder: self.string_or_empty("AXPlaceholderValue"),
+            identifier: self.string_or_empty("AXIdentifier"),
+            value: if secure { None } else { self.string("AXValue") },
+            enabled: self.enabled(),
+            frame: self.frame(),
+            pid: self.pid(),
+            children: Vec::new(),
+            role,
+            subrole,
+        }
+    }
+
+    pub fn snapshot(&self) -> Option<ElementSnapshot> {
+        ElementSnapshot::of(&self.raw())
+    }
+}
+
+/// Read the tree under `roots`, at most `budget` nodes, never below a secure
+/// or text element. Returns the tree and the handle of each node, in the
+/// same depth-first order as [`flatten`].
+pub fn read_tree(roots: &[AxNode], budget: usize) -> (Vec<AxRaw>, Vec<AxNode>) {
+    // Some apps link back up the tree (a child listing an ancestor or the
+    // menu bar); each element is read once.
+    fn walk(n: &AxNode, left: &mut usize, handles: &mut Vec<AxNode>, seen: &mut HashSet<AxNode>) -> Option<AxRaw> {
+        if *left == 0 {
+            return None;
+        }
+        *left -= 1;
+        let mut raw = n.raw();
+        handles.push(n.clone());
+        if !ax_map::is_secure(&raw.role, &raw.subrole) && !ax_map::is_text(&raw.role) {
+            for c in n.children() {
+                if !seen.insert(c.clone()) {
+                    continue;
+                }
+                match walk(&c, left, handles, seen) {
+                    Some(r) => raw.children.push(r),
+                    None => break,
+                }
+            }
+        }
+        Some(raw)
+    }
+    let mut left = budget;
+    let mut handles = Vec::new();
+    let mut seen: HashSet<AxNode> = roots.iter().cloned().collect();
+    let tree = roots.iter().map_while(|r| walk(r, &mut left, &mut handles, &mut seen)).collect();
+    (tree, handles)
+}
+
+/// Depth-first order of a raw tree (matches the handles of [`read_tree`]).
+pub fn flatten(roots: &[AxRaw]) -> Vec<&AxRaw> {
+    fn walk<'a>(n: &'a AxRaw, out: &mut Vec<&'a AxRaw>) {
+        out.push(n);
+        for c in &n.children {
+            walk(c, out);
+        }
+    }
+    let mut out = Vec::new();
+    for r in roots {
+        walk(r, &mut out);
+    }
+    out
+}
+
+/// How a listed element is found again: what the core's table holds.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Key {
+    role: String,
+    title: Option<String>,
+    label: Option<String>,
+    placeholder: Option<String>,
+    id: Option<String>,
+    rect: [i64; 4],
+}
+
+impl Key {
+    fn of(e: &AxElement) -> Key {
+        Key { role: e.role.clone(), title: e.title.clone(), label: e.label.clone(), placeholder: e.placeholder.clone(), id: e.id.clone(), rect: [e.x, e.y, e.w, e.h] }
+    }
+}
+
+// ---------------------------------------------------------------- actions shared with input
+
+/// Press a button-like element or focus a text element, walking up to four
+/// parents from a hit (`Executor.axClick`). Returns `observed.via`.
+pub fn ax_click(hit: &AxNode) -> Option<&'static str> {
+    let mut node = Some(hit.clone());
+    for _ in 0..4 {
+        let n = node?;
+        if n.is_text() {
+            return n.focus().then_some("ax-focus");
+        }
+        if PRESS_ROLES.contains(&n.role().as_str()) && n.actions().iter().any(|a| a == "AXPress") {
+            return n.perform("AXPress").then_some("ax-press");
+        }
+        node = n.parent();
+    }
+    None
+}
+
+/// Insert text into `field` (`Executor.axType`): replace the selection
+/// (inserts at the caret, like typing), else set the whole value; each
+/// checked by reading the value back.
+pub fn ax_insert(field: &AxNode, text: &str) -> Option<&'static str> {
+    if !field.is_text() {
+        return None;
+    }
+    let before = field.string("AXValue").unwrap_or_default();
+    let t = CFString::from_str(text);
+    if field.is_settable("AXSelectedText") && field.set("AXSelectedText", &t) {
+        let after = field.string("AXValue").unwrap_or_default();
+        if after != before && after.contains(text) {
+            return Some("ax-insert");
+        }
+    }
+    let whole = format!("{before}{text}");
+    if field.is_settable("AXValue") && field.set("AXValue", &CFString::from_str(&whole)) && field.string("AXValue").as_deref() == Some(whole.as_str()) {
+        return Some("ax-value");
+    }
+    None
+}
+
+/// Return confirms and Escape cancels the focused element when it supports it.
+pub fn ax_confirm(app: &AxNode, key: &str) -> Option<&'static str> {
+    let f = app.focused()?;
+    let action = match key {
+        "return" => "AXConfirm",
+        "escape" => "AXCancel",
+        _ => return None,
+    };
+    (f.actions().iter().any(|a| a == action) && f.perform(action)).then_some("ax-confirm")
+}
+
+/// The accessibility backend for one session.
+pub struct MacAccessibility {
+    pub mode: Mode,
+    probe: MacProbe,
+    /// The last tree's elements, to act on the one the core picked.
+    handles: HashMap<Key, (AxNode, ElementSnapshot)>,
+    poster: CgPoster,
+}
+
+impl MacAccessibility {
+    pub fn new(mode: Mode) -> Self {
+        MacAccessibility { mode, probe: MacProbe, handles: HashMap::new(), poster: CgPoster::new() }
+    }
+
+    /// Whether `element` (a row of the core's table from the last tree) can be acted on.
+    pub fn knows(&self, element: &AxElement) -> bool {
+        self.handles.contains_key(&Key::of(element))
+    }
+
+    fn check_alive(&self, t: TargetBinding) -> Result<(), String> {
+        if self.probe.start_time(t.pid) == Some(t.start_time) { Ok(()) } else { Err("no_target_app".into()) }
+    }
+
+    /// Background fallback for an element without the AX action: a click at
+    /// its centre posted to the target's pid (the real pointer stays put).
+    fn click_center(&mut self, pid: i32, snap: &ElementSnapshot) -> Result<&'static str, String> {
+        if self.mode != Mode::Background {
+            return Err("bad_command: the element has no accessibility action; click it by its position instead".into());
+        }
+        let (x, y) = snap.center();
+        let mut evs = vec![OsEvent::new(Kind::MouseMove), OsEvent::new(Kind::MouseDown), OsEvent::new(Kind::MouseUp)];
+        for e in &mut evs {
+            e.x = Some(x);
+            e.y = Some(y);
+        }
+        for e in &evs {
+            self.poster.post(e, PostTarget::Process(pid))?;
+        }
+        Ok("pid-events")
+    }
+}
+
+impl Accessibility for MacAccessibility {
+    fn tree(&mut self, target: TargetBinding, region: [f64; 4], frame: [u32; 2]) -> Result<Vec<freefall_client_core::privacy::AxNode>, String> {
+        self.check_alive(target)?;
+        let pid = target.pid as i32;
+        let app = AxNode::application(pid);
+        let (raw, handles) = read_tree(&app.all_windows(), MAX_NODES);
+        let display = crate::sys::containing(region[0] + region[2] / 2.0, region[1] + region[3] / 2.0).unwrap_or_else(crate::sys::main_display);
+        let m = ShotMapping::new(frame[0], frame[1], display.with_region(region));
+        let mut starts: HashMap<i32, Option<TargetBinding>> = HashMap::new();
+        let owner = |p: i32| {
+            if p == pid {
+                return Some(target);
+            }
+            *starts.entry(p).or_insert_with(|| binding_of(p))
+        };
+        let owner = std::cell::RefCell::new(owner);
+        let nodes: Vec<_> = raw.iter().map(|r| ax_map::to_ax(r, &m, &|p| (owner.borrow_mut())(p))).collect();
+        // Remember each mapped node's handle under the key the core's table
+        // uses. The raw tree and the mapped tree have the same shape (the
+        // reader never goes below secure or text elements), and the handles
+        // are in the raw tree's depth-first order.
+        self.handles.clear();
+        fn register(
+            raw: &AxRaw,
+            node: &freefall_client_core::privacy::AxNode,
+            handles: &[AxNode],
+            next: &mut usize,
+            out: &mut HashMap<Key, (AxNode, ElementSnapshot)>,
+        ) {
+            let i = *next;
+            *next += 1;
+            if let (Some(h), Some(snap)) = (handles.get(i), ElementSnapshot::of(raw)) {
+                let key = Key { role: node.role.clone(), title: node.title.clone(), label: node.label.clone(), placeholder: node.placeholder.clone(), id: node.id.clone(), rect: node.rect };
+                out.entry(key).or_insert((h.clone(), snap));
+            }
+            for (rc, nc) in raw.children.iter().zip(&node.children) {
+                register(rc, nc, handles, next, out);
+            }
+        }
+        let mut next = 0;
+        for (r, n) in raw.iter().zip(&nodes) {
+            register(r, n, &handles, &mut next, &mut self.handles);
+        }
+        Ok(nodes)
+    }
+
+    fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {
+        self.check_alive(target)?;
+        let pid = target.pid as i32;
+        let (node, then) = self.handles.get(&Key::of(element)).cloned().ok_or("stale_target")?;
+        if node.pid() != pid || then.pid != pid {
+            return Err("off_target_element".into());
+        }
+        let now = node.snapshot();
+        if let Some(why) = ax_map::changed(&then, now.as_ref()) {
+            return Err(format!("stale_target: {why}"));
+        }
+        let now = now.ok_or("stale_target")?;
+        match action {
+            AxAction::Press => {
+                if node.is_text() {
+                    if node.focus() {
+                        return Ok("ax-focus");
+                    }
+                } else if node.actions().iter().any(|a| a == "AXPress") && node.perform("AXPress") {
+                    return Ok("ax-press");
+                }
+                self.click_center(pid, &now)
+            }
+            AxAction::Focus => {
+                if node.focus() {
+                    return Ok("ax-focus");
+                }
+                self.click_center(pid, &now)
+            }
+            AxAction::Insert(text) => {
+                if !node.focus() {
+                    self.click_center(pid, &now)?;
+                }
+                if let Some(via) = ax_insert(&node, text) {
+                    return Ok(via);
+                }
+                // Keys to the focused field: to the pid in background; in
+                // drive only while the target is frontmost.
+                let post_to = match self.mode {
+                    Mode::Background => PostTarget::Process(pid),
+                    Mode::Drive if crate::sys::frontmost_app().map(|a| a.pid) == Some(pid) => PostTarget::System,
+                    Mode::Drive => return Err("off_target_element: target app is not frontmost; keys would reach another app".into()),
+                    Mode::DryRun => return Err("dry-run never acts".into()),
+                };
+                let held = HeldState::default();
+                for c in chunks(text) {
+                    let mut e = OsEvent::new(Kind::Unicode);
+                    e.text = Some(c);
+                    e.flags = held.flags();
+                    self.poster.post(&e, post_to)?;
+                }
+                Ok(if post_to == PostTarget::System { "hid-events" } else { "pid-events" })
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flatten_is_depth_first() {
+        let leaf = |t: &str| AxRaw { title: t.into(), ..Default::default() };
+        let tree = vec![AxRaw { title: "a".into(), children: vec![leaf("b"), AxRaw { title: "c".into(), children: vec![leaf("d")], ..Default::default() }], ..Default::default() }, leaf("e")];
+        let order: Vec<&str> = flatten(&tree).iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(order, ["a", "b", "c", "d", "e"]);
+    }
+
+    /// Without Accessibility, a missing or exited target reads nothing and
+    /// another process is never read in its place.
+    #[test]
+    fn a_target_that_is_gone_reads_nothing() {
+        let mut child = std::process::Command::new("/bin/sleep").arg("5").spawn().unwrap();
+        let pid = child.id() as i32;
+        let bound = binding_of(pid).unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let mut ax = MacAccessibility::new(Mode::DryRun);
+        assert_eq!(ax.tree(bound, [0.0, 0.0, 100.0, 100.0], [100, 100]).unwrap_err(), "no_target_app");
+        let el = AxElement { role: "button".into(), ..Default::default() };
+        assert_eq!(ax.act(bound, &el, &AxAction::Press).unwrap_err(), "no_target_app");
+    }
+
+    /// Our own process: alive, no windows; the read is empty, not an error,
+    /// and nothing can be acted on.
+    #[test]
+    fn a_bound_process_without_windows_lists_nothing() {
+        let me = binding_of(std::process::id() as i32).unwrap();
+        let mut ax = MacAccessibility::new(Mode::DryRun);
+        let tree = ax.tree(me, [0.0, 0.0, 800.0, 600.0], [800, 600]).unwrap();
+        assert!(tree.is_empty());
+        let el = AxElement { role: "button".into(), title: Some("OK".into()), ..Default::default() };
+        assert_eq!(ax.act(me, &el, &AxAction::Press).unwrap_err(), "stale_target");
+    }
+
+    /// Read-only, on a real app (Finder) when Accessibility is granted: every
+    /// row of the core's element table maps back to an element handle, so
+    /// `press #N` can find what it names.
+    #[test]
+    fn every_table_row_has_a_handle() {
+        if !crate::permissions::status().accessibility {
+            eprintln!("skipped: Accessibility not granted");
+            return;
+        }
+        let Some(app) = crate::sys::find_app("com.apple.finder") else {
+            eprintln!("skipped: Finder not running");
+            return;
+        };
+        let bound = binding_of(app.pid).unwrap();
+        let d = crate::sys::main_display();
+        let (w, h) = crate::geometry::frame_size(d.width_pt.max(1.0), d.height_pt.max(1.0), d.scale.max(1.0), crate::geometry::MAX_EDGE);
+        let mut ax = MacAccessibility::new(Mode::DryRun);
+        let tree = ax.tree(bound, d.rect(), [w, h]).unwrap();
+        let (table, _) = freefall_client_core::privacy::element_table(&tree, bound, [w, h]);
+        let missing: Vec<_> = table.iter().filter(|e| !ax.knows(e)).collect();
+        assert!(missing.is_empty(), "rows without a handle: {missing:?}");
+        eprintln!("{} rows, all with handles", table.len());
+    }
+}
