@@ -16,7 +16,10 @@ use freefall_client_core::protocol::{BrainEvent, Mode};
 use freefall_client_core::transport::WsTransport;
 use freefall_client_core::{Client, ClientConfig};
 
-const APP: TargetBinding = TargetBinding { pid: 4242, start_time: 1 };
+const APP: TargetBinding = TargetBinding {
+    pid: 4242,
+    start_time: 1,
+};
 
 struct FakeBrain {
     child: Child,
@@ -40,19 +43,32 @@ impl Drop for FakeBrain {
 
 fn repo() -> PathBuf {
     // No canonicalize: on Windows it yields a \\?\ path some tools reject.
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
 }
 
 fn brain() -> Option<FakeBrain> {
-    let Ok(python) = std::env::var("FREEFALL_PYTHON") else {
-        eprintln!("skipped: set FREEFALL_PYTHON to a Python with the brain installed");
-        return None;
-    };
     let root = repo();
+    // FREEFALL_BRAIN_BIN: the Rust brain's `freefall` binary instead of the Python brain.
+    let mut cmd = if let Ok(bin) = std::env::var("FREEFALL_BRAIN_BIN") {
+        let mut c = Command::new(bin);
+        c.args(["serve", "--test-brain"]);
+        c
+    } else {
+        let Ok(python) = std::env::var("FREEFALL_PYTHON") else {
+            eprintln!(
+                "skipped: set FREEFALL_PYTHON to a Python with the brain installed, or FREEFALL_BRAIN_BIN"
+            );
+            return None;
+        };
+        let mut c = Command::new(python);
+        c.arg(root.join("clients/scripts/fake_brain.py"));
+        c
+    };
     let data = root.join(".scratch/fake-brain");
     std::fs::create_dir_all(&data).unwrap();
-    let mut child = Command::new(python)
-        .arg(root.join("clients/scripts/fake_brain.py"))
+    let mut child = cmd
         .arg("--data-dir")
         .arg(&data)
         .current_dir(&root)
@@ -66,9 +82,17 @@ fn brain() -> Option<FakeBrain> {
         .spawn()
         .expect("start the fake brain");
     let mut line = String::new();
-    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
-    let port = line.trim().strip_prefix("PORT ").unwrap_or_else(|| panic!("fake brain said {line:?}"));
-    Some(FakeBrain { child, url: format!("ws://127.0.0.1:{port}/v1/session") })
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let port = line
+        .trim()
+        .strip_prefix("PORT ")
+        .unwrap_or_else(|| panic!("fake brain said {line:?}"));
+    Some(FakeBrain {
+        child,
+        url: format!("ws://127.0.0.1:{port}/v1/session"),
+    })
 }
 
 fn run_demo(c: &mut Client<WsTransport>) {
@@ -87,7 +111,10 @@ fn run_demo(c: &mut Client<WsTransport>) {
             last = Instant::now();
         }
     }
-    panic!("task did not finish: results {:?} log {:?}", c.results, c.log);
+    panic!(
+        "task did not finish: results {:?} log {:?}",
+        c.results, c.log
+    );
 }
 
 #[test]
@@ -102,8 +129,16 @@ fn dry_run_demo_with_the_real_brain_posts_nothing() {
     let lines: Vec<&str> = c.results.iter().map(|r| r.cmd_id.as_str()).collect();
     assert!(c.results.len() >= 4, "{lines:?}");
     assert!(c.results.iter().all(|r| r.ok), "{:?}", c.results);
-    let click = c.results.iter().find(|r| r.observed.as_ref().is_some_and(|o| o["planned"].to_string().contains("mouse_down")));
-    assert!(click.is_some(), "the demo click was planned: {:?}", c.results);
+    let click = c.results.iter().find(|r| {
+        r.observed
+            .as_ref()
+            .is_some_and(|o| o["planned"].to_string().contains("mouse_down"))
+    });
+    assert!(
+        click.is_some(),
+        "the demo click was planned: {:?}",
+        c.results
+    );
     assert!(c.said.iter().any(|s| s.contains("dry run")), "{:?}", c.said);
     assert!(h.posted.borrow().is_empty(), "dry-run posts nothing");
 }
@@ -111,15 +146,32 @@ fn dry_run_demo_with_the_real_brain_posts_nothing() {
 #[test]
 fn the_binaries_runner_finishes_the_demo() {
     let Some(b) = brain() else { return };
-    let args: Vec<String> = ["--fake", "--brain", &b.url, "--text", "show me a dry run", "--seconds", "20"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let args: Vec<String> = [
+        "--fake",
+        "--brain",
+        &b.url,
+        "--text",
+        "show me a dry run",
+        "--seconds",
+        "20",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
     let a = freefall_client_core::runner::parse_args(&args).unwrap();
-    let out = freefall_client_core::runner::run("freefall-test/0.1", &a, fakes::backends(None).0).unwrap();
+    let out = freefall_client_core::runner::run(
+        "freefall-test/0.1",
+        &a,
+        freefall_client_core::runner::fake_setup(&a),
+    )
+    .unwrap();
     assert!(out[0].starts_with("session s_"), "{out:?}");
     assert!(out.iter().any(|l| l.starts_with("say: ")), "{out:?}");
-    assert!(!out.iter().any(|l| l.contains("ok=false") || l.contains("timed out")), "{out:?}");
+    assert!(
+        !out.iter()
+            .any(|l| l.contains("ok=false") || l.contains("timed out")),
+        "{out:?}"
+    );
 }
 
 #[test]
@@ -127,20 +179,35 @@ fn private_background_demo_with_the_real_brain_stays_on_the_target() {
     let Some(b) = brain() else { return };
     let (backends, h) = fakes::backends(Some(APP));
     h.tree.borrow_mut().push(AxNode {
-        role: "button".into(), title: Some("Search".into()), enabled: true, owner: Some(APP),
-        rect: [600, 300, 80, 30], ..Default::default()
+        role: "button".into(),
+        title: Some("Search".into()),
+        enabled: true,
+        owner: Some(APP),
+        rect: [600, 300, 80, 30],
+        ..Default::default()
     });
     let mut cfg = ClientConfig::new("freefall-test/0.1");
     cfg.mode = Mode::Background;
-    cfg.scope = CaptureScope::Private { display: 1, binding: APP, name: "FixtureApp".into() };
+    cfg.scope = CaptureScope::Private {
+        display: 1,
+        binding: APP,
+        name: "FixtureApp".into(),
+    };
     let t = WsTransport::connect(&b.url, Duration::from_secs(5)).unwrap();
     let mut c = Client::new(cfg, t, backends);
     c.start(Duration::from_secs(5)).unwrap();
     run_demo(&mut c);
     assert!(c.results.iter().all(|r| r.ok), "{:?}", c.results);
     let posted = h.posted.borrow();
-    assert!(!posted.is_empty(), "background input went to the fake target");
+    assert!(
+        !posted.is_empty(),
+        "background input went to the fake target"
+    );
     assert!(posted.iter().all(|(m, _)| *m == Mode::Background));
     assert!(h.ax_reads.borrow().iter().all(|r| *r == APP));
-    assert!(!c.log.iter().any(|l| l.starts_with("brain error")), "{:?}", c.log);
+    assert!(
+        !c.log.iter().any(|l| l.starts_with("brain error")),
+        "{:?}",
+        c.log
+    );
 }

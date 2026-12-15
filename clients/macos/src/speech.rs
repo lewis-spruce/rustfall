@@ -25,11 +25,18 @@ pub enum SpeechEngineKind {
 
 impl Default for SpeechSettings {
     fn default() -> Self {
-        SpeechSettings { enabled: true, engine: SpeechEngineKind::System, voice: None, rate: 0.5 }
+        SpeechSettings {
+            enabled: true,
+            engine: SpeechEngineKind::System,
+            voice: None,
+            rate: 0.5,
+        }
     }
 }
 
-pub const CLOUD_VOICES: [&str; 9] = ["alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"];
+pub const CLOUD_VOICES: [&str; 9] = [
+    "alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer",
+];
 
 /// 0...1 onto AVSpeechUtterance's own range (lo...hi).
 pub fn utterance_rate(rate: f64, lo: f32, hi: f32) -> f32 {
@@ -59,8 +66,8 @@ pub trait SpeechEngine {
 mod mac {
     use objc2::rc::Retained;
     use objc2_avf_audio::{
-        AVSpeechBoundary, AVSpeechSynthesisVoice, AVSpeechSynthesizer, AVSpeechUtterance, AVSpeechUtteranceMaximumSpeechRate,
-        AVSpeechUtteranceMinimumSpeechRate,
+        AVSpeechBoundary, AVSpeechSynthesisVoice, AVSpeechSynthesizer, AVSpeechUtterance,
+        AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceMinimumSpeechRate,
     };
     use objc2_foundation::NSString;
 
@@ -78,8 +85,14 @@ mod mac {
             unsafe {
                 SystemSpeech {
                     synth: AVSpeechSynthesizer::new(),
-                    voice: voice.and_then(|id| AVSpeechSynthesisVoice::voiceWithIdentifier(&NSString::from_str(id))),
-                    rate: utterance_rate(rate, AVSpeechUtteranceMinimumSpeechRate, AVSpeechUtteranceMaximumSpeechRate),
+                    voice: voice.and_then(|id| {
+                        AVSpeechSynthesisVoice::voiceWithIdentifier(&NSString::from_str(id))
+                    }),
+                    rate: utterance_rate(
+                        rate,
+                        AVSpeechUtteranceMinimumSpeechRate,
+                        AVSpeechUtteranceMaximumSpeechRate,
+                    ),
                 }
             }
         }
@@ -91,10 +104,18 @@ mod mac {
             let mut v: Vec<(String, String, String)> = all
                 .iter()
                 // SAFETY: read-only properties.
-                .map(|x| unsafe { (x.language().to_string(), x.name().to_string(), x.identifier().to_string()) })
+                .map(|x| unsafe {
+                    (
+                        x.language().to_string(),
+                        x.name().to_string(),
+                        x.identifier().to_string(),
+                    )
+                })
                 .collect();
             v.sort();
-            v.into_iter().map(|(lang, name, id)| (id, format!("{name} ({lang})"))).collect()
+            v.into_iter()
+                .map(|(lang, name, id)| (id, format!("{name} ({lang})")))
+                .collect()
         }
     }
 
@@ -117,7 +138,10 @@ mod mac {
 
         fn stop(&self) {
             // SAFETY: plain call on a live synthesizer.
-            unsafe { self.synth.stopSpeakingAtBoundary(AVSpeechBoundary::Immediate) };
+            unsafe {
+                self.synth
+                    .stopSpeakingAtBoundary(AVSpeechBoundary::Immediate)
+            };
         }
     }
 
@@ -127,7 +151,11 @@ mod mac {
         if !s.enabled {
             return None;
         }
-        let voice = if s.engine == SpeechEngineKind::System { s.voice.as_deref() } else { None };
+        let voice = if s.engine == SpeechEngineKind::System {
+            s.voice.as_deref()
+        } else {
+            None
+        };
         Some(Box::new(SystemSpeech::new(voice, s.rate)))
     }
 }
@@ -154,9 +182,24 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn voice_off_makes_no_engine_and_cloud_falls_back() {
-        assert!(make(&SpeechSettings { enabled: false, ..Default::default() }).is_none());
-        let e = make(&SpeechSettings { engine: SpeechEngineKind::OpenAi, voice: Some("nova".into()), ..Default::default() }).unwrap();
+        assert!(
+            make(&SpeechSettings {
+                enabled: false,
+                ..Default::default()
+            })
+            .is_none()
+        );
+        let e = make(&SpeechSettings {
+            engine: SpeechEngineKind::OpenAi,
+            voice: Some("nova".into()),
+            ..Default::default()
+        })
+        .unwrap();
         assert_eq!(e.name(), "system");
-        assert!(SystemSpeech::voices().iter().all(|(id, name)| !id.is_empty() && name.ends_with(')')));
+        assert!(
+            SystemSpeech::voices()
+                .iter()
+                .all(|(id, name)| !id.is_empty() && name.ends_with(')'))
+        );
     }
 }

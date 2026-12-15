@@ -16,8 +16,8 @@ use std::time::Instant;
 
 use objc2_core_foundation::{CFMachPort, CFRetained, CFRunLoop, kCFRunLoopCommonModes};
 use objc2_core_graphics::{
-    CGEvent, CGEventField, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventTapProxy, CGEventType,
-    CGPreflightListenEventAccess,
+    CGEvent, CGEventField, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement,
+    CGEventTapProxy, CGEventType, CGPreflightListenEventAccess,
 };
 
 use crate::takeover::{InputKind, ObservedInput, kind_of, mask};
@@ -33,7 +33,12 @@ struct Ctx {
     port: Option<CFRetained<CFMachPort>>,
 }
 
-unsafe extern "C-unwind" fn callback(_proxy: CGEventTapProxy, ty: CGEventType, event: NonNull<CGEvent>, info: *mut c_void) -> *mut CGEvent {
+unsafe extern "C-unwind" fn callback(
+    _proxy: CGEventTapProxy,
+    ty: CGEventType,
+    event: NonNull<CGEvent>,
+    info: *mut c_void,
+) -> *mut CGEvent {
     // SAFETY: `info` is the Ctx the tap was created with; it outlives the tap thread's run loop.
     let ctx = unsafe { &*(info as *const Ctx) };
     if ty == CGEventType::TapDisabledByTimeout || ty == CGEventType::TapDisabledByUserInput {
@@ -42,13 +47,19 @@ unsafe extern "C-unwind" fn callback(_proxy: CGEventTapProxy, ty: CGEventType, e
         }
         return event.as_ptr();
     }
-    let Some(kind) = kind_of(ty.0) else { return event.as_ptr() };
+    let Some(kind) = kind_of(ty.0) else {
+        return event.as_ptr();
+    };
     // SAFETY: the event is valid for this callback.
     let ev = unsafe { event.as_ref() };
     let mut o = ObservedInput::new(kind, ctx.start.elapsed().as_secs_f64());
     o.user_data = CGEvent::integer_value_field(Some(ev), CGEventField::EventSourceUserData);
-    if matches!(kind, InputKind::KeyDown | InputKind::KeyUp | InputKind::FlagsChanged) {
-        o.key_code = Some(CGEvent::integer_value_field(Some(ev), CGEventField::KeyboardEventKeycode) as u16);
+    if matches!(
+        kind,
+        InputKind::KeyDown | InputKind::KeyUp | InputKind::FlagsChanged
+    ) {
+        o.key_code =
+            Some(CGEvent::integer_value_field(Some(ev), CGEventField::KeyboardEventKeycode) as u16);
     } else {
         let p = CGEvent::location(Some(ev));
         o.x = Some(p.x);
@@ -74,14 +85,21 @@ impl InputTap {
     /// calling `CGEventTapCreate`.
     pub fn start() -> Result<(InputTap, Receiver<ObservedInput>), String> {
         if !can_listen() {
-            return Err("Input Monitoring is not granted; Esc-to-stop and takeover detection are off".into());
+            return Err(
+                "Input Monitoring is not granted; Esc-to-stop and takeover detection are off"
+                    .into(),
+            );
         }
         let (tx, rx) = channel();
         let (ready_tx, ready_rx) = channel::<Result<SendLoop, String>>();
         let thread = std::thread::Builder::new()
             .name("freefall-input-tap".into())
             .spawn(move || {
-                let ctx = Box::into_raw(Box::new(Ctx { tx, start: Instant::now(), port: None }));
+                let ctx = Box::into_raw(Box::new(Ctx {
+                    tx,
+                    start: Instant::now(),
+                    port: None,
+                }));
                 // SAFETY: listen-only tap; `ctx` stays alive until the run loop returns.
                 let port = unsafe {
                     CGEvent::tap_create(
@@ -117,8 +135,16 @@ impl InputTap {
                 drop(unsafe { Box::from_raw(ctx) });
             })
             .map_err(|e| e.to_string())?;
-        let rl = ready_rx.recv().map_err(|_| "event tap thread died".to_string())??;
-        Ok((InputTap { run_loop: Some(rl.0), thread: Some(thread) }, rx))
+        let rl = ready_rx
+            .recv()
+            .map_err(|_| "event tap thread died".to_string())??;
+        Ok((
+            InputTap {
+                run_loop: Some(rl.0),
+                thread: Some(thread),
+            },
+            rx,
+        ))
     }
 
     pub fn stop(&mut self) {

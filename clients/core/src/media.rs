@@ -57,7 +57,10 @@ mod tests {
         // struct.pack(">BdI", 1, 0.5, 17) in Python
         assert_eq!(&f[..13], &[1, 0x3f, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 17]);
         let (k, ts, seq, p) = decode(&f).unwrap();
-        assert_eq!((k, ts, seq, p), (MediaKind::ScreenFrame, 0.5, 17, &b"jpeg"[..]));
+        assert_eq!(
+            (k, ts, seq, p),
+            (MediaKind::ScreenFrame, 0.5, 17, &b"jpeg"[..])
+        );
         assert!(decode(&f[..5]).is_err());
         assert!(decode(&encode(MediaKind::VoiceOut, f64::NAN, 1, b"")).is_err());
     }

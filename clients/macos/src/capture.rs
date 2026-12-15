@@ -13,28 +13,32 @@
 //!   the core's guard stops capture for good.
 //!
 //! Frames are BGRA, downscaled to a 1280 px long edge, and JPEG encoded with
-//! ImageIO. A change gate ([`crate::frame::FrameGate`]) records what changed
-//! since the last changed frame; the core does not send it yet (see
-//! `MacCapture::last_changed`).
+//! ImageIO. A change gate ([`crate::frame::FrameGate`]) reports what changed
+//! since the last changed frame (`Frame::change`): the core sends it as
+//! `changed_rect` and skips unchanged frames until a heartbeat is due.
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::AllocAnyThread;
 use objc2::rc::Retained;
-use objc2_core_foundation::{CFDictionary, CFMutableData, CFNumber, CFRetained, CFString, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{
+    CFDictionary, CFMutableData, CFNumber, CFRetained, CFString, CGPoint, CGRect, CGSize,
+};
 use objc2_core_graphics::{
-    CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo, CGImageByteOrderInfo,
-    CGInterpolationQuality,
+    CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGImage,
+    CGImageAlphaInfo, CGImageByteOrderInfo, CGInterpolationQuality,
 };
 use objc2_foundation::{NSArray, NSError};
-use objc2_image_io::{CGImageDestination, CGImageSource, kCGImageDestinationLossyCompressionQuality};
-use objc2_screen_capture_kit::{SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration};
+use objc2_image_io::{
+    CGImageDestination, CGImageSource, kCGImageDestinationLossyCompressionQuality,
+};
+use objc2_screen_capture_kit::{
+    SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
+};
 
-use freefall_client_core::backend::{Capture, Frame};
+use freefall_client_core::backend::{Capture, Change, Frame};
 use freefall_client_core::privacy::{CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use freefall_client_core::protocol::DisplayInfo;
 
@@ -71,21 +75,38 @@ pub fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
         let _ = tx.send(Sendable(r));
     });
     // SAFETY: the block lives until ScreenCaptureKit has copied it.
-    unsafe { SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler(false, true, &block) };
-    rx.recv_timeout(TIMEOUT).map_err(|_| "ScreenCaptureKit did not answer (Screen Recording granted?)".to_string())?.0
+    unsafe {
+        SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler(false, true, &block)
+    };
+    rx.recv_timeout(TIMEOUT)
+        .map_err(|_| "ScreenCaptureKit did not answer (Screen Recording granted?)".to_string())?
+        .0
 }
 
 /// One screenshot of `filter` with `config`.
-fn screenshot(filter: &SCContentFilter, config: &SCStreamConfiguration) -> Result<CFRetained<CGImage>, String> {
+fn screenshot(
+    filter: &SCContentFilter,
+    config: &SCStreamConfiguration,
+) -> Result<CFRetained<CGImage>, String> {
     let (tx, rx) = mpsc::channel();
     let block = RcBlock::new(move |image: *mut CGImage, err: *mut NSError| {
         // SAFETY: a CGImage valid for this call; retained before it is handed on.
-        let r = std::ptr::NonNull::new(image).map(|p| unsafe { CFRetained::retain(p) }).ok_or_else(|| describe(err));
+        let r = std::ptr::NonNull::new(image)
+            .map(|p| unsafe { CFRetained::retain(p) })
+            .ok_or_else(|| describe(err));
         let _ = tx.send(Sendable(r));
     });
     // SAFETY: filter and config are valid; the block is copied by the callee.
-    unsafe { SCScreenshotManager::captureImageWithFilter_configuration_completionHandler(filter, config, Some(&block)) };
-    rx.recv_timeout(TIMEOUT).map_err(|_| "screenshot timed out".to_string())?.0
+    unsafe {
+        SCScreenshotManager::captureImageWithFilter_configuration_completionHandler(
+            filter,
+            config,
+            Some(&block),
+        )
+    };
+    rx.recv_timeout(TIMEOUT)
+        .map_err(|_| "screenshot timed out".to_string())?
+        .0
 }
 
 /// Draw `image` into a BGRA buffer of `w` x `h` (scaling as needed).
@@ -93,7 +114,13 @@ pub fn render(image: &CGImage, w: usize, h: usize) -> Result<Pixels, String> {
     let mut px = Pixels::new(w, h);
     let ctx = bitmap(&mut px)?;
     CGContext::set_interpolation_quality(Some(&ctx), CGInterpolationQuality::High);
-    let rect = CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: w as f64, height: h as f64 } };
+    let rect = CGRect {
+        origin: CGPoint { x: 0.0, y: 0.0 },
+        size: CGSize {
+            width: w as f64,
+            height: h as f64,
+        },
+    };
     CGContext::draw_image(Some(&ctx), rect, Some(image));
     drop(ctx);
     Ok(px)
@@ -104,8 +131,18 @@ fn bitmap(px: &mut Pixels) -> Result<CFRetained<CGContext>, String> {
     let space = CGColorSpace::new_device_rgb().ok_or("no RGB colour space")?;
     let info = CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::PremultipliedFirst.0;
     // SAFETY: `px.data` is width * height * 4 bytes, rows `bytes_per_row` apart, and outlives the context.
-    unsafe { CGBitmapContextCreate(px.data.as_mut_ptr().cast(), px.width, px.height, 8, px.bytes_per_row, Some(&space), info) }
-        .ok_or_else(|| "cannot create a bitmap".to_string())
+    unsafe {
+        CGBitmapContextCreate(
+            px.data.as_mut_ptr().cast(),
+            px.width,
+            px.height,
+            8,
+            px.bytes_per_row,
+            Some(&space),
+            info,
+        )
+    }
+    .ok_or_else(|| "cannot create a bitmap".to_string())
 }
 
 /// JPEG of `px` at `quality` (0...1).
@@ -118,7 +155,10 @@ pub fn encode_jpeg(px: &mut Pixels, quality: f64) -> Result<Vec<u8>, String> {
     unsafe {
         let dest = CGImageDestination::with_data(&data, &kind, 1, None).ok_or("no JPEG encoder")?;
         let q = CFNumber::new_f64(quality);
-        let props = CFDictionary::<CFString, CFNumber>::from_slices(&[kCGImageDestinationLossyCompressionQuality], &[&*q]);
+        let props = CFDictionary::<CFString, CFNumber>::from_slices(
+            &[kCGImageDestinationLossyCompressionQuality],
+            &[&*q],
+        );
         dest.add_image(&image, Some(props.as_opaque()));
         if !dest.finalize() {
             return Err("JPEG encoding failed".into());
@@ -137,7 +177,11 @@ pub fn decode_jpeg(jpeg: &[u8]) -> Result<Pixels, String> {
         let src = CGImageSource::with_data(&data, None).ok_or("not an image")?;
         src.image_at_index(0, None).ok_or("no image")?
     };
-    render(&image, CGImage::width(Some(&image)), CGImage::height(Some(&image)))
+    render(
+        &image,
+        CGImage::width(Some(&image)),
+        CGImage::height(Some(&image)),
+    )
 }
 
 /// The ScreenCaptureKit capture backend.
@@ -149,7 +193,6 @@ pub struct MacCapture {
     /// Let the model see Freefall's own windows (off by default).
     pub include_own_windows: bool,
     gate: FrameGate,
-    last_changed: Rc<RefCell<Option<[i64; 4]>>>,
     probe: MacProbe,
 }
 
@@ -161,16 +204,8 @@ impl MacCapture {
             max_edge: MAX_EDGE,
             include_own_windows: false,
             gate: FrameGate::default(),
-            last_changed: Rc::new(RefCell::new(None)),
             probe: MacProbe,
         }
-    }
-
-    /// What changed in the last grab (`[x, y, w, h]` in frame pixels), or
-    /// None when nothing did. The session reads it for logs; the core's
-    /// `media.frame.meta` has no way to carry it yet.
-    pub fn last_changed(&self) -> Rc<RefCell<Option<[i64; 4]>>> {
-        self.last_changed.clone()
     }
 
     fn alive(&self, t: TargetBinding) -> bool {
@@ -192,7 +227,13 @@ impl Capture for MacCapture {
         sys::window_rows(true)
             .into_iter()
             .filter(|w| w.layer == 0)
-            .filter_map(|w| Some(WindowInfo { owner: binding_of(w.pid)?, rect: w.bounds, on_screen: w.on_screen }))
+            .filter_map(|w| {
+                Some(WindowInfo {
+                    owner: binding_of(w.pid)?,
+                    rect: w.bounds,
+                    on_screen: w.on_screen,
+                })
+            })
             .collect()
     }
 
@@ -208,16 +249,30 @@ impl Capture for MacCapture {
             && !self.alive(t)
         {
             // Exited or pid reused: report no owner, the core stops capture for good.
-            return Ok(Frame { jpeg: Vec::new(), width: w, height: h, owner: None });
+            return Ok(Frame {
+                jpeg: Vec::new(),
+                width: w,
+                height: h,
+                owner: None,
+                change: Change::Unknown,
+            });
         }
         let content = shareable_content()?;
         // SAFETY: reads of the shareable content's arrays.
         let filter = unsafe {
-            let sc_display = content.displays().iter().find(|s| s.displayID() == display).ok_or("display not shareable")?;
+            let sc_display = content
+                .displays()
+                .iter()
+                .find(|s| s.displayID() == display)
+                .ok_or("display not shareable")?;
             let none = NSArray::from_slice(&[]);
             match private {
                 Some((_, Some(t))) => {
-                    let app = content.applications().iter().find(|a| a.processID() == t.pid as i32).ok_or("target app not capturable")?;
+                    let app = content
+                        .applications()
+                        .iter()
+                        .find(|a| a.processID() == t.pid as i32)
+                        .ok_or("target app not capturable")?;
                     SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(
                         SCContentFilter::alloc(),
                         &sc_display,
@@ -229,7 +284,11 @@ impl Capture for MacCapture {
                     let own: Vec<_> = if self.include_own_windows {
                         Vec::new()
                     } else {
-                        content.applications().iter().filter(|a| a.processID() == std::process::id() as i32).collect()
+                        content
+                            .applications()
+                            .iter()
+                            .filter(|a| a.processID() == std::process::id() as i32)
+                            .collect()
                     };
                     let own: Vec<&_> = own.iter().map(|a| &**a).collect();
                     SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(
@@ -248,8 +307,14 @@ impl Capture for MacCapture {
             c.setHeight(h as usize);
             if area.rect() != d.rect() {
                 c.setSourceRect(CGRect {
-                    origin: CGPoint { x: area.x - d.x, y: area.y - d.y },
-                    size: CGSize { width: area.width_pt, height: area.height_pt },
+                    origin: CGPoint {
+                        x: area.x - d.x,
+                        y: area.y - d.y,
+                    },
+                    size: CGSize {
+                        width: area.width_pt,
+                        height: area.height_pt,
+                    },
                 });
             }
             c.setPixelFormat(BGRA);
@@ -265,9 +330,19 @@ impl Capture for MacCapture {
             // The process may have exited while capturing: then the frame has no owner.
             owner = (kept > 0 && self.alive(t)).then_some(t);
         }
-        *self.last_changed.borrow_mut() = self.gate.feed(&FrameGate::grid(&px), w, h);
+        // The gate sees the masked pixels: only the target's windows count.
+        let change = match self.gate.feed(&FrameGate::grid(&px), w, h) {
+            Some(r) => Change::Changed(r),
+            None => Change::Unchanged,
+        };
         let jpeg = encode_jpeg(&mut px, self.jpeg_quality)?;
-        Ok(Frame { jpeg, width: w, height: h, owner })
+        Ok(Frame {
+            jpeg,
+            width: w,
+            height: h,
+            owner,
+            change,
+        })
     }
 }
 
@@ -284,7 +359,11 @@ mod tests {
         for y in 0..h {
             for x in 0..w {
                 let o = y * px.bytes_per_row + x * 4;
-                let v = if (16..856).contains(&x) && (16..560).contains(&y) { 35 } else { 220 };
+                let v = if (16..856).contains(&x) && (16..560).contains(&y) {
+                    35
+                } else {
+                    220
+                };
                 px.data[o..o + 4].copy_from_slice(&[v, v, v, 255]);
             }
         }
@@ -301,7 +380,10 @@ mod tests {
             }
         }
         assert_eq!(lit, 0);
-        assert!(back.luma(400, 300) > 20 && back.luma(400, 300) < 60, "the window survives");
+        assert!(
+            back.luma(400, 300) > 20 && back.luma(400, 300) < 60,
+            "the window survives"
+        );
     }
 
     /// One real frame of the main display (needs Screen Recording; skipped
@@ -318,12 +400,22 @@ mod tests {
         }
         let mut c = MacCapture::new(None);
         let main = sys::main_display();
-        let plan = CapturePlan { region: main.rect(), keep: None, windows: None };
+        let plan = CapturePlan {
+            region: main.rect(),
+            keep: None,
+            windows: None,
+        };
         let f = c.grab(main.id, &plan).expect("a frame");
-        assert_eq!((f.width, f.height), frame_size(main.width_pt, main.height_pt, main.scale, MAX_EDGE));
+        assert_eq!(
+            (f.width, f.height),
+            frame_size(main.width_pt, main.height_pt, main.scale, MAX_EDGE)
+        );
         assert!(f.jpeg.starts_with(&[0xFF, 0xD8]) && f.jpeg.len() > 1000);
         assert_eq!(f.owner, None);
-        assert!(c.last_changed().borrow().is_some(), "the first frame counts as changed");
+        assert!(
+            matches!(f.change, Change::Changed(_)),
+            "the first frame counts as changed"
+        );
         let back = decode_jpeg(&f.jpeg).unwrap();
         assert_eq!((back.width as u32, back.height as u32), (f.width, f.height));
     }

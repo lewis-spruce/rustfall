@@ -2,8 +2,8 @@
 //! no UI.
 //!
 //! ```text
-//! freefall-macos connect --fake [--brain URL] [--text TEXT] [--mode dry-run|background] [--private NAME] [--seconds N]
-//! freefall-macos connect [--brain URL] [--text TEXT] [--mode dry-run|background] [--private APP] [--seconds N] [--fps N] [--no-listen]
+//! freefall-macos connect --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N]
+//! freefall-macos connect [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private APP] [--seconds N] [--fps N] [--no-listen]
 //! freefall-macos act [--mode dry-run|background] [--app APP] LINE...   run lines locally (no brain)
 //! freefall-macos ax --app APP [--depth N]                              print the app's accessibility tree
 //! freefall-macos elements --app APP                                    the element table the client sends
@@ -14,10 +14,19 @@
 //!
 //! Dry-run is the default everywhere. Drive mode needs the app's consent
 //! flow and is refused here. `--fake` (and flags with no command, as the
-//! Windows and Linux clients take them) use the core's fake backends.
+//! Windows and Linux clients take them) use the core's fake backends and
+//! never start the input tap. Both run the same session as the app.
 
 use std::collections::HashMap;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use freefall_client_core::backend::Backends;
+use freefall_client_core::privacy::CaptureScope;
+use freefall_client_core::protocol::{DEFAULT_BRAIN_URL, Mode};
+use freefall_client_core::runner::FAKE_TARGET;
+use freefall_client_core::transport::WsTransport;
+use freefall_macos::session::{self, SessionEvent, SessionOptions};
 
 const USAGE: &str = "usage: freefall-macos <command> [options]
   connect       stream to a brain and execute its commands (--fake: fake backends)
@@ -38,7 +47,11 @@ struct Opts {
 const FLAGS: [&str; 4] = ["fake", "no-listen", "help", "drive-consent"];
 
 fn parse(args: &[String]) -> Opts {
-    let mut o = Opts { options: HashMap::new(), flags: Vec::new(), positional: Vec::new() };
+    let mut o = Opts {
+        options: HashMap::new(),
+        flags: Vec::new(),
+        positional: Vec::new(),
+    };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.strip_prefix("--") {
@@ -77,7 +90,9 @@ fn main() -> ExitCode {
         "elements" => mac::elements(&parse(rest)),
         "grab" => mac::grab(&parse(rest)),
         "doctor" => mac::doctor(),
-        "overlay-demo" => fail("the overlay belongs to the menu-bar app; this headless client has no UI"),
+        "overlay-demo" => {
+            fail("the overlay belongs to the menu-bar app; this headless client has no UI")
+        }
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             ExitCode::SUCCESS
@@ -89,46 +104,147 @@ fn main() -> ExitCode {
     }
 }
 
-fn connect(args: &[String]) -> ExitCode {
-    use freefall_client_core::runner;
-    let o = parse(args);
-    if o.flags.iter().any(|f| f == "fake") {
-        // Fake backends: exactly the shared runner (as freefall-windows and freefall-linux).
-        let core_args: Vec<String> = args.iter().filter(|a| !matches!(a.as_str(), "--no-listen" | "--drive-consent")).cloned().collect();
-        let mut stripped = Vec::new();
-        let mut it = core_args.iter();
-        while let Some(a) = it.next() {
-            if a == "--fps" {
-                it.next();
-            } else {
-                stripped.push(a.clone());
-            }
-        }
-        let a = match runner::parse_args(&stripped) {
-            Ok(a) => a,
-            Err(e) => return fail(&e),
-        };
-        let backends = freefall_macos::fake_backends(a.private.as_ref().map(|_| runner::FAKE_TARGET)).backends;
-        return match runner::run(freefall_macos::CLIENT_NAME, &a, backends) {
-            Ok(lines) => {
-                for l in lines {
-                    println!("{l}");
-                }
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("error: {e}");
-                ExitCode::from(1)
-            }
-        };
+fn mode(o: &Opts) -> Result<Mode, String> {
+    let m = o
+        .options
+        .get("mode")
+        .map(|m| Mode::parse(m).ok_or("mode is dry-run, background or guide"))
+        .transpose()?
+        .unwrap_or(Mode::DryRun);
+    if m == Mode::Drive {
+        return Err(
+            "drive mode needs the app's consent flow, which this headless client does not have"
+                .into(),
+        );
     }
-    mac::connect_real(&o)
+    Ok(m)
+}
+
+fn app(o: &Opts) -> Option<&String> {
+    o.options
+        .get("app")
+        .or_else(|| o.options.get("private"))
+        .or_else(|| o.options.get("target-app"))
+}
+
+fn connect(args: &[String]) -> ExitCode {
+    let o = parse(args);
+    let m = match mode(&o) {
+        Ok(m) => m,
+        Err(e) => return fail(&e),
+    };
+    if o.flags.iter().any(|f| f == "fake") {
+        // The fake app instance on the fake display; no tap, nothing touched.
+        let scope = match app(&o) {
+            Some(name) => CaptureScope::Private {
+                display: 1,
+                binding: FAKE_TARGET,
+                name: name.clone(),
+            },
+            None => CaptureScope::FullScreen { display: 1 },
+        };
+        let target = scope.binding();
+        let opts = SessionOptions {
+            listen: false,
+            ..options(&o, m, scope)
+        };
+        return connect_with(&o, opts, move || Ok(freefall_macos::fake_backends(target)));
+    }
+    mac::connect_real(&o, m)
+}
+
+/// The options both connects share; `scope` is already resolved.
+fn options(o: &Opts, m: Mode, scope: CaptureScope) -> SessionOptions {
+    let fps: f64 = o
+        .options
+        .get("fps")
+        .and_then(|f| f.parse().ok())
+        .filter(|f: &f64| *f > 0.0)
+        .unwrap_or(4.0);
+    SessionOptions {
+        brain_url: o
+            .options
+            .get("brain")
+            .cloned()
+            .unwrap_or_else(|| DEFAULT_BRAIN_URL.into()),
+        mode: m,
+        scope,
+        frame_interval: Duration::from_secs_f64(1.0 / fps),
+        listen: !o.flags.iter().any(|f| f == "no-listen"),
+        text: o.options.get("text").cloned(),
+        ..Default::default()
+    }
+}
+
+/// Run one session and print what happens until the task ends or time is up.
+fn connect_with(
+    o: &Opts,
+    opts: SessionOptions,
+    build: impl FnOnce() -> Result<Backends, String> + Send + 'static,
+) -> ExitCode {
+    if opts.mode == Mode::Background && opts.scope.binding().is_none() {
+        return fail("background mode needs --private APP");
+    }
+    let seconds: u64 = o
+        .options
+        .get("seconds")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(30);
+    let ends_on_task = opts.text.is_some();
+    let h = session::start(
+        freefall_macos::CLIENT_NAME,
+        opts,
+        |url| WsTransport::connect(url, Duration::from_secs(5)),
+        build,
+    );
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let mut code = ExitCode::SUCCESS;
+    let mut ended = false;
+    while Instant::now() < deadline && !ended {
+        let Ok(e) = h.events.recv_timeout(Duration::from_millis(200)) else {
+            continue;
+        };
+        match &e {
+            SessionEvent::Started { session, brain } => println!("session {session} with {brain}"),
+            SessionEvent::Say(s) => println!("say: {s}"),
+            SessionEvent::Label(l) => println!("label: {l}"),
+            SessionEvent::Task(t) => {
+                println!("task: {t}");
+                if ends_on_task && matches!(t.as_str(), "done" | "stopped") {
+                    ended = true;
+                }
+            }
+            SessionEvent::Result(r) => println!(
+                "{} ok={} {}",
+                r.cmd_id,
+                r.ok,
+                r.error.clone().unwrap_or_default()
+            ),
+            SessionEvent::Note(n) => eprintln!("note: {n}"),
+            SessionEvent::Paused => println!("paused: you took over"),
+            SessionEvent::Stopped { released } => {
+                println!("stopped by the user; released {released:?}")
+            }
+            SessionEvent::Confirm(r) => println!("confirm (denied, no UI): {}", r.summary),
+            SessionEvent::Show(_) => {}
+            SessionEvent::Error(err) => {
+                eprintln!("error: {err}");
+                code = ExitCode::from(1);
+            }
+            SessionEvent::Ended => ended = true,
+        }
+    }
+    if ends_on_task && !ended {
+        println!("timed out before the task ended");
+    }
+    h.close();
+    code
 }
 
 #[cfg(not(target_os = "macos"))]
 mod mac {
     use super::*;
-    pub fn connect_real(_: &Opts) -> ExitCode {
+    pub fn connect_real(_: &Opts, _: Mode) -> ExitCode {
         fail("the real backends need macOS; use --fake")
     }
     pub fn act(_: &Opts) -> ExitCode {
@@ -150,100 +266,49 @@ mod mac {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use std::time::{Duration, Instant};
 
     use freefall_client_core::backend::{Accessibility, Capture, Input};
     use freefall_client_core::lines;
     use freefall_client_core::plan::{self, Mapping};
-    use freefall_client_core::privacy::{self, CaptureScope};
-    use freefall_client_core::protocol::{DEFAULT_BRAIN_URL, Mode};
-    use freefall_client_core::transport::WsTransport;
-    use freefall_macos::session::{self, SessionEvent, SessionOptions};
+    use freefall_client_core::privacy;
+    use freefall_client_core::safety::Cancel;
     use freefall_macos::{Target, ax, capture, permissions, resolve_target, sys};
 
     use super::*;
-
-    fn mode(o: &Opts) -> Result<Mode, String> {
-        let m = o.options.get("mode").map(|m| Mode::parse(m).ok_or("mode is dry-run or background")).transpose()?.unwrap_or(Mode::DryRun);
-        if m == Mode::Drive {
-            return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
-        }
-        Ok(m)
-    }
-
-    fn app(o: &Opts) -> Option<&String> {
-        o.options.get("app").or_else(|| o.options.get("private")).or_else(|| o.options.get("target-app"))
-    }
 
     fn target(o: &Opts) -> Result<Option<Target>, String> {
         app(o).map(|q| resolve_target(q)).transpose()
     }
 
-    pub fn connect_real(o: &Opts) -> ExitCode {
-        let m = match mode(o) {
-            Ok(m) => m,
-            Err(e) => return fail(&e),
-        };
+    pub fn connect_real(o: &Opts, m: Mode) -> ExitCode {
         let target = match target(o) {
             Ok(t) => t,
             Err(e) => return fail(&e),
         };
-        if m == Mode::Background && target.is_none() {
-            return fail("background mode needs --private APP");
-        }
-        let fps: f64 = o.options.get("fps").and_then(|f| f.parse().ok()).filter(|f: &f64| *f > 0.0).unwrap_or(4.0);
-        let seconds: u64 = o.options.get("seconds").and_then(|s| s.parse().ok()).unwrap_or(30);
-        let opts = SessionOptions {
-            brain_url: o.options.get("brain").cloned().unwrap_or_else(|| DEFAULT_BRAIN_URL.into()),
-            mode: m,
-            scope: target.as_ref().map(Target::scope).unwrap_or_else(freefall_macos::full_screen),
-            frame_interval: Duration::from_secs_f64(1.0 / fps),
-            listen: !o.flags.iter().any(|f| f == "no-listen"),
-            text: o.options.get("text").cloned(),
-            ..Default::default()
-        };
-        let ends_on_task = opts.text.is_some();
-        let h = session::start(
-            freefall_macos::CLIENT_NAME,
-            opts,
-            |url| WsTransport::connect(url, Duration::from_secs(5)),
-            move || freefall_macos::real_backends(m, target.as_ref()),
-        );
-        let deadline = Instant::now() + Duration::from_secs(seconds);
-        let mut code = ExitCode::SUCCESS;
-        let mut ended = false;
-        while Instant::now() < deadline && !ended {
-            let Ok(e) = h.events.recv_timeout(Duration::from_millis(200)) else { continue };
-            match &e {
-                SessionEvent::Started { session, brain } => println!("session {session} with {brain}"),
-                SessionEvent::Say(s) => println!("say: {s}"),
-                SessionEvent::Label(l) => println!("label: {l}"),
-                SessionEvent::Task(t) => {
-                    println!("task: {t}");
-                    if ends_on_task && matches!(t.as_str(), "done" | "stopped") {
-                        ended = true;
-                    }
-                }
-                SessionEvent::Result(r) => println!("{} ok={} {}", r.cmd_id, r.ok, r.error.clone().unwrap_or_default()),
-                SessionEvent::Note(n) => eprintln!("note: {n}"),
-                SessionEvent::Paused => println!("paused: you took over"),
-                SessionEvent::Stopped { released } => println!("stopped by the user; released {released:?}"),
-                SessionEvent::Error(err) => {
-                    eprintln!("error: {err}");
-                    code = ExitCode::from(1);
-                }
-                SessionEvent::Ended => ended = true,
-            }
-        }
-        h.close();
-        code
+        let scope = target
+            .as_ref()
+            .map(Target::scope)
+            .unwrap_or_else(freefall_macos::full_screen);
+        connect_with(o, options(o, m, scope), move || {
+            freefall_macos::real_backends(m, target.as_ref())
+        })
     }
 
     /// The mapping for frames of the target's display (or the main display).
     fn mapping(t: Option<&Target>) -> Mapping {
-        let d = t.and_then(|t| sys::display(t.display)).unwrap_or_else(sys::main_display);
-        let (w, h) = freefall_macos::geometry::frame_size(d.width_pt, d.height_pt, d.scale, freefall_macos::geometry::MAX_EDGE);
-        Mapping { region: d.rect(), frame: [w, h] }
+        let d = t
+            .and_then(|t| sys::display(t.display))
+            .unwrap_or_else(sys::main_display);
+        let (w, h) = freefall_macos::geometry::frame_size(
+            d.width_pt,
+            d.height_pt,
+            d.scale,
+            freefall_macos::geometry::MAX_EDGE,
+        );
+        Mapping {
+            region: d.rect(),
+            frame: [w, h],
+        }
     }
 
     pub fn act(o: &Opts) -> ExitCode {
@@ -262,9 +327,16 @@ mod mac {
             return fail("background mode needs --app APP");
         }
         let map = mapping(t.as_ref());
-        let mut input = freefall_macos::input::MacInput::new(m, false, t.as_ref().map(|t| t.name.as_str()).unwrap_or(""));
+        let mut input = freefall_macos::input::MacInput::new(
+            m,
+            false,
+            t.as_ref().map(|t| t.name.as_str()).unwrap_or(""),
+        );
         for l in &o.positional {
-            let planned = match lines::parse(l).map_err(|e| e.to_string()).and_then(|line| plan::plan(&line, &map)) {
+            let planned = match lines::parse(l)
+                .map_err(|e| e.to_string())
+                .and_then(|line| plan::plan(&line, &map))
+            {
                 Ok(p) => p,
                 Err(e) => {
                     println!("{l}: {e}");
@@ -274,12 +346,18 @@ mod mac {
             if m == Mode::DryRun {
                 let held = freefall_macos::events::HeldState::default();
                 match freefall_macos::events::to_os(&planned, &held) {
-                    Ok(evs) => println!("{l}: {}", evs.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")),
+                    Ok(evs) => println!(
+                        "{l}: {}",
+                        evs.iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
                     Err(e) => println!("{l}: {e}"),
                 }
                 continue;
             }
-            match input.post(&planned, m, t.as_ref().map(|t| t.binding)) {
+            match input.post(&planned, m, t.as_ref().map(|t| t.binding), &Cancel::never()) {
                 Ok(via) => println!("{l}: ok via {via}"),
                 Err(e) => println!("{l}: {e}"),
             }
@@ -296,15 +374,29 @@ mod mac {
         if !permissions::status().accessibility {
             eprintln!("note: Accessibility is not granted; the tree reads empty");
         }
-        let depth: usize = o.options.get("depth").and_then(|d| d.parse().ok()).unwrap_or(12);
+        let depth: usize = o
+            .options
+            .get("depth")
+            .and_then(|d| d.parse().ok())
+            .unwrap_or(12);
         let app = ax::AxNode::application(t.binding.pid as i32);
         let (tree, _) = ax::read_tree(&app.all_windows(), ax::MAX_NODES);
         fn dump(n: &freefall_macos::ax_map::AxRaw, d: usize, max: usize) {
             if d > max {
                 return;
             }
-            let name = [&n.title, &n.description, &n.placeholder, &n.identifier].into_iter().find(|s| !s.is_empty()).cloned().unwrap_or_default();
-            println!("{}{} {:?} {:?}", "  ".repeat(d), n.role, name, n.frame.map(|f| f.map(|v| v.round() as i64)));
+            let name = [&n.title, &n.description, &n.placeholder, &n.identifier]
+                .into_iter()
+                .find(|s| !s.is_empty())
+                .cloned()
+                .unwrap_or_default();
+            println!(
+                "{}{} {:?} {:?}",
+                "  ".repeat(d),
+                n.role,
+                name,
+                n.frame.map(|f| f.map(|v| v.round() as i64))
+            );
             for c in &n.children {
                 dump(c, d + 1, max);
             }
@@ -343,17 +435,26 @@ mod mac {
     }
 
     pub fn grab(o: &Opts) -> ExitCode {
-        let Some(out) = o.options.get("out") else { return fail("grab needs --out FILE.jpg") };
+        let Some(out) = o.options.get("out") else {
+            return fail("grab needs --out FILE.jpg");
+        };
         let t = match target(o) {
             Ok(t) => t,
             Err(e) => return fail(&e),
         };
-        let scope = t.as_ref().map(Target::scope).unwrap_or_else(freefall_macos::full_screen);
+        let scope = t
+            .as_ref()
+            .map(Target::scope)
+            .unwrap_or_else(freefall_macos::full_screen);
         let mut c = capture::MacCapture::new(t.as_ref().map(|t| t.binding));
         let display = match &scope {
-            CaptureScope::FullScreen { display } | CaptureScope::Private { display, .. } => *display,
+            CaptureScope::FullScreen { display } | CaptureScope::Private { display, .. } => {
+                *display
+            }
         };
-        let Some(bounds) = c.display_bounds(display) else { return fail("unknown display") };
+        let Some(bounds) = c.display_bounds(display) else {
+            return fail("unknown display");
+        };
         let plan = match privacy::plan_capture(&scope, bounds, &c.windows()) {
             Ok(p) => p,
             Err(r) => return fail(&format!("capture refused: {r:?}")),
@@ -376,9 +477,16 @@ mod mac {
             println!("{l}");
         }
         for d in sys::displays() {
-            println!("display {} {}x{} pt @{}x origin ({}, {})", d.id, d.width_pt, d.height_pt, d.scale, d.x, d.y);
+            println!(
+                "display {} {}x{} pt @{}x origin ({}, {})",
+                d.id, d.width_pt, d.height_pt, d.scale, d.x, d.y
+            );
         }
         println!("keyboard layout: read by the app on its main thread");
-        if s.missing().is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) }
+        if s.missing().is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        }
     }
 }

@@ -31,7 +31,9 @@ pub enum Outcome {
 }
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/"))
 }
 
 /// ~/Library/Logs/Freefall/brain.log
@@ -54,7 +56,12 @@ pub fn read_install_from(path: &Path) -> Option<Install> {
 
 pub fn uv_candidates() -> Vec<String> {
     let h = home().to_string_lossy().into_owned();
-    vec![format!("{h}/.local/bin/uv"), "/opt/homebrew/bin/uv".into(), "/usr/local/bin/uv".into(), format!("{h}/.cargo/bin/uv")]
+    vec![
+        format!("{h}/.local/bin/uv"),
+        "/opt/homebrew/bin/uv".into(),
+        "/usr/local/bin/uv".into(),
+        format!("{h}/.cargo/bin/uv"),
+    ]
 }
 
 /// True when something accepts TCP connections on host:port.
@@ -64,7 +71,9 @@ pub fn listening(host: &str, port: u16) -> bool {
         Ok(a) => a.collect(),
         Err(_) => return false,
     };
-    addrs.iter().any(|a| TcpStream::connect_timeout(a, Duration::from_millis(300)).is_ok())
+    addrs
+        .iter()
+        .any(|a| TcpStream::connect_timeout(a, Duration::from_millis(300)).is_ok())
 }
 
 pub struct BrainProcess {
@@ -102,7 +111,9 @@ impl BrainProcess {
     }
 
     pub fn running(&mut self) -> bool {
-        self.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+        self.child
+            .as_mut()
+            .is_some_and(|c| matches!(c.try_wait(), Ok(None)))
     }
 
     pub fn pid(&self) -> Option<u32> {
@@ -114,28 +125,53 @@ impl BrainProcess {
     /// our own child when the spec or a key changed. `keys` (the Keychain
     /// read) is called only for a brain this object starts or already owns.
     /// Blocks up to `start_timeout`: call it off the UI thread.
-    pub fn ensure(&mut self, brain_url: &str, provider_spec: &str, keys: impl Fn() -> HashMap<String, String>) -> Outcome {
+    pub fn ensure(
+        &mut self,
+        brain_url: &str,
+        provider_spec: &str,
+        keys: impl Fn() -> HashMap<String, String>,
+    ) -> Outcome {
         let Some((host, port)) = brain_launch::local_endpoint(brain_url) else {
             return Outcome::AlreadyRunning; // remote brain: not ours to start
         };
         let mut current = None;
         if self.running() {
             let k = keys();
-            if self.spec.as_deref() != Some(provider_spec) || self.keys_print != Some(brain_launch::fingerprint(&k)) {
+            if self.spec.as_deref() != Some(provider_spec)
+                || self.keys_print != Some(brain_launch::fingerprint(&k))
+            {
                 self.stop();
             }
             current = Some(k);
         }
         if listening(&host, port) {
-            return if self.running() { Outcome::Started } else { Outcome::AlreadyRunning };
+            return if self.running() {
+                Outcome::Started
+            } else {
+                Outcome::AlreadyRunning
+            };
         }
         let k = current.unwrap_or_else(keys);
         self.start(&host, port, provider_spec, &k)
     }
 
-    pub fn start(&mut self, host: &str, port: u16, provider_spec: &str, keys: &HashMap<String, String>) -> Outcome {
+    pub fn start(
+        &mut self,
+        host: &str,
+        port: u16,
+        provider_spec: &str,
+        keys: &HashMap<String, String>,
+    ) -> Outcome {
         let install = self.install.clone().or_else(read_install);
-        let cmd = match brain_launch::command(install.as_ref(), &self.bundle_path, &uv_candidates(), host, port, provider_spec, &|p| Path::new(p).exists()) {
+        let cmd = match brain_launch::command(
+            install.as_ref(),
+            &self.bundle_path,
+            &uv_candidates(),
+            host,
+            port,
+            provider_spec,
+            &|p| Path::new(p).exists(),
+        ) {
             Ok(c) => c,
             Err(_) => return Outcome::Failed(brain_launch::NOT_INSTALLED_MESSAGE.into()),
         };
@@ -145,17 +181,34 @@ impl BrainProcess {
         // Owner-only log (0600): it never holds keys, but it holds what the brain said.
         let log = {
             use std::os::unix::fs::OpenOptionsExt;
-            OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&self.log_path)
+            OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&self.log_path)
         };
         let (out, err) = match log.and_then(|f| Ok((f.try_clone()?, f))) {
             Ok((a, b)) => (Stdio::from(a), Stdio::from(b)),
             Err(_) => (Stdio::null(), Stdio::null()),
         };
         let env = brain_launch::child_environment(&self.base_environment, keys);
-        let spawned = Command::new(&cmd.executable).args(&cmd.arguments).env_clear().envs(&env).stdin(Stdio::piped()).stdout(out).stderr(err).spawn();
+        let spawned = Command::new(&cmd.executable)
+            .args(&cmd.arguments)
+            .env_clear()
+            .envs(&env)
+            .stdin(Stdio::piped())
+            .stdout(out)
+            .stderr(err)
+            .spawn();
         let mut child = match spawned {
             Ok(c) => c,
-            Err(e) => return Outcome::Failed(format!("Could not start the brain ({}): {e}", cmd.executable)),
+            Err(e) => {
+                return Outcome::Failed(format!(
+                    "Could not start the brain ({}): {e}",
+                    cmd.executable
+                ));
+            }
         };
         self.stdin = child.stdin.take();
         self.child = Some(child);
@@ -179,7 +232,9 @@ impl BrainProcess {
 
     /// The last `bytes` of the log.
     pub fn log_tail(&self, bytes: u64) -> String {
-        let Ok(mut f) = File::open(&self.log_path) else { return String::new() };
+        let Ok(mut f) = File::open(&self.log_path) else {
+            return String::new();
+        };
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);
         let _ = f.seek(SeekFrom::Start(len.saturating_sub(bytes)));
         let mut buf = Vec::new();
@@ -230,7 +285,13 @@ mod tests {
     use std::net::TcpListener;
 
     fn root() -> String {
-        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_string_lossy().into_owned()
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
     }
 
     fn venv_python() -> String {
@@ -238,7 +299,8 @@ mod tests {
     }
 
     fn has_venv() -> bool {
-        Path::new(&venv_python()).exists() && Path::new(&format!("{}/pyproject.toml", root())).exists()
+        Path::new(&venv_python()).exists()
+            && Path::new(&format!("{}/pyproject.toml", root())).exists()
     }
 
     fn scratch_log(name: &str) -> PathBuf {
@@ -248,12 +310,20 @@ mod tests {
     }
 
     fn free_port() -> u16 {
-        TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+        TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
     }
 
     fn repo_brain(name: &str) -> BrainProcess {
         let mut b = BrainProcess::new();
-        b.install = Some(Install { python: Some(venv_python()), root: Some(root()), brain: None });
+        b.install = Some(Install {
+            python: Some(venv_python()),
+            root: Some(root()),
+            brain: None,
+        });
         b.log_path = scratch_log(name);
         b.base_environment.retain(|k, _| !k.ends_with("_API_KEY"));
         b
@@ -262,21 +332,37 @@ mod tests {
     #[test]
     fn not_installed_says_what_to_run() {
         let mut b = BrainProcess::new();
-        b.install = Some(Install { python: Some("/nonexistent/python".into()), root: Some("/nonexistent".into()), brain: None });
+        b.install = Some(Install {
+            python: Some("/nonexistent/python".into()),
+            root: Some("/nonexistent".into()),
+            brain: None,
+        });
         b.bundle_path = "/nonexistent/app/build/Freefall.app".into();
         b.log_path = scratch_log("missing");
-        assert_eq!(b.start("127.0.0.1", free_port(), "fake:demo", &HashMap::new()), Outcome::Failed(brain_launch::NOT_INSTALLED_MESSAGE.into()));
+        assert_eq!(
+            b.start("127.0.0.1", free_port(), "fake:demo", &HashMap::new()),
+            Outcome::Failed(brain_launch::NOT_INSTALLED_MESSAGE.into())
+        );
         assert!(!b.running());
     }
 
     #[test]
     fn brain_that_exits_is_explained() {
         let mut b = BrainProcess::new();
-        b.install = Some(Install { brain: Some("/usr/bin/false".into()), ..Default::default() });
+        b.install = Some(Install {
+            brain: Some("/usr/bin/false".into()),
+            ..Default::default()
+        });
         b.log_path = scratch_log("exits");
         b.start_timeout = Duration::from_secs(5);
-        let Outcome::Failed(why) = b.start("127.0.0.1", free_port(), "fake:demo", &HashMap::new()) else { panic!("expected a failure") };
-        assert!(why.contains("brain.log") || why.starts_with("The brain stopped"), "{why}");
+        let Outcome::Failed(why) = b.start("127.0.0.1", free_port(), "fake:demo", &HashMap::new())
+        else {
+            panic!("expected a failure")
+        };
+        assert!(
+            why.contains("brain.log") || why.starts_with("The brain stopped"),
+            "{why}"
+        );
         assert!(!b.running());
         let _ = std::fs::remove_file(&b.log_path);
     }
@@ -290,12 +376,28 @@ mod tests {
         let asked = std::cell::Cell::new(false);
         let keys = || {
             asked.set(true);
-            HashMap::from([("OPENROUTER_API_KEY".to_string(), "sk-or-v1-synthetic".to_string())])
+            HashMap::from([(
+                "OPENROUTER_API_KEY".to_string(),
+                "sk-or-v1-synthetic".to_string(),
+            )])
         };
-        assert_eq!(b.ensure(&format!("ws://127.0.0.1:{port}/v1/session"), "openrouter:x/y", keys), Outcome::AlreadyRunning);
-        assert!(!asked.get(), "the Keychain must not even be read for a brain we did not start");
+        assert_eq!(
+            b.ensure(
+                &format!("ws://127.0.0.1:{port}/v1/session"),
+                "openrouter:x/y",
+                keys
+            ),
+            Outcome::AlreadyRunning
+        );
+        assert!(
+            !asked.get(),
+            "the Keychain must not even be read for a brain we did not start"
+        );
         assert!(!b.running() && b.pid().is_none());
-        assert_eq!(b.ensure("wss://brain.example.com/v1/session", "openrouter:x/y", keys), Outcome::AlreadyRunning);
+        assert_eq!(
+            b.ensure("wss://brain.example.com/v1/session", "openrouter:x/y", keys),
+            Outcome::AlreadyRunning
+        );
         assert!(!asked.get());
     }
 
@@ -321,13 +423,29 @@ mod tests {
         let port = free_port();
         let key = format!("sk-or-v1-synthetic-{}", std::process::id());
         let keys = HashMap::from([("OPENROUTER_API_KEY".to_string(), key.clone())]);
-        assert_eq!(b.start("127.0.0.1", port, "fake:demo", &keys), Outcome::Started, "log: {}", b.log_tail(4000));
+        assert_eq!(
+            b.start("127.0.0.1", port, "fake:demo", &keys),
+            Outcome::Started,
+            "log: {}",
+            b.log_tail(4000)
+        );
         assert!(b.running() && b.spec.as_deref() == Some("fake:demo"));
         assert!(listening("127.0.0.1", port));
-        assert!(b.log_tail(4000).contains("provider=fake:demo"), "log: {}", b.log_tail(4000));
+        assert!(
+            b.log_tail(4000).contains("provider=fake:demo"),
+            "log: {}",
+            b.log_tail(4000)
+        );
         assert!(!b.log_tail(100_000).contains(&key));
         // Same spec and keys: kept. Changed key: restarted.
-        assert_eq!(b.ensure(&format!("ws://127.0.0.1:{port}/v1/session"), "fake:demo", || keys.clone()), Outcome::Started);
+        assert_eq!(
+            b.ensure(
+                &format!("ws://127.0.0.1:{port}/v1/session"),
+                "fake:demo",
+                || keys.clone()
+            ),
+            Outcome::Started
+        );
         let mut child = b.simulate_app_exit().unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
@@ -338,7 +456,10 @@ mod tests {
             let _ = child.kill();
         }
         let _ = child.wait();
-        assert!(exited, "the brain must exit when the app's stdin pipe closes");
+        assert!(
+            exited,
+            "the brain must exit when the app's stdin pipe closes"
+        );
         let _ = std::fs::remove_file(&b.log_path);
     }
 }

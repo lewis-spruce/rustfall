@@ -21,12 +21,14 @@ pub mod atspi;
 pub mod display;
 pub mod proc;
 
-use freefall_client_core::backend::Backends;
+use freefall_client_core::runner::{Args, Setup};
 
 pub const CLIENT_NAME: &str = "freefall-linux/0.1";
 
 /// The Linux backends. Not built yet: the Linux client's first task.
-pub fn real_backends() -> Result<Backends, String> {
+/// They must resolve `--private` to a running app instance (pid plus start
+/// time) on the display its window is on.
+pub fn real_backends(_args: &Args) -> Result<Setup, String> {
     let server = display::detect(&|k| std::env::var(k).ok());
     Err(format!("the real Linux backends are not built yet ({server:?} session); run with --fake"))
 }

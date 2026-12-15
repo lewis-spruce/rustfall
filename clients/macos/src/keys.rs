@@ -7,39 +7,141 @@
 /// Virtual key codes of the ANSI layout and of named keys.
 pub const CODES: &[(&str, u16)] = &[
     // letters
-    ("a", 0), ("s", 1), ("d", 2), ("f", 3), ("h", 4), ("g", 5), ("z", 6), ("x", 7), ("c", 8), ("v", 9),
-    ("b", 11), ("q", 12), ("w", 13), ("e", 14), ("r", 15), ("y", 16), ("t", 17), ("o", 31), ("u", 32),
-    ("i", 34), ("p", 35), ("l", 37), ("j", 38), ("k", 40), ("n", 45), ("m", 46),
+    ("a", 0),
+    ("s", 1),
+    ("d", 2),
+    ("f", 3),
+    ("h", 4),
+    ("g", 5),
+    ("z", 6),
+    ("x", 7),
+    ("c", 8),
+    ("v", 9),
+    ("b", 11),
+    ("q", 12),
+    ("w", 13),
+    ("e", 14),
+    ("r", 15),
+    ("y", 16),
+    ("t", 17),
+    ("o", 31),
+    ("u", 32),
+    ("i", 34),
+    ("p", 35),
+    ("l", 37),
+    ("j", 38),
+    ("k", 40),
+    ("n", 45),
+    ("m", 46),
     // digits
-    ("1", 18), ("2", 19), ("3", 20), ("4", 21), ("6", 22), ("5", 23), ("9", 25), ("7", 26), ("8", 28), ("0", 29),
+    ("1", 18),
+    ("2", 19),
+    ("3", 20),
+    ("4", 21),
+    ("6", 22),
+    ("5", 23),
+    ("9", 25),
+    ("7", 26),
+    ("8", 28),
+    ("0", 29),
     // punctuation
-    ("=", 24), ("+", 24), ("-", 27), ("]", 30), ("[", 33), ("'", 39), (";", 41), ("\\", 42), (",", 43), ("/", 44),
-    (".", 47), ("`", 50),
+    ("=", 24),
+    ("+", 24),
+    ("-", 27),
+    ("]", 30),
+    ("[", 33),
+    ("'", 39),
+    (";", 41),
+    ("\\", 42),
+    (",", 43),
+    ("/", 44),
+    (".", 47),
+    ("`", 50),
     // named keys
-    ("return", 36), ("tab", 48), ("space", 49), ("delete", 51), ("escape", 53),
-    ("forwarddelete", 117), ("home", 115), ("end", 119), ("pageup", 116), ("pagedown", 121),
-    ("left", 123), ("right", 124), ("down", 125), ("up", 126), ("help", 114), ("capslock", 57),
-    ("f1", 122), ("f2", 120), ("f3", 99), ("f4", 118), ("f5", 96), ("f6", 97), ("f7", 98), ("f8", 100),
-    ("f9", 101), ("f10", 109), ("f11", 103), ("f12", 111),
-    ("volumeup", 72), ("volumedown", 73), ("mute", 74),
+    ("return", 36),
+    ("tab", 48),
+    ("space", 49),
+    ("delete", 51),
+    ("escape", 53),
+    ("forwarddelete", 117),
+    ("home", 115),
+    ("end", 119),
+    ("pageup", 116),
+    ("pagedown", 121),
+    ("left", 123),
+    ("right", 124),
+    ("down", 125),
+    ("up", 126),
+    ("help", 114),
+    ("capslock", 57),
+    ("f1", 122),
+    ("f2", 120),
+    ("f3", 99),
+    ("f4", 118),
+    ("f5", 96),
+    ("f6", 97),
+    ("f7", 98),
+    ("f8", 100),
+    ("f9", 101),
+    ("f10", 109),
+    ("f11", 103),
+    ("f12", 111),
+    ("volumeup", 72),
+    ("volumedown", 73),
+    ("mute", 74),
     // modifiers
-    ("cmd", 55), ("shift", 56), ("option", 58), ("control", 59), ("fn", 63),
-    ("rightcmd", 54), ("rightshift", 60), ("rightoption", 61), ("rightcontrol", 62),
+    ("cmd", 55),
+    ("shift", 56),
+    ("option", 58),
+    ("control", 59),
+    ("fn", 63),
+    ("rightcmd", 54),
+    ("rightshift", 60),
+    ("rightoption", 61),
+    ("rightcontrol", 62),
 ];
 
 pub const ALIASES: &[(&str, &str)] = &[
-    ("command", "cmd"), ("meta", "cmd"), ("super", "cmd"), ("win", "cmd"), ("⌘", "cmd"),
-    ("alt", "option"), ("opt", "option"), ("⌥", "option"),
-    ("ctrl", "control"), ("ctl", "control"), ("⌃", "control"),
+    ("command", "cmd"),
+    ("meta", "cmd"),
+    ("super", "cmd"),
+    ("win", "cmd"),
+    ("⌘", "cmd"),
+    ("alt", "option"),
+    ("opt", "option"),
+    ("⌥", "option"),
+    ("ctrl", "control"),
+    ("ctl", "control"),
+    ("⌃", "control"),
     ("⇧", "shift"),
-    ("enter", "return"), ("ret", "return"), ("↩", "return"),
+    ("enter", "return"),
+    ("ret", "return"),
+    ("↩", "return"),
     ("esc", "escape"),
-    ("backspace", "delete"), ("bksp", "delete"), ("del", "forwarddelete"),
-    ("pgup", "pageup"), ("pgdn", "pagedown"), ("page_up", "pageup"), ("page_down", "pagedown"),
-    ("arrowleft", "left"), ("arrowright", "right"), ("arrowup", "up"), ("arrowdown", "down"),
-    ("spacebar", "space"), ("minus", "-"), ("equal", "="), ("equals", "="), ("comma", ","),
-    ("period", "."), ("slash", "/"), ("backslash", "\\"), ("semicolon", ";"), ("quote", "'"),
-    ("backtick", "`"), ("grave", "`"), ("plus", "+"),
+    ("backspace", "delete"),
+    ("bksp", "delete"),
+    ("del", "forwarddelete"),
+    ("pgup", "pageup"),
+    ("pgdn", "pagedown"),
+    ("page_up", "pageup"),
+    ("page_down", "pagedown"),
+    ("arrowleft", "left"),
+    ("arrowright", "right"),
+    ("arrowup", "up"),
+    ("arrowdown", "down"),
+    ("spacebar", "space"),
+    ("minus", "-"),
+    ("equal", "="),
+    ("equals", "="),
+    ("comma", ","),
+    ("period", "."),
+    ("slash", "/"),
+    ("backslash", "\\"),
+    ("semicolon", ";"),
+    ("quote", "'"),
+    ("backtick", "`"),
+    ("grave", "`"),
+    ("plus", "+"),
 ];
 
 pub const FLAG_SHIFT: u64 = 0x0002_0000;
@@ -50,8 +152,15 @@ pub const FLAG_FN: u64 = 0x0080_0000;
 
 /// CGEventFlags raw values of the modifier keys.
 pub const MODIFIER_FLAGS: &[(&str, u64)] = &[
-    ("shift", FLAG_SHIFT), ("control", FLAG_CONTROL), ("option", FLAG_OPTION), ("cmd", FLAG_CMD), ("fn", FLAG_FN),
-    ("rightshift", FLAG_SHIFT), ("rightcontrol", FLAG_CONTROL), ("rightoption", FLAG_OPTION), ("rightcmd", FLAG_CMD),
+    ("shift", FLAG_SHIFT),
+    ("control", FLAG_CONTROL),
+    ("option", FLAG_OPTION),
+    ("cmd", FLAG_CMD),
+    ("fn", FLAG_FN),
+    ("rightshift", FLAG_SHIFT),
+    ("rightcontrol", FLAG_CONTROL),
+    ("rightoption", FLAG_OPTION),
+    ("rightcmd", FLAG_CMD),
 ];
 
 pub const ESCAPE_KEY_CODE: u16 = 53;
@@ -61,7 +170,10 @@ pub fn code(key: &str) -> Option<u16> {
 }
 
 pub fn modifier_flag(key: &str) -> Option<u64> {
-    MODIFIER_FLAGS.iter().find(|(k, _)| *k == key).map(|(_, f)| *f)
+    MODIFIER_FLAGS
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, f)| *f)
 }
 
 pub fn is_modifier(key: &str) -> bool {
@@ -77,7 +189,11 @@ pub fn normalize(name: &str) -> Option<String> {
     if k.chars().count() == 1 && code(&k).is_some() {
         return Some(k);
     }
-    let a = ALIASES.iter().find(|(from, _)| *from == k).map(|(_, to)| to.to_string()).unwrap_or(k);
+    let a = ALIASES
+        .iter()
+        .find(|(from, _)| *from == k)
+        .map(|(_, to)| to.to_string())
+        .unwrap_or(k);
     code(&a).map(|_| a)
 }
 
@@ -104,7 +220,8 @@ pub fn parse_combo(combo: &str) -> Option<Vec<String>> {
 }
 
 pub fn flags<'a>(keys: impl IntoIterator<Item = &'a str>) -> u64 {
-    keys.into_iter().fold(0, |acc, k| acc | modifier_flag(k).unwrap_or(0))
+    keys.into_iter()
+        .fold(0, |acc, k| acc | modifier_flag(k).unwrap_or(0))
 }
 
 #[cfg(test)]

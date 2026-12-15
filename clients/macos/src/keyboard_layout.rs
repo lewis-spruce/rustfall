@@ -43,9 +43,13 @@ pub fn build_table(probe: &dyn Fn(u16, u32) -> Option<String>) -> HashMap<String
     for codes in [&main, &aux] {
         for (uc, flags) in layers {
             for &code in codes.iter() {
-                let Some(s) = probe(code, uc).map(|s| s.to_lowercase()) else { continue };
+                let Some(s) = probe(code, uc).map(|s| s.to_lowercase()) else {
+                    continue;
+                };
                 let mut chars = s.chars();
-                let (Some(c), None) = (chars.next(), chars.next()) else { continue };
+                let (Some(c), None) = (chars.next(), chars.next()) else {
+                    continue;
+                };
                 if (c as u32) < 0x20 || out.contains_key(&s) {
                     continue;
                 }
@@ -65,12 +69,20 @@ static LAYOUT: Mutex<Option<Layout>> = Mutex::new(None);
 
 /// Install a table (the app after a layout change, and tests).
 pub fn install(id: &str, table: HashMap<String, KeyStroke>) {
-    *LAYOUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Layout { id: id.into(), table });
+    *LAYOUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Layout {
+        id: id.into(),
+        table,
+    });
 }
 
 /// The input source id the table was built from ("" before [`warm_up`]).
 pub fn current_layout_id() -> String {
-    LAYOUT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|l| l.id.clone()).unwrap_or_default()
+    LAYOUT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|l| l.id.clone())
+        .unwrap_or_default()
 }
 
 pub fn is_warm() -> bool {
@@ -140,13 +152,26 @@ mod mac {
         // data is a CFData owned by it for the duration of this call.
         unsafe {
             let data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
-            let Some(data) = (data as *const CFData).as_ref() else { return HashMap::new() };
+            let Some(data) = (data as *const CFData).as_ref() else {
+                return HashMap::new();
+            };
             let layout = data.byte_ptr() as *const c_void;
             build_table(&|code, uc| {
                 let mut dead = 0u32;
                 let mut chars = [0u16; 4];
                 let mut len = 0usize;
-                let err = UCKeyTranslate(layout, code, KUC_KEY_ACTION_DOWN, uc, kbd_type, KUC_NO_DEAD_KEYS_MASK, &mut dead, 4, &mut len, chars.as_mut_ptr());
+                let err = UCKeyTranslate(
+                    layout,
+                    code,
+                    KUC_KEY_ACTION_DOWN,
+                    uc,
+                    kbd_type,
+                    KUC_NO_DEAD_KEYS_MASK,
+                    &mut dead,
+                    4,
+                    &mut len,
+                    chars.as_mut_ptr(),
+                );
                 (err == 0 && len == 1).then(|| String::from_utf16_lossy(&chars[..1]))
             })
         }
@@ -219,9 +244,25 @@ mod tests {
         let t = build_table(&azerty);
         assert_eq!(t["a"], KeyStroke { code: 12, flags: 0 });
         assert_eq!(t["q"], KeyStroke { code: 0, flags: 0 });
-        assert_eq!(t["0"], KeyStroke { code: 29, flags: keys::FLAG_SHIFT });
-        assert_eq!(t["="], KeyStroke { code: 44, flags: keys::FLAG_SHIFT }, "main key layer beats the keypad");
-        assert!(!t.contains_key("\r"), "control characters are not typed keys");
+        assert_eq!(
+            t["0"],
+            KeyStroke {
+                code: 29,
+                flags: keys::FLAG_SHIFT
+            }
+        );
+        assert_eq!(
+            t["="],
+            KeyStroke {
+                code: 44,
+                flags: keys::FLAG_SHIFT
+            },
+            "main key layer beats the keypad"
+        );
+        assert!(
+            !t.contains_key("\r"),
+            "control characters are not typed keys"
+        );
         assert_eq!(t["ﬁ"].flags, keys::FLAG_OPTION);
     }
 
@@ -231,7 +272,13 @@ mod tests {
         assert_eq!(resolve("a"), Some(KeyStroke { code: 12, flags: 0 }));
         assert_eq!(resolve("A"), Some(KeyStroke { code: 12, flags: 0 }));
         assert_eq!(resolve("return"), Some(KeyStroke { code: 36, flags: 0 }));
-        assert_eq!(resolve("f12"), Some(KeyStroke { code: 111, flags: 0 }));
+        assert_eq!(
+            resolve("f12"),
+            Some(KeyStroke {
+                code: 111,
+                flags: 0
+            })
+        );
         assert_eq!(resolve("z"), None, "no key types it on this layout");
         assert_eq!(current_layout_id(), "test.azerty");
         assert!(is_warm());

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use freefall_client_core::media::HEADER_BYTES;
-use freefall_client_core::privacy::{CaptureScope, TargetBinding, element_table, AxNode};
+use freefall_client_core::privacy::{AxNode, CaptureScope, TargetBinding, element_table};
 use freefall_client_core::protocol::*;
 use serde_json::{Value, json};
 
@@ -35,11 +35,23 @@ fn events(spec: &Value, direction: &str) -> BTreeSet<String> {
 fn keys_fit(spec: &Value, def: &str, payload: &impl serde::Serialize) {
     let v = serde_json::to_value(payload).unwrap();
     let schema = &spec["$defs"][def];
-    let props: BTreeSet<&str> = schema["properties"].as_object().unwrap().keys().map(String::as_str).collect();
+    let props: BTreeSet<&str> = schema["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
     let keys: BTreeSet<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
-    assert!(keys.is_subset(&props), "{def}: {:?} not in the spec", keys.difference(&props).collect::<Vec<_>>());
+    assert!(
+        keys.is_subset(&props),
+        "{def}: {:?} not in the spec",
+        keys.difference(&props).collect::<Vec<_>>()
+    );
     for r in schema["required"].as_array().into_iter().flatten() {
-        assert!(keys.contains(r.as_str().unwrap()), "{def}: missing required {r}");
+        assert!(
+            keys.contains(r.as_str().unwrap()),
+            "{def}: missing required {r}"
+        );
     }
 }
 
@@ -52,46 +64,153 @@ fn same_events_media_header_and_modes() {
     assert_eq!(b2c, events(&s, "brain-to-client"));
     assert_eq!(s["x-media"]["header_bytes"], json!(HEADER_BYTES));
     assert_eq!(s["x-default-mode"], json!(Mode::default().as_str()));
-    // The client may support a subset of the brain's modes (guide: not yet).
     let spec_modes = s["x-modes"].as_array().unwrap();
-    for m in [Mode::DryRun, Mode::Background, Mode::Drive] {
-        assert!(spec_modes.contains(&json!(m.as_str())), "{} missing from x-modes", m.as_str());
+    for m in [Mode::DryRun, Mode::Background, Mode::Drive, Mode::Guide] {
+        assert!(
+            spec_modes.contains(&json!(m.as_str())),
+            "{} missing from x-modes",
+            m.as_str()
+        );
     }
-    assert!(spec_modes.contains(&json!("guide")));
     assert_eq!(s["x-endpoint"]["default_url"], json!(DEFAULT_BRAIN_URL));
     for cap in CAPABILITIES {
-        assert!(s["x-capabilities"].as_array().unwrap().contains(&json!(cap)));
+        assert!(
+            s["x-capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(cap))
+        );
     }
 }
 
 #[test]
 fn client_payloads_fit_the_spec() {
     let s = spec();
-    let display = DisplayInfo { id: 1, width_pt: 1280.0, height_pt: 800.0, scale: 1.0, origin: [0.0, 0.0] };
+    let display = DisplayInfo {
+        id: 1,
+        width_pt: 1280.0,
+        height_pt: 800.0,
+        scale: 1.0,
+        origin: [0.0, 0.0],
+    };
     keys_fit(&s, "Display", &display);
-    keys_fit(&s, "SessionCreate", &SessionCreate {
-        client: "freefall-windows/0.1".into(),
-        displays: vec![display],
-        modes: vec![Mode::DryRun, Mode::Background],
-        mode: Mode::Background,
-        input_backend: "uia".into(),
-        target_app: Some("FixtureApp".into()),
-        capabilities: CAPABILITIES.iter().map(|c| c.to_string()).collect(),
-        drive_consent: None,
-    });
-    keys_fit(&s, "FrameMeta", &FrameMeta { seq: 1, width: 2, height: 3, display: 1, scale: 1.0, changed_rect: Some(vec![]), region: Some([0.0; 4]), windows: Some(1) });
+    keys_fit(
+        &s,
+        "SessionCreate",
+        &SessionCreate {
+            client: "freefall-windows/0.1".into(),
+            displays: vec![display],
+            modes: vec![Mode::DryRun, Mode::Background],
+            mode: Mode::Background,
+            input_backend: "uia".into(),
+            target_app: Some("FixtureApp".into()),
+            capabilities: CAPABILITIES.iter().map(|c| c.to_string()).collect(),
+            drive_consent: Some(false),
+            capture: Some("app".into()),
+            confirmations: Some(false),
+        },
+    );
+    keys_fit(
+        &s,
+        "LiveStart",
+        &LiveStart {
+            provider: Some("fake-live".into()),
+        },
+    );
+    keys_fit(
+        &s,
+        "FrameMeta",
+        &FrameMeta {
+            seq: 1,
+            width: 2,
+            height: 3,
+            display: 1,
+            scale: 1.0,
+            changed_rect: Some(vec![]),
+            region: Some([0.0; 4]),
+            windows: Some(1),
+        },
+    );
     keys_fit(&s, "CommandResults", &CommandResults { results: vec![] });
-    keys_fit(&s, "CommandResult", &CommandResult { cmd_id: "c".into(), ok: false, at: 1.0, error: Some("stale_target".into()), observed: Some(json!({})) });
-    keys_fit(&s, "InputNack", &InputNack { scope: NackScope::Escape, cmd_ids: vec![], released: vec![] });
-    keys_fit(&s, "ConfirmReply", &ConfirmReply { confirm_id: "c".into(), approved: false });
-    keys_fit(&s, "ClientState", &ClientState { held: vec![], frontmost_app: None, pointer: Point { x: 1.0, y: 2.0 }, drive_consent: Some(false) });
-    let me = TargetBinding { pid: 1, start_time: 2 };
-    let node = AxNode { role: "button".into(), title: Some("Go".into()), enabled: false, owner: Some(me), rect: [1, 1, 4, 4], ..Default::default() };
+    keys_fit(
+        &s,
+        "CommandResult",
+        &CommandResult {
+            cmd_id: "c".into(),
+            ok: false,
+            at: 1.0,
+            error: Some("stale_target".into()),
+            observed: Some(json!({})),
+        },
+    );
+    keys_fit(
+        &s,
+        "InputNack",
+        &InputNack {
+            scope: NackScope::Escape,
+            cmd_ids: vec![],
+            released: vec![],
+        },
+    );
+    keys_fit(
+        &s,
+        "ConfirmReply",
+        &ConfirmReply {
+            confirm_id: "c".into(),
+            approved: false,
+        },
+    );
+    keys_fit(
+        &s,
+        "ClientState",
+        &ClientState {
+            held: vec![],
+            frontmost_app: None,
+            pointer: Point { x: 1.0, y: 2.0 },
+            drive_consent: Some(false),
+        },
+    );
+    let me = TargetBinding {
+        pid: 1,
+        start_time: 2,
+    };
+    let node = AxNode {
+        role: "button".into(),
+        title: Some("Go".into()),
+        enabled: false,
+        owner: Some(me),
+        rect: [1, 1, 4, 4],
+        ..Default::default()
+    };
     let (els, _) = element_table(&[node], me, [10, 10]);
     keys_fit(&s, "AXElement", &els[0]);
-    keys_fit(&s, "AXElements", &AxElements { table: "t1".into(), frame_seq: 1, frame: [10, 10], elements: Some(els.clone()), truncated: Some(true), unchanged: None });
-    keys_fit(&s, "AXResult", &AxResult { query_id: "q".into(), app: None, elements: els, frame: Some([10, 10]) });
-    assert_eq!(serde_json::to_value(NackScope::UserInput).unwrap(), json!("user-input"));
+    keys_fit(
+        &s,
+        "AXElements",
+        &AxElements {
+            table: "t1".into(),
+            frame_seq: 1,
+            frame: [10, 10],
+            elements: Some(els.clone()),
+            truncated: Some(true),
+            unchanged: None,
+        },
+    );
+    keys_fit(
+        &s,
+        "AXResult",
+        &AxResult {
+            query_id: "q".into(),
+            app: None,
+            elements: els,
+            windows: Some(vec![[0, 0, 4, 4]]),
+            frame: Some([10, 10]),
+        },
+    );
+    assert_eq!(
+        serde_json::to_value(NackScope::UserInput).unwrap(),
+        json!("user-input")
+    );
     let _ = CaptureScope::FullScreen { display: 1 };
 }
 
@@ -105,11 +224,54 @@ fn every_brain_example_parses() {
         }
         for kind in def["x-events"].as_array().into_iter().flatten() {
             for example in def["examples"].as_array().into_iter().flatten() {
-                let env = json!({"type": kind, "id": "e", "session": "s", "ts": 1.0, "data": example});
-                BrainEvent::parse(&env.to_string()).unwrap_or_else(|e| panic!("{name} {kind}: {e}"));
+                let env =
+                    json!({"type": kind, "id": "e", "session": "s", "ts": 1.0, "data": example});
+                BrainEvent::parse(&env.to_string())
+                    .unwrap_or_else(|e| panic!("{name} {kind}: {e}"));
                 parsed += 1;
             }
         }
     }
     assert!(parsed >= 15);
+}
+
+/// Every `observed.via` and error code the core session reports (with the
+/// fake backends) is one the spec lists.
+#[test]
+fn the_cores_via_values_and_errors_are_in_the_spec() {
+    let s = spec();
+    let list = |k: &str| {
+        s[k].as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect::<BTreeSet<_>>()
+    };
+    let (vias, errors) = (list("x-observed-via"), list("x-client-errors"));
+    for via in [
+        "dry-run",
+        "noop",
+        "overlay",
+        "workspace",
+        "ax-press",
+        "ax-focus",
+        "ax-insert",
+        "pid-events",
+        "hid-events",
+    ] {
+        assert!(vias.contains(via), "{via} is not in x-observed-via");
+    }
+    let code = |e: &str| e.split(':').next().unwrap().to_string();
+    for e in [
+        freefall_client_core::safety::GUIDE_REFUSAL,
+        "stale_target",
+        "no_frame_mapping",
+        "no_target_app",
+        "element_disabled",
+        "bad_command: stopped by the user",
+        "off_target_app",
+        "open_not_found",
+    ] {
+        assert!(errors.contains(&code(e)), "{e} is not in x-client-errors");
+    }
 }

@@ -1,0 +1,293 @@
+//! `open "name"`: an app or a folder on this Mac, the core's `Opener` seam.
+//! Ported from `OpenTarget.swift` and `Executor.open`.
+//!
+//! [`resolve`] is pure (the file system is injected): absolute or `~` paths
+//! resolve only to existing plain folders; names to a well-known home folder
+//! ("downloads", "desktop") or to `<name>.app` in the usual application
+//! folders, case-insensitively. [`MacOpener`] opens apps and folders with
+//! `/usr/bin/open` (folders always in Finder; `-g` keeps them in the
+//! background). With a target app only that app may be opened, never a folder.
+
+/// What a name means on this Mac.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenTarget {
+    Folder(String),
+    App(String),
+}
+
+/// Spoken folder names: a path under the home folder ("" = home), or absolute.
+pub const FOLDERS: [(&str, &str); 10] = [
+    ("home", ""),
+    ("home folder", ""),
+    ("desktop", "Desktop"),
+    ("documents", "Documents"),
+    ("downloads", "Downloads"),
+    ("pictures", "Pictures"),
+    ("music", "Music"),
+    ("movies", "Movies"),
+    ("public", "Public"),
+    ("applications", "/Applications"),
+];
+
+pub fn app_directories(home: &str) -> Vec<String> {
+    let mut dirs: Vec<String> = [
+        "/Applications",
+        "/Applications/Utilities",
+        "/System/Applications",
+        "/System/Applications/Utilities",
+    ]
+    .map(String::from)
+    .into();
+    dirs.push(format!("{home}/Applications"));
+    dirs
+}
+
+/// `.` and `..` resolved, repeated slashes dropped (NSString `standardizingPath`).
+fn standardize(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for p in path.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            p => parts.push(p),
+        }
+    }
+    format!("/{}", parts.join("/"))
+}
+
+/// - `is_folder`: true when `path` is an existing plain folder (not a package).
+/// - `list`: the entry names of a directory.
+pub fn resolve(
+    name: &str,
+    home: &str,
+    is_folder: &dyn Fn(&str) -> bool,
+    list: &dyn Fn(&str) -> Vec<String>,
+) -> Option<OpenTarget> {
+    let n = name.trim();
+    if n.is_empty() || n.contains('\0') {
+        return None;
+    }
+    if n.starts_with('/') || n == "~" || n.starts_with("~/") {
+        let raw = match n.strip_prefix('~') {
+            Some(rest) => format!("{home}{rest}"),
+            None => n.to_string(),
+        };
+        let path = standardize(&raw);
+        return is_folder(&path).then_some(OpenTarget::Folder(path));
+    }
+    let low = n.to_lowercase();
+    if let Some((_, sub)) = FOLDERS.iter().find(|(k, _)| *k == low) {
+        let path = if sub.starts_with('/') {
+            sub.to_string()
+        } else if sub.is_empty() {
+            home.to_string()
+        } else {
+            format!("{home}/{sub}")
+        };
+        if is_folder(&path) {
+            return Some(OpenTarget::Folder(path));
+        }
+    }
+    if n.contains('/') {
+        return None;
+    }
+    let want = if low.ends_with(".app") {
+        low
+    } else {
+        format!("{low}.app")
+    };
+    app_directories(home).into_iter().find_map(|dir| {
+        let hit = list(&dir).into_iter().find(|e| e.to_lowercase() == want)?;
+        Some(OpenTarget::App(format!("{dir}/{hit}")))
+    })
+}
+
+/// Whether the app at `path` is the target: the running target's own bundle,
+/// or a bundle named like the target (`FixtureApp.app` for "FixtureApp").
+pub fn is_target_app(path: &str, target_name: &str, target_bundle: Option<&str>) -> bool {
+    let path = standardize(path);
+    if target_bundle.is_some_and(|b| standardize(b) == path) {
+        return true;
+    }
+    let stem = path.rsplit('/').next().unwrap_or_default();
+    let stem = stem.strip_suffix(".app").unwrap_or(stem);
+    !target_name.is_empty() && stem.eq_ignore_ascii_case(target_name)
+}
+
+#[cfg(target_os = "macos")]
+pub use mac::MacOpener;
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use freefall_client_core::backend::{OpenHow, OpenKind, Opener};
+    use freefall_client_core::privacy::TargetBinding;
+
+    use super::*;
+    use crate::sys;
+
+    /// Opens apps and folders on this Mac. Nothing opens for `OpenHow::Resolve`.
+    pub struct MacOpener {
+        /// The target's name, as the user picked it.
+        pub target_name: String,
+    }
+
+    fn home() -> String {
+        std::env::var("HOME").unwrap_or_default()
+    }
+
+    fn is_folder(p: &str) -> bool {
+        std::fs::metadata(p).is_ok_and(|m| m.is_dir()) && !sys::is_package(p)
+    }
+
+    fn list(dir: &str) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .map(|rd| {
+                rd.filter_map(|e| e.ok()?.file_name().into_string().ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    impl Opener for MacOpener {
+        fn open(
+            &mut self,
+            name: &str,
+            target: Option<TargetBinding>,
+            how: OpenHow,
+        ) -> Result<OpenKind, String> {
+            let found = resolve(name, &home(), &is_folder, &list).or_else(|| {
+                // A running app by name or bundle id (not a path).
+                (!name.starts_with('/') && !name.starts_with('~'))
+                    .then(|| sys::find_app(name))
+                    .flatten()
+                    .and_then(|a| a.bundle_path)
+                    .map(OpenTarget::App)
+            });
+            let found = found.ok_or("open_not_found")?;
+            let kind = match &found {
+                OpenTarget::App(path) => {
+                    if let Some(t) = target {
+                        let bundle = sys::find_app(&t.pid.to_string()).and_then(|a| a.bundle_path);
+                        if !is_target_app(path, &self.target_name, bundle.as_deref()) {
+                            return Err("off_target_app".into());
+                        }
+                    }
+                    OpenKind::App
+                }
+                OpenTarget::Folder(_) if target.is_some() => return Err("off_target_app".into()),
+                OpenTarget::Folder(_) => OpenKind::Folder,
+            };
+            if how == OpenHow::Resolve {
+                return Ok(kind);
+            }
+            let mut cmd = Command::new("/usr/bin/open");
+            if how == OpenHow::Background {
+                cmd.arg("-g");
+            }
+            match &found {
+                OpenTarget::App(path) => cmd.arg("-a").arg(path),
+                // A folder only ever shows in Finder, never in its default handler.
+                OpenTarget::Folder(path) => cmd.args(["-a", "Finder"]).arg(path),
+            };
+            let mut child = cmd
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|_| "open_failed")?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) if status.success() => return Ok(kind),
+                    Ok(Some(_)) | Err(_) => return Err("open_failed".into()),
+                    Ok(None) if Instant::now() >= deadline => {
+                        let _ = child.kill();
+                        return Err("open_timeout".into());
+                    }
+                    Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOME: &str = "/home/tester";
+
+    fn fs(path: &str) -> bool {
+        [
+            "/home/tester",
+            "/home/tester/Downloads",
+            "/Applications",
+            "/tmp/work",
+        ]
+        .contains(&path)
+    }
+
+    fn list(dir: &str) -> Vec<String> {
+        match dir {
+            "/Applications" => vec!["Safari.app".into(), "FixtureApp.app".into(), "Notes".into()],
+            "/System/Applications/Utilities" => vec!["Terminal.app".into()],
+            _ => vec![],
+        }
+    }
+
+    #[test]
+    fn names_resolve_to_folders_and_apps_only() {
+        let r = |n: &str| resolve(n, HOME, &fs, &list);
+        assert_eq!(
+            r("Downloads"),
+            Some(OpenTarget::Folder("/home/tester/Downloads".into()))
+        );
+        assert_eq!(r("home"), Some(OpenTarget::Folder(HOME.into())));
+        assert_eq!(
+            r("~/Downloads/../Downloads"),
+            Some(OpenTarget::Folder("/home/tester/Downloads".into()))
+        );
+        assert_eq!(
+            r("/tmp//work/"),
+            Some(OpenTarget::Folder("/tmp/work".into()))
+        );
+        assert_eq!(
+            r("safari"),
+            Some(OpenTarget::App("/Applications/Safari.app".into()))
+        );
+        assert_eq!(
+            r("Terminal.app"),
+            Some(OpenTarget::App(
+                "/System/Applications/Utilities/Terminal.app".into()
+            ))
+        );
+        for none in ["", "Notes", "Music", "/etc/passwd", "a/b", "nothing"] {
+            assert_eq!(r(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn only_the_target_app_counts_as_the_target() {
+        assert!(is_target_app(
+            "/Applications/FixtureApp.app",
+            "fixtureapp",
+            None
+        ));
+        assert!(is_target_app(
+            "/Applications/Other.app",
+            "Fixture",
+            Some("/Applications/Other.app")
+        ));
+        assert!(!is_target_app(
+            "/Applications/Safari.app",
+            "FixtureApp",
+            Some("/Applications/FixtureApp.app")
+        ));
+        assert!(!is_target_app("/Applications/.app", "", None));
+    }
+}

@@ -13,7 +13,7 @@
 //! acts through UI Automation patterns on the bound target instead.
 
 use freefall_client_core::lines::Button;
-use freefall_client_core::plan::PlannedEvent;
+use freefall_client_core::plan::{PlannedEvent, scroll_lines};
 
 pub const KEYEVENTF_EXTENDEDKEY: u32 = 0x0001;
 pub const KEYEVENTF_KEYUP: u32 = 0x0002;
@@ -124,15 +124,18 @@ pub fn records(events: &[PlannedEvent], screen: VirtualScreen) -> Result<Vec<Rec
             PlannedEvent::MouseDown { button } => out.push(Record::Mouse { dx: 0, dy: 0, data: 0, flags: buttons(*button).0 }),
             PlannedEvent::MouseUp { button } => out.push(Record::Mouse { dx: 0, dy: 0, data: 0, flags: buttons(*button).1 }),
             PlannedEvent::Scroll { dx, dy } => {
-                // Positive wheel deltas scroll up or right; the value is a signed 16-bit count.
+                // DX DY are frame pixels (positive = down or right), as in
+                // Swift and Python: 40 px per line, one 120-unit wheel notch
+                // per line. Wheel positive = up, HWHEEL positive = right.
+                let (up, left) = (scroll_lines(*dy), scroll_lines(*dx));
                 // Checked: a huge or i64::MIN distance must be refused, not overflow.
-                let reach = dx.checked_abs().zip(dy.checked_abs()).and_then(|(a, b)| a.max(b).checked_mul(WHEEL_DELTA));
+                let reach = up.checked_abs().zip(left.checked_abs()).and_then(|(a, b)| a.max(b).checked_mul(WHEEL_DELTA));
                 if !matches!(reach, Some(r) if r <= 32767) {
                     return Err("scroll distance exceeds the Windows wheel range".into());
                 }
-                for (flags, lines) in [(MOUSEEVENTF_WHEEL, *dy), (MOUSEEVENTF_HWHEEL, -*dx)] {
-                    if lines != 0 {
-                        out.push(Record::Mouse { dx: 0, dy: 0, data: (lines * WHEEL_DELTA) as i32, flags });
+                for (flags, units) in [(MOUSEEVENTF_WHEEL, up), (MOUSEEVENTF_HWHEEL, -left)] {
+                    if units != 0 {
+                        out.push(Record::Mouse { dx: 0, dy: 0, data: (units * WHEEL_DELTA) as i32, flags });
                     }
                 }
             }
@@ -198,16 +201,22 @@ mod tests {
         assert_eq!(r, vec![Record::Key { vk: 0xA2, scan: 0, flags: 0 }, Record::Key { vk: 0x27, scan: 0, flags: 3 }]);
         let r = records(&ev(PlannedEvent::Unicode { text: "é😀".into() }), screen).unwrap();
         assert_eq!(r.len(), 6, "one BMP unit plus a surrogate pair, down and up each");
-        let r = records(&ev(PlannedEvent::Scroll { dx: 1, dy: -2 }), screen).unwrap();
+        // 80 px down and 40 px right: two notches down, one right (as Python's windows.py).
+        let r = records(&ev(PlannedEvent::Scroll { dx: 40, dy: 80 }), screen).unwrap();
         assert_eq!(r, vec![
             Record::Mouse { dx: 0, dy: 0, data: -240, flags: MOUSEEVENTF_WHEEL },
-            Record::Mouse { dx: 0, dy: 0, data: -120, flags: MOUSEEVENTF_HWHEEL },
+            Record::Mouse { dx: 0, dy: 0, data: 120, flags: MOUSEEVENTF_HWHEEL },
         ]);
-        assert!(records(&ev(PlannedEvent::Scroll { dx: 0, dy: 300 }), screen).is_err());
+        // Any non-zero distance scrolls at least one notch; up is positive.
+        assert_eq!(records(&ev(PlannedEvent::Scroll { dx: 0, dy: -5 }), screen).unwrap(), vec![
+            Record::Mouse { dx: 0, dy: 0, data: 120, flags: MOUSEEVENTF_WHEEL },
+        ]);
+        // 273 lines is the most the signed 16-bit wheel field holds: 10920 px.
+        assert_eq!(records(&ev(PlannedEvent::Scroll { dx: 0, dy: 273 * 40 }), screen).unwrap().len(), 1);
+        assert!(records(&ev(PlannedEvent::Scroll { dx: 0, dy: 274 * 40 }), screen).is_err());
         for (dx, dy) in [(i64::MAX, 0), (0, i64::MIN), (i64::MIN, i64::MIN), (i64::MAX / 100, 1)] {
             assert!(records(&ev(PlannedEvent::Scroll { dx, dy }), screen).is_err(), "{dx} {dy}");
         }
-        assert_eq!(records(&ev(PlannedEvent::Scroll { dx: 0, dy: 273 }), screen).unwrap().len(), 1);
         assert!(records(&ev(PlannedEvent::KeyDown { key: ";".into() }), screen).is_err());
     }
 }

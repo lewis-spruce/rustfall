@@ -17,7 +17,7 @@ use freefall_client_core::plan::PlannedEvent;
 use crate::keys;
 
 /// Pixels of the frame per scroll line (`act/events.py`).
-pub const SCROLL_PX_PER_LINE: i64 = 40;
+pub use freefall_client_core::plan::SCROLL_PX_PER_LINE;
 /// `CGEventKeyboardSetUnicodeString` takes up to 20 UTF-16 units.
 pub const TYPE_CHUNK: usize = 20;
 
@@ -78,7 +78,19 @@ pub struct OsEvent {
 
 impl OsEvent {
     pub fn new(kind: Kind) -> Self {
-        OsEvent { kind, x: None, y: None, button: Button::Left, click_state: 1, key: None, flags: 0, text: None, dx: 0, dy: 0, ms: 0 }
+        OsEvent {
+            kind,
+            x: None,
+            y: None,
+            button: Button::Left,
+            click_state: 1,
+            key: None,
+            flags: 0,
+            text: None,
+            dx: 0,
+            dy: 0,
+            ms: 0,
+        }
     }
     fn at(mut self, p: Option<(f64, f64)>) -> Self {
         if let Some((x, y)) = p {
@@ -99,15 +111,25 @@ impl OsEvent {
 impl fmt::Display for OsEvent {
     /// Same text as `OSEvent.describe` in the Swift client.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let fl = if self.flags != 0 { format!(" flags=0x{:x}", self.flags) } else { String::new() };
+        let fl = if self.flags != 0 {
+            format!(" flags=0x{:x}", self.flags)
+        } else {
+            String::new()
+        };
         match self.kind {
             Kind::MouseMove | Kind::MouseDown | Kind::MouseUp | Kind::MouseDrag => {
                 let at = match self.point() {
                     Some((x, y)) => format!("{x:.1},{y:.1}"),
                     None => "cursor".into(),
                 };
-                let btn = if self.kind == Kind::MouseMove { String::new() } else { format!(" {}", button_name(self.button)) };
-                let n = if matches!(self.kind, Kind::MouseDown | Kind::MouseUp) && self.click_state > 1 {
+                let btn = if self.kind == Kind::MouseMove {
+                    String::new()
+                } else {
+                    format!(" {}", button_name(self.button))
+                };
+                let n = if matches!(self.kind, Kind::MouseDown | Kind::MouseUp)
+                    && self.click_state > 1
+                {
                     format!(" n={}", self.click_state)
                 } else {
                     String::new()
@@ -115,15 +137,32 @@ impl fmt::Display for OsEvent {
                 write!(f, "{}({at}){btn}{n}{fl}", self.kind.as_str())
             }
             Kind::KeyDown | Kind::KeyUp => {
-                write!(f, "{}({}=0x{:02x}){fl}", self.kind.as_str(), self.key.as_deref().unwrap_or("?"), self.key_code().unwrap_or(0))
+                write!(
+                    f,
+                    "{}({}=0x{:02x}){fl}",
+                    self.kind.as_str(),
+                    self.key.as_deref().unwrap_or("?"),
+                    self.key_code().unwrap_or(0)
+                )
             }
             Kind::Scroll => {
-                write!(f, "scroll({:.1},{:.1} dx={} dy={})", self.x.unwrap_or(0.0), self.y.unwrap_or(0.0), self.dx, self.dy)
+                write!(
+                    f,
+                    "scroll({:.1},{:.1} dx={} dy={})",
+                    self.x.unwrap_or(0.0),
+                    self.y.unwrap_or(0.0),
+                    self.dx,
+                    self.dy
+                )
             }
             Kind::Unicode => {
                 let t = self.text.as_deref().unwrap_or("");
                 let head: String = t.chars().take(40).collect();
-                write!(f, "unicode(\"{head}{}\")", if t.chars().count() > 40 { "..." } else { "" })
+                write!(
+                    f,
+                    "unicode(\"{head}{}\")",
+                    if t.chars().count() > 40 { "..." } else { "" }
+                )
             }
             Kind::Sleep => write!(f, "sleep({}ms)", self.ms),
         }
@@ -141,7 +180,10 @@ pub struct HeldState {
 
 impl HeldState {
     pub fn modifiers(&self) -> impl Iterator<Item = &str> {
-        self.keys.iter().map(String::as_str).filter(|k| keys::is_modifier(k))
+        self.keys
+            .iter()
+            .map(String::as_str)
+            .filter(|k| keys::is_modifier(k))
     }
     pub fn flags(&self) -> u64 {
         keys::flags(self.modifiers())
@@ -196,14 +238,10 @@ pub fn release_all(held: &mut HeldState) -> Vec<OsEvent> {
     out
 }
 
-/// Scroll pixels (positive = down the page) to CGEvent lines (negative = down).
+/// Scroll pixels (positive = down the page) to CGEvent lines (negative = down),
+/// the core's [`freefall_client_core::plan::scroll_lines`] in CGEvent's range.
 pub fn scroll_lines(d: i64) -> i32 {
-    if d == 0 {
-        return 0;
-    }
-    let l = -((d as f64) / SCROLL_PX_PER_LINE as f64).round() as i64;
-    let l = if l != 0 { l } else if d > 0 { -1 } else { 1 };
-    l.clamp(i32::MIN as i64, i32::MAX as i64) as i32
+    freefall_client_core::plan::scroll_lines(d).clamp(i32::MIN as i64, i32::MAX as i64) as i32
 }
 
 /// Text in chunks of at most `TYPE_CHUNK` UTF-16 units, never splitting a character.
@@ -267,7 +305,9 @@ pub fn to_os(events: &[PlannedEvent], held: &HeldState) -> Result<Vec<OsEvent>, 
             PlannedEvent::MouseUp { button } => {
                 let mut ev = OsEvent::new(Kind::MouseUp).at(point);
                 ev.button = *button;
-                ev.click_state = clicks.filter(|(b, _, _)| b == button).map_or(1, |(_, _, n)| n);
+                ev.click_state = clicks
+                    .filter(|(b, _, _)| b == button)
+                    .map_or(1, |(_, _, n)| n);
                 ev
             }
             PlannedEvent::Scroll { dx, dy } => {
@@ -282,9 +322,10 @@ pub fn to_os(events: &[PlannedEvent], held: &HeldState) -> Result<Vec<OsEvent>, 
                     out.extend(release_all(&mut sim));
                     continue;
                 }
-                let k = keys::normalize(key).ok_or_else(|| format!("bad_command: unknown key {key}"))?;
+                let k = keys::normalize(key)
+                    .ok_or_else(|| format!("bad_command: unknown key {key}"))?;
                 let held_now = sim.keys.contains(&k);
-                if lone && down && held_now || lone && !down && !held_now {
+                if lone && down == held_now {
                     continue;
                 }
                 let mut ev = OsEvent::new(if down { Kind::KeyDown } else { Kind::KeyUp });
@@ -322,12 +363,20 @@ pub fn to_os(events: &[PlannedEvent], held: &HeldState) -> Result<Vec<OsEvent>, 
 mod tests {
     use super::*;
     use freefall_client_core::lines::parse;
-    use freefall_client_core::plan::{Mapping, plan};
+    use freefall_client_core::plan::{Mapping, plan_held};
 
-    const MAP: Mapping = Mapping { region: [0.0, 0.0, 1512.0, 982.0], frame: [1512, 982] };
+    const MAP: Mapping = Mapping {
+        region: [0.0, 0.0, 1512.0, 982.0],
+        frame: [1512, 982],
+    };
 
+    /// Plan `line` as the session does, with what is held now.
     fn os(line: &str, held: &HeldState) -> Vec<OsEvent> {
-        to_os(&plan(&parse(line).unwrap(), &MAP).unwrap(), held).unwrap()
+        to_os(
+            &plan_held(&parse(line).unwrap(), &MAP, &held.names()).unwrap(),
+            held,
+        )
+        .unwrap()
     }
 
     fn kinds(e: &[OsEvent]) -> Vec<Kind> {
@@ -342,7 +391,11 @@ mod tests {
         assert_eq!(c[1].x, Some(10.5));
         assert_eq!(c[2].point(), Some((10.5, 20.5)));
         let d = os("double 10 20", &held);
-        let downs: Vec<i64> = d.iter().filter(|e| e.kind == Kind::MouseDown).map(|e| e.click_state).collect();
+        let downs: Vec<i64> = d
+            .iter()
+            .filter(|e| e.kind == Kind::MouseDown)
+            .map(|e| e.click_state)
+            .collect();
         assert_eq!(downs, [1, 2]);
         let t = os("click 10 20 right x3", &held);
         assert_eq!(t.last().unwrap().click_state, 3);
@@ -358,13 +411,19 @@ mod tests {
         }
         assert_eq!(held.flags(), 0x0002_0000);
         assert!(os("hold shift", &held).is_empty(), "already held");
-        let evs: Vec<String> = os("press cmd+t", &held).iter().map(ToString::to_string).collect();
-        assert_eq!(evs, [
-            "key_down(cmd=0x37) flags=0x120000",
-            "key_down(t=0x11) flags=0x120000",
-            "key_up(t=0x11) flags=0x120000",
-            "key_up(cmd=0x37) flags=0x20000",
-        ]);
+        let evs: Vec<String> = os("press cmd+t", &held)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            evs,
+            [
+                "key_down(cmd=0x37) flags=0x120000",
+                "key_down(t=0x11) flags=0x120000",
+                "key_up(t=0x11) flags=0x120000",
+                "key_up(cmd=0x37) flags=0x20000",
+            ]
+        );
         assert!(os("release cmd", &held).is_empty(), "not held");
         let rel = os("release all", &held);
         assert_eq!(rel.len(), 1);
@@ -376,14 +435,30 @@ mod tests {
         let e = os("press ctrl+enter", &HeldState::default());
         assert_eq!(e[0].key.as_deref(), Some("control"));
         assert_eq!(e[1].key.as_deref(), Some("return"));
-        assert!(to_os(&[PlannedEvent::KeyDown { key: "hyper".into() }], &HeldState::default()).is_err());
+        assert!(
+            to_os(
+                &[PlannedEvent::KeyDown {
+                    key: "hyper".into()
+                }],
+                &HeldState::default()
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn a_held_button_makes_moves_drags_and_release_all_lets_go_first() {
         let mut held = HeldState::default();
         let drag = os("drag 10 10 50 50", &held);
-        assert_eq!(kinds(&drag), [Kind::MouseMove, Kind::MouseDown, Kind::MouseDrag, Kind::MouseUp]);
+        assert_eq!(
+            kinds(&drag),
+            [
+                Kind::MouseMove,
+                Kind::MouseDown,
+                Kind::MouseDrag,
+                Kind::MouseUp
+            ]
+        );
         assert_eq!(drag[3].point(), Some((50.5, 50.5)));
         held.button = Some(Button::Left);
         held.keys.push("cmd".into());
@@ -396,11 +471,25 @@ mod tests {
 
     #[test]
     fn typing_chunks_at_twenty_utf16_units() {
-        let e = os(&format!("type \"{}\"", "a".repeat(45)), &HeldState::default());
-        assert_eq!(e.iter().map(|e| e.text.as_ref().unwrap().len()).collect::<Vec<_>>(), [20, 20, 5]);
+        let e = os(
+            &format!("type \"{}\"", "a".repeat(45)),
+            &HeldState::default(),
+        );
+        assert_eq!(
+            e.iter()
+                .map(|e| e.text.as_ref().unwrap().len())
+                .collect::<Vec<_>>(),
+            [20, 20, 5]
+        );
         // Emoji are two UTF-16 units and are never split.
-        let e = os(&format!("type \"{}\"", "\u{1F600}".repeat(11)), &HeldState::default());
-        let units: Vec<usize> = e.iter().map(|e| e.text.as_ref().unwrap().encode_utf16().count()).collect();
+        let e = os(
+            &format!("type \"{}\"", "\u{1F600}".repeat(11)),
+            &HeldState::default(),
+        );
+        let units: Vec<usize> = e
+            .iter()
+            .map(|e| e.text.as_ref().unwrap().encode_utf16().count())
+            .collect();
         assert_eq!(units, [20, 2]);
     }
 

@@ -16,11 +16,13 @@
 pub mod keys;
 pub mod uia;
 
-use freefall_client_core::backend::Backends;
+use freefall_client_core::runner::{Args, Setup};
 
 pub const CLIENT_NAME: &str = "freefall-windows/0.1";
 
 /// The Windows backends. Not built yet: the Windows client's first task.
-pub fn real_backends() -> Result<Backends, String> {
+/// They must resolve `--private` to a running app instance (pid plus start
+/// time) on the display its window is on.
+pub fn real_backends(_args: &Args) -> Result<Setup, String> {
     Err("the real Windows backends are not built yet; run with --fake".into())
 }

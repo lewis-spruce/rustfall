@@ -16,7 +16,10 @@ pub struct Snapshot {
     pub taking_clicks: Vec<[f64; 4]>,
 }
 
-static STATE: Mutex<Snapshot> = Mutex::new(Snapshot { click_through: BTreeSet::new(), taking_clicks: Vec::new() });
+static STATE: Mutex<Snapshot> = Mutex::new(Snapshot {
+    click_through: BTreeSet::new(),
+    taking_clicks: Vec::new(),
+});
 
 fn state() -> std::sync::MutexGuard<'static, Snapshot> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -55,7 +58,11 @@ mod tests {
         set(42, false);
         set_taking_clicks(vec![[1.0, 2.0, 3.0, 4.0]]);
         let s = snapshot();
-        assert!(s.click_through.contains(&41) && !s.click_through.contains(&42) && !s.click_through.contains(&0));
+        assert!(
+            s.click_through.contains(&41)
+                && !s.click_through.contains(&42)
+                && !s.click_through.contains(&0)
+        );
         assert_eq!(s.taking_clicks, vec![[1.0, 2.0, 3.0, 4.0]]);
         set(41, false);
         set_taking_clicks(Vec::new());

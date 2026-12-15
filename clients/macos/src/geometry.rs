@@ -28,7 +28,14 @@ impl DisplayGeometry {
     }
     /// The same display cut to `region` (global points), keeping id and scale.
     pub fn with_region(&self, region: [f64; 4]) -> DisplayGeometry {
-        DisplayGeometry { id: self.id, x: region[0], y: region[1], width_pt: region[2], height_pt: region[3], scale: self.scale }
+        DisplayGeometry {
+            id: self.id,
+            x: region[0],
+            y: region[1],
+            width_pt: region[2],
+            height_pt: region[3],
+            scale: self.scale,
+        }
     }
 }
 
@@ -36,8 +43,15 @@ impl DisplayGeometry {
 pub fn frame_size(width_pt: f64, height_pt: f64, scale: f64, max_edge: u32) -> (u32, u32) {
     let (pw, ph) = (width_pt * scale, height_pt * scale);
     let long = pw.max(ph);
-    let k = if long > max_edge as f64 { max_edge as f64 / long } else { 1.0 };
-    (((pw * k).round() as u32).max(1), ((ph * k).round() as u32).max(1))
+    let k = if long > max_edge as f64 {
+        max_edge as f64 / long
+    } else {
+        1.0
+    };
+    (
+        ((pw * k).round() as u32).max(1),
+        ((ph * k).round() as u32).max(1),
+    )
 }
 
 pub const MAX_EDGE: u32 = 1280;
@@ -52,7 +66,11 @@ pub struct ShotMapping {
 
 impl ShotMapping {
     pub fn new(shot_w: u32, shot_h: u32, area: DisplayGeometry) -> Self {
-        ShotMapping { shot_w: shot_w.max(1), shot_h: shot_h.max(1), area }
+        ShotMapping {
+            shot_w: shot_w.max(1),
+            shot_h: shot_h.max(1),
+            area,
+        }
     }
     /// For a frame of `area` at the default long-edge cap.
     pub fn for_area(area: DisplayGeometry) -> Self {
@@ -73,7 +91,10 @@ impl ShotMapping {
         if !(lx >= 0.0 && lx < self.area.width_pt && ly >= 0.0 && ly < self.area.height_pt) {
             return None;
         }
-        Some(((lx * self.shot_w as f64 / self.area.width_pt) as i64, (ly * self.shot_h as f64 / self.area.height_pt) as i64))
+        Some((
+            (lx * self.shot_w as f64 / self.area.width_pt) as i64,
+            (ly * self.shot_h as f64 / self.area.height_pt) as i64,
+        ))
     }
     /// A global-point rect to frame pixels `[x, y, w, h]`, not clipped.
     pub fn rect_to_shot(&self, r: [f64; 4]) -> [i64; 4] {
@@ -98,14 +119,21 @@ pub struct WindowFlags {
 /// The target is capturable only when that exact process (by pid, not name)
 /// has a normal (layer 0) window on screen.
 pub fn capturable(pid: i32, windows: &[WindowFlags]) -> bool {
-    windows.iter().any(|w| w.pid == pid && w.on_screen && w.layer == 0)
+    windows
+        .iter()
+        .any(|w| w.pid == pid && w.on_screen && w.layer == 0)
 }
 
 /// The crop around the target's windows: their bounding box grown by `pad`
 /// points, rounded outward and clipped to the display. Windows under 8 pt are
 /// ignored; None without a window on this display (or a crop under 16 pt).
 pub fn crop_region(windows: &[[f64; 4]], d: &DisplayGeometry, pad: f64) -> Option<DisplayGeometry> {
-    let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let (mut x0, mut y0, mut x1, mut y1) = (
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    );
     for r in windows.iter().filter(|r| r[2] >= 8.0 && r[3] >= 8.0) {
         x0 = x0.min(r[0]);
         y0 = y0.min(r[1]);
@@ -133,7 +161,10 @@ pub fn mask_rects(windows: &[[f64; 4]], m: &ShotMapping) -> Vec<[i64; 4]> {
     let mut out = Vec::new();
     for r in windows {
         let (x0, y0) = (r[0].max(d.x), r[1].max(d.y));
-        let (x1, y1) = ((r[0] + r[2]).min(d.x + d.width_pt), (r[1] + r[3]).min(d.y + d.height_pt));
+        let (x1, y1) = (
+            (r[0] + r[2]).min(d.x + d.width_pt),
+            (r[1] + r[3]).min(d.y + d.height_pt),
+        );
         if !(x1 > x0 && y1 > y0) {
             continue;
         }
@@ -161,7 +192,10 @@ pub struct StackedWindow {
 
 impl StackedWindow {
     pub fn contains(&self, px: f64, py: f64) -> bool {
-        px >= self.rect[0] && px < self.rect[0] + self.rect[2] && py >= self.rect[1] && py < self.rect[1] + self.rect[3]
+        px >= self.rect[0]
+            && px < self.rect[0] + self.rect[2]
+            && py >= self.rect[1]
+            && py < self.rect[1] + self.rect[3]
     }
 }
 
@@ -181,9 +215,21 @@ pub struct WindowRow {
 /// dropped. Freefall's own windows are dropped only when they ignore mouse
 /// events (`own_click_through`, by window number); the parts of those that
 /// still take clicks (`own_taking_clicks`) go on top as blocking.
-pub fn click_stack(rows: &[WindowRow], target: i32, own: i32, own_click_through: &[i64], own_taking_clicks: &[[f64; 4]]) -> Vec<StackedWindow> {
-    let mut out: Vec<StackedWindow> =
-        own_taking_clicks.iter().map(|r| StackedWindow { rect: *r, is_target: false, owner: Some("Freefall".into()) }).collect();
+pub fn click_stack(
+    rows: &[WindowRow],
+    target: i32,
+    own: i32,
+    own_click_through: &[i64],
+    own_taking_clicks: &[[f64; 4]],
+) -> Vec<StackedWindow> {
+    let mut out: Vec<StackedWindow> = own_taking_clicks
+        .iter()
+        .map(|r| StackedWindow {
+            rect: *r,
+            is_target: false,
+            owner: Some("Freefall".into()),
+        })
+        .collect();
     for w in rows {
         if w.alpha <= 0.0 {
             continue;
@@ -191,7 +237,11 @@ pub fn click_stack(rows: &[WindowRow], target: i32, own: i32, own_click_through:
         if w.pid == own && own_click_through.contains(&w.number) {
             continue;
         }
-        out.push(StackedWindow { rect: w.bounds, is_target: w.pid == target && w.pid != own, owner: w.owner_name.clone() });
+        out.push(StackedWindow {
+            rect: w.bounds,
+            is_target: w.pid == target && w.pid != own,
+            owner: w.owner_name.clone(),
+        });
     }
     out
 }
@@ -200,7 +250,11 @@ pub fn click_stack(rows: &[WindowRow], target: i32, own: i32, own_click_through:
 /// scroll that is not on a visible part of the target's windows, and the
 /// window that would take it instead (None: no window there). A press without
 /// a point acts at `pointer`; a release without a point is never refused.
-pub fn off_target(planned: &[OsEvent], stack: &[StackedWindow], pointer: (f64, f64)) -> Option<((f64, f64), Option<StackedWindow>)> {
+pub fn off_target(
+    planned: &[OsEvent],
+    stack: &[StackedWindow],
+    pointer: (f64, f64),
+) -> Option<((f64, f64), Option<StackedWindow>)> {
     for e in planned {
         let p = match (e.kind, e.point()) {
             (Kind::MouseDown | Kind::MouseUp | Kind::Scroll, Some(p)) => p,
@@ -218,7 +272,14 @@ pub fn off_target(planned: &[OsEvent], stack: &[StackedWindow], pointer: (f64, f
 /// The windows of `stack` as plain target rects (a test helper and the
 /// simple form of the check: every rect belongs to the target).
 pub fn target_stack(windows: &[[f64; 4]]) -> Vec<StackedWindow> {
-    windows.iter().map(|r| StackedWindow { rect: *r, is_target: true, owner: None }).collect()
+    windows
+        .iter()
+        .map(|r| StackedWindow {
+            rect: *r,
+            is_target: true,
+            owner: None,
+        })
+        .collect()
 }
 
 /// The `off_target_window` error for the brain, plus a note for the user
@@ -236,7 +297,10 @@ pub fn off_target_message(app: &str, blocker: Option<&StackedWindow>) -> (String
                 Some(n) => format!("Blocked by {n}"),
                 None => "Blocked by another window".into(),
             };
-            ("off_target_window: blocked by another app's window".into(), Some(note))
+            (
+                "off_target_window: blocked by another app's window".into(),
+                Some(note),
+            )
         }
     }
 }
@@ -248,7 +312,14 @@ mod tests {
     use freefall_client_core::lines::parse;
     use freefall_client_core::plan::{Mapping, plan};
 
-    const MAIN: DisplayGeometry = DisplayGeometry { id: 1, x: 0.0, y: 0.0, width_pt: 1512.0, height_pt: 982.0, scale: 2.0 };
+    const MAIN: DisplayGeometry = DisplayGeometry {
+        id: 1,
+        x: 0.0,
+        y: 0.0,
+        width_pt: 1512.0,
+        height_pt: 982.0,
+        scale: 2.0,
+    };
 
     #[test]
     fn frame_size_caps_the_long_edge() {
@@ -264,7 +335,14 @@ mod tests {
         assert_eq!(m.to_shot(p.0, p.1), Some((640, 415)));
         let c = m.to_global(-50.0, 99999.0);
         assert!(c.0 > 0.0 && c.1 < 982.0);
-        let left = DisplayGeometry { id: 2, x: -1920.0, y: -200.0, width_pt: 1920.0, height_pt: 1080.0, scale: 1.0 };
+        let left = DisplayGeometry {
+            id: 2,
+            x: -1920.0,
+            y: -200.0,
+            width_pt: 1920.0,
+            height_pt: 1080.0,
+            scale: 1.0,
+        };
         let m = ShotMapping::new(1280, 720, left);
         let p = m.to_global(0.0, 0.0);
         assert!((p.0 + 1919.2).abs() < 0.1 && (p.1 + 199.25).abs() < 0.06);
@@ -275,26 +353,56 @@ mod tests {
     #[test]
     fn mask_keeps_only_the_target_windows_on_this_display() {
         let m = ShotMapping::new(1280, 831, MAIN);
-        let rects = mask_rects(&[[1052.0, 570.0, 420.0, 372.0], [1400.0, 900.0, 300.0, 300.0], [-1600.0, 0.0, 800.0, 600.0]], &m);
+        let rects = mask_rects(
+            &[
+                [1052.0, 570.0, 420.0, 372.0],
+                [1400.0, 900.0, 300.0, 300.0],
+                [-1600.0, 0.0, 800.0, 600.0],
+            ],
+            &m,
+        );
         assert_eq!(rects.len(), 2);
         assert_eq!((rects[0][0], rects[0][1]), (890, 482));
         assert!(rects[0][0] + rects[0][2] <= 1280 && rects[0][1] + rects[0][3] <= 831);
-        assert_eq!((rects[1][0] + rects[1][2], rects[1][1] + rects[1][3]), (1280, 831));
+        assert_eq!(
+            (rects[1][0] + rects[1][2], rects[1][1] + rects[1][3]),
+            (1280, 831)
+        );
         assert!(mask_rects(&[], &m).is_empty());
         // A frame cropped to the app: the mask is in the crop's own pixels.
-        let crop = DisplayGeometry { id: 1, x: 1044.0, y: 662.0, width_pt: 436.0, height_pt: 288.0, scale: 2.0 };
+        let crop = DisplayGeometry {
+            id: 1,
+            x: 1044.0,
+            y: 662.0,
+            width_pt: 436.0,
+            height_pt: 288.0,
+            scale: 2.0,
+        };
         let m = ShotMapping::new(872, 576, crop);
-        assert_eq!(mask_rects(&[[1052.0, 670.0, 420.0, 272.0], [100.0, 100.0, 300.0, 200.0]], &m), vec![[16, 16, 840, 544]]);
+        assert_eq!(
+            mask_rects(
+                &[[1052.0, 670.0, 420.0, 272.0], [100.0, 100.0, 300.0, 200.0]],
+                &m
+            ),
+            vec![[16, 16, 840, 544]]
+        );
     }
 
     #[test]
     fn capturable_matches_the_pid_not_the_name() {
-        let w = |pid, on_screen, layer| WindowFlags { pid, on_screen, layer };
+        let w = |pid, on_screen, layer| WindowFlags {
+            pid,
+            on_screen,
+            layer,
+        };
         let stray = [w(777, true, 0)];
         assert!(!capturable(501, &stray));
         assert!(!capturable(501, &[w(777, true, 0), w(501, false, 0)]));
         assert!(!capturable(501, &[w(501, true, 25)]));
-        assert!(capturable(501, &[w(501, false, 0), w(501, true, 25), w(501, true, 0)]));
+        assert!(capturable(
+            501,
+            &[w(501, false, 0), w(501, true, 25), w(501, true, 0)]
+        ));
     }
 
     #[test]
@@ -304,15 +412,34 @@ mod tests {
         assert_eq!(one, d.with_region([1044.0, 662.0, 436.0, 288.0]));
         let edge = crop_region(&[[1300.0, 900.0, 400.0, 200.0]], &d, 8.0).unwrap();
         assert_eq!(edge, d.with_region([1292.0, 892.0, 220.0, 90.0]));
-        let two = crop_region(&[[100.0, 100.0, 200.0, 100.0], [400.0, 300.0, 100.0, 100.0], [0.0, 0.0, 4.0, 4.0]], &d, 8.0).unwrap();
+        let two = crop_region(
+            &[
+                [100.0, 100.0, 200.0, 100.0],
+                [400.0, 300.0, 100.0, 100.0],
+                [0.0, 0.0, 4.0, 4.0],
+            ],
+            &d,
+            8.0,
+        )
+        .unwrap();
         assert_eq!(two, d.with_region([92.0, 92.0, 416.0, 316.0]));
         assert_eq!(crop_region(&[], &d, 8.0), None);
-        assert_eq!(crop_region(&[[5000.0, 5000.0, 300.0, 300.0]], &d, 8.0), None);
+        assert_eq!(
+            crop_region(&[[5000.0, 5000.0, 300.0, 300.0]], &d, 8.0),
+            None
+        );
     }
 
     fn planned(line: &str) -> Vec<OsEvent> {
-        let id = Mapping { region: [0.0, 0.0, 1000.0, 1000.0], frame: [1000, 1000] };
-        to_os(&plan(&parse(line).unwrap(), &id).unwrap(), &HeldState::default()).unwrap()
+        let id = Mapping {
+            region: [0.0, 0.0, 1000.0, 1000.0],
+            frame: [1000, 1000],
+        };
+        to_os(
+            &plan(&parse(line).unwrap(), &id).unwrap(),
+            &HeldState::default(),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -338,9 +465,21 @@ mod tests {
 
     #[test]
     fn off_target_refuses_points_covered_by_another_app() {
-        let target = StackedWindow { rect: [100.0, 100.0, 400.0, 300.0], is_target: true, owner: Some("FixtureApp".into()) };
-        let on_top = StackedWindow { rect: [200.0, 150.0, 100.0, 100.0], is_target: false, owner: Some("Slack".into()) };
-        let behind = StackedWindow { rect: [0.0, 0.0, 1000.0, 1000.0], is_target: false, owner: None };
+        let target = StackedWindow {
+            rect: [100.0, 100.0, 400.0, 300.0],
+            is_target: true,
+            owner: Some("FixtureApp".into()),
+        };
+        let on_top = StackedWindow {
+            rect: [200.0, 150.0, 100.0, 100.0],
+            is_target: false,
+            owner: Some("Slack".into()),
+        };
+        let behind = StackedWindow {
+            rect: [0.0, 0.0, 1000.0, 1000.0],
+            is_target: false,
+            owner: None,
+        };
         let stack = vec![on_top.clone(), target.clone(), behind.clone()];
         let ev = |kind, x, y| {
             let mut e = OsEvent::new(kind);
@@ -348,29 +487,68 @@ mod tests {
             e.y = Some(y);
             e
         };
-        let off = |x, y, s: &[StackedWindow]| off_target(&[ev(Kind::MouseDown, x, y)], s, (0.0, 0.0)).is_some();
+        let off = |x, y, s: &[StackedWindow]| {
+            off_target(&[ev(Kind::MouseDown, x, y)], s, (0.0, 0.0)).is_some()
+        };
         assert!(off(250.0, 200.0, &stack));
         assert!(off(200.0, 150.0, &stack));
         assert!(!off(150.0, 200.0, &stack));
         assert!(!off(300.0, 250.0, &stack));
         assert!(off(50.0, 50.0, &stack));
         assert!(off_target(&[ev(Kind::Scroll, 250.0, 200.0)], &stack, (0.0, 0.0)).is_some());
-        assert!(!off(250.0, 200.0, &[target.clone(), on_top.clone(), behind.clone()]));
-        let (_, blocker) = off_target(&[ev(Kind::MouseDown, 150.0, 200.0), ev(Kind::MouseUp, 250.0, 200.0)], &stack, (0.0, 0.0)).unwrap();
+        assert!(!off(
+            250.0,
+            200.0,
+            &[target.clone(), on_top.clone(), behind.clone()]
+        ));
+        let (_, blocker) = off_target(
+            &[
+                ev(Kind::MouseDown, 150.0, 200.0),
+                ev(Kind::MouseUp, 250.0, 200.0),
+            ],
+            &stack,
+            (0.0, 0.0),
+        )
+        .unwrap();
         let (error, note) = off_target_message("FixtureApp", blocker.as_ref());
         assert_eq!(error, "off_target_window: blocked by another app's window");
         assert_eq!(note.as_deref(), Some("Blocked by Slack"));
-        assert!(off_target_message("FixtureApp", None).0.contains("FixtureApp's windows"));
+        assert!(
+            off_target_message("FixtureApp", None)
+                .0
+                .contains("FixtureApp's windows")
+        );
     }
 
     #[test]
     fn click_stack_drops_invisible_and_click_through_own_windows() {
         let row = |number, pid, alpha, owner: &str| WindowRow {
-            number, pid, layer: 0, bounds: [0.0, 0.0, 100.0, 100.0], on_screen: true, alpha, owner_name: Some(owner.into()),
+            number,
+            pid,
+            layer: 0,
+            bounds: [0.0, 0.0, 100.0, 100.0],
+            on_screen: true,
+            alpha,
+            owner_name: Some(owner.into()),
         };
-        let rows = [row(1, 99, 1.0, "Freefall"), row(2, 99, 1.0, "Freefall"), row(3, 7, 0.0, "Ghost"), row(4, 42, 1.0, "FixtureApp")];
+        let rows = [
+            row(1, 99, 1.0, "Freefall"),
+            row(2, 99, 1.0, "Freefall"),
+            row(3, 7, 0.0, "Ghost"),
+            row(4, 42, 1.0, "FixtureApp"),
+        ];
         let s = click_stack(&rows, 42, 99, &[1], &[[5.0, 5.0, 10.0, 10.0]]);
-        let owners: Vec<_> = s.iter().map(|w| (w.owner.clone().unwrap(), w.is_target)).collect();
-        assert_eq!(owners, [("Freefall".into(), false), ("Freefall".into(), false), ("FixtureApp".to_string(), true)]);
+        let owners: Vec<_> = s
+            .iter()
+            .map(|w| (w.owner.clone().unwrap(), w.is_target))
+            .collect();
+        assert_eq!(
+            owners,
+            [
+                ("Freefall".into(), false),
+                ("Freefall".into(), false),
+                ("FixtureApp".to_string(), true)
+            ]
+        );
     }
 }

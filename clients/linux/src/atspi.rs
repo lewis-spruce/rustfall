@@ -59,6 +59,8 @@ pub fn to_ax(a: &Accessible, app: TargetBinding) -> AxNode {
         owner: Some(app),
         rect: a.rect,
         children: if secure { Vec::new() } else { a.children.iter().map(|c| to_ax(c, app)).collect() },
+        // The backend wraps its OS element here when it builds the tree.
+        handle: None,
     }
 }
 

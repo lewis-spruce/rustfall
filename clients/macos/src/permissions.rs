@@ -16,8 +16,13 @@ pub enum Permission {
 }
 
 impl Permission {
-    pub const ALL: [Permission; 5] =
-        [Permission::ScreenRecording, Permission::Accessibility, Permission::PostEvents, Permission::ListenEvents, Permission::Microphone];
+    pub const ALL: [Permission; 5] = [
+        Permission::ScreenRecording,
+        Permission::Accessibility,
+        Permission::PostEvents,
+        Permission::ListenEvents,
+        Permission::Microphone,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -43,12 +48,18 @@ impl Permission {
     /// The System Settings pane for it.
     pub fn settings_url(self) -> &'static str {
         match self {
-            Permission::ScreenRecording => "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+            Permission::ScreenRecording => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+            }
             Permission::Accessibility | Permission::PostEvents => {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
             }
-            Permission::ListenEvents => "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent",
-            Permission::Microphone => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+            Permission::ListenEvents => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
+            }
+            Permission::Microphone => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+            }
         }
     }
 }
@@ -93,7 +104,10 @@ impl PermissionStatus {
         }
     }
     pub fn missing(&self) -> Vec<Permission> {
-        Permission::ALL.into_iter().filter(|p| !self.granted(*p)).collect()
+        Permission::ALL
+            .into_iter()
+            .filter(|p| !self.granted(*p))
+            .collect()
     }
     /// The `doctor` lines: `ok  Screen Recording` / `MISS Accessibility  (...)`.
     pub fn report(&self) -> Vec<String> {
@@ -102,11 +116,17 @@ impl PermissionStatus {
             .map(|p| {
                 let note = match p {
                     Permission::ListenEvents => p.note().to_string(),
-                    Permission::Microphone if self.microphone == MicStatus::NotDetermined => "not asked yet".into(),
+                    Permission::Microphone if self.microphone == MicStatus::NotDetermined => {
+                        "not asked yet".into()
+                    }
                     _ => String::new(),
                 };
                 let mark = if self.granted(p) { "ok  " } else { "MISS" };
-                if note.is_empty() { format!("{mark} {}", p.title()) } else { format!("{mark} {}  ({note})", p.title()) }
+                if note.is_empty() {
+                    format!("{mark} {}", p.title())
+                } else {
+                    format!("{mark} {}  ({note})", p.title())
+                }
             })
             .collect()
     }
@@ -114,7 +134,11 @@ impl PermissionStatus {
 
 /// A delayed onboarding step belongs to the page that scheduled it: it
 /// advances only if the delay finished and that page is still current.
-pub fn advance_after_delay<P: PartialEq>(page: &P, delay: impl FnOnce() -> Result<(), ()>, current: impl FnOnce() -> Option<P>) -> bool {
+pub fn advance_after_delay<P: PartialEq>(
+    page: &P,
+    delay: impl FnOnce() -> Result<(), ()>,
+    current: impl FnOnce() -> Option<P>,
+) -> bool {
     if delay().is_err() {
         return false;
     }
@@ -127,15 +151,17 @@ mod mac {
     use objc2_application_services::AXIsProcessTrusted;
     use objc2_av_foundation::{AVCaptureDevice, AVMediaTypeAudio};
     use objc2_core_graphics::{
-        CGPreflightListenEventAccess, CGPreflightPostEventAccess, CGPreflightScreenCaptureAccess, CGRequestListenEventAccess,
-        CGRequestPostEventAccess, CGRequestScreenCaptureAccess,
+        CGPreflightListenEventAccess, CGPreflightPostEventAccess, CGPreflightScreenCaptureAccess,
+        CGRequestListenEventAccess, CGRequestPostEventAccess, CGRequestScreenCaptureAccess,
     };
 
     pub fn microphone() -> MicStatus {
         // SAFETY: AVMediaTypeAudio is a framework constant; the call only reads the status.
         unsafe {
             match AVMediaTypeAudio {
-                Some(t) => MicStatus::from_raw(AVCaptureDevice::authorizationStatusForMediaType(t).0),
+                Some(t) => {
+                    MicStatus::from_raw(AVCaptureDevice::authorizationStatusForMediaType(t).0)
+                }
                 None => MicStatus::NotDetermined,
             }
         }
@@ -174,23 +200,45 @@ mod tests {
     #[test]
     fn pending_permission_advance_does_not_skip_another_page() {
         let page = std::cell::Cell::new(Some(0));
-        assert!(!advance_after_delay(&0, || {
-            page.set(Some(1));
-            Ok(())
-        }, || page.get()));
+        assert!(!advance_after_delay(
+            &0,
+            || {
+                page.set(Some(1));
+                Ok(())
+            },
+            || page.get()
+        ));
         let revoked = std::cell::Cell::new(Some(0));
-        assert!(!advance_after_delay(&0, || {
-            revoked.set(None);
-            Ok(())
-        }, || revoked.get()));
+        assert!(!advance_after_delay(
+            &0,
+            || {
+                revoked.set(None);
+                Ok(())
+            },
+            || revoked.get()
+        ));
         assert!(advance_after_delay(&0, || Ok(()), || Some(0)));
         assert!(!advance_after_delay(&0, || Err(()), || Some(0)));
     }
 
     #[test]
     fn report_marks_what_is_missing() {
-        let s = PermissionStatus { screen_recording: true, accessibility: false, post_events: false, listen_events: false, microphone: MicStatus::NotDetermined };
-        assert_eq!(s.missing(), [Permission::Accessibility, Permission::PostEvents, Permission::ListenEvents, Permission::Microphone]);
+        let s = PermissionStatus {
+            screen_recording: true,
+            accessibility: false,
+            post_events: false,
+            listen_events: false,
+            microphone: MicStatus::NotDetermined,
+        };
+        assert_eq!(
+            s.missing(),
+            [
+                Permission::Accessibility,
+                Permission::PostEvents,
+                Permission::ListenEvents,
+                Permission::Microphone
+            ]
+        );
         let r = s.report();
         assert_eq!(r[0], "ok   Screen Recording");
         assert_eq!(r[1], "MISS Accessibility");

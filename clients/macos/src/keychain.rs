@@ -62,15 +62,28 @@ pub fn save_with(update: impl FnOnce() -> i32, insert: impl FnOnce() -> i32) -> 
 }
 
 /// The saved keys for `accounts` as env var name -> value; missing and empty skipped.
-pub fn keys_for(accounts: &[&str], read: impl Fn(&str) -> Option<String>) -> HashMap<String, String> {
-    accounts.iter().filter_map(|a| read(a).filter(|v| !v.is_empty()).map(|v| (a.to_string(), v))).collect()
+pub fn keys_for(
+    accounts: &[&str],
+    read: impl Fn(&str) -> Option<String>,
+) -> HashMap<String, String> {
+    accounts
+        .iter()
+        .filter_map(|a| {
+            read(a)
+                .filter(|v| !v.is_empty())
+                .map(|v| (a.to_string(), v))
+        })
+        .collect()
 }
 
 pub const DEFAULT_SERVICE: &str = "ai.freefall.app";
 
 /// The Keychain service: `FREEFALL_KEYCHAIN_SERVICE` or the app's.
 pub fn default_service() -> String {
-    std::env::var("FREEFALL_KEYCHAIN_SERVICE").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| DEFAULT_SERVICE.into())
+    std::env::var("FREEFALL_KEYCHAIN_SERVICE")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_SERVICE.into())
 }
 
 /// The login Keychain, one service.
@@ -81,23 +94,33 @@ pub struct KeychainStore {
 
 impl Default for KeychainStore {
     fn default() -> Self {
-        KeychainStore { service: default_service() }
+        KeychainStore {
+            service: default_service(),
+        }
     }
 }
 
 #[cfg(target_os = "macos")]
 impl KeychainStore {
     pub fn new(service: &str) -> Self {
-        KeychainStore { service: service.into() }
+        KeychainStore {
+            service: service.into(),
+        }
     }
 
     pub fn save(&self, value: &str, account: &str) -> bool {
-        security_framework::passwords::set_generic_password(&self.service, account, value.as_bytes()).is_ok()
+        security_framework::passwords::set_generic_password(
+            &self.service,
+            account,
+            value.as_bytes(),
+        )
+        .is_ok()
     }
 
     /// Only for handing the key to the brain process the app starts.
     pub fn read(&self, account: &str) -> Option<String> {
-        let bytes = security_framework::passwords::get_generic_password(&self.service, account).ok()?;
+        let bytes =
+            security_framework::passwords::get_generic_password(&self.service, account).ok()?;
         String::from_utf8(bytes).ok()
     }
 
@@ -146,7 +169,10 @@ mod tests {
 
     #[test]
     fn whitespace_is_not_sent_to_the_keychain() {
-        let mut draft = KeychainDraft { value: " \n".into(), ..Default::default() };
+        let mut draft = KeychainDraft {
+            value: " \n".into(),
+            ..Default::default()
+        };
         assert!(!draft.can_save());
         assert!(!draft.save(|_| panic!("whitespace-only input reached the save")));
     }
@@ -162,7 +188,10 @@ mod tests {
             "B" => Some(String::new()),
             _ => None,
         };
-        assert_eq!(keys_for(&["A", "B", "C"], read), HashMap::from([("A".to_string(), "x".to_string())]));
+        assert_eq!(
+            keys_for(&["A", "B", "C"], read),
+            HashMap::from([("A".to_string(), "x".to_string())])
+        );
     }
 
     /// Real login Keychain round trip on a throwaway service, deleted in the
@@ -174,14 +203,26 @@ mod tests {
             eprintln!("skipped: set FREEFALL_KEYCHAIN_TESTS=1 to write to the login Keychain");
             return;
         }
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let store = KeychainStore::new(&format!("ai.freefall.test.{}.{nanos}", std::process::id()));
         let account = "OPENROUTER_API_KEY";
         assert!(!store.has(account));
         assert!(store.save("sk-or-v1-synthetic-roundtrip", account));
-        assert!(store.save("sk-or-v1-synthetic-roundtrip-2", account), "replaces");
+        assert!(
+            store.save("sk-or-v1-synthetic-roundtrip-2", account),
+            "replaces"
+        );
         assert!(store.has(account));
-        assert_eq!(store.keys(&[account, "OPENAI_API_KEY"]), HashMap::from([(account.to_string(), "sk-or-v1-synthetic-roundtrip-2".to_string())]));
+        assert_eq!(
+            store.keys(&[account, "OPENAI_API_KEY"]),
+            HashMap::from([(
+                account.to_string(),
+                "sk-or-v1-synthetic-roundtrip-2".to_string()
+            )])
+        );
         assert!(store.delete(account));
         assert!(!store.has(account));
     }

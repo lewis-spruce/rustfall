@@ -44,18 +44,43 @@ pub mod ev {
 }
 
 pub const CLIENT_TO_BRAIN: [&str; 15] = [
-    ev::SESSION_CREATE, ev::INPUT_TEXT_APPEND, ev::INPUT_AUDIO_END, ev::COMMAND_RESULTS, ev::INPUT_NACK,
-    ev::TASK_ACTIVATE, ev::TASK_DISMISS, ev::TASK_FINISH, ev::CONFIRM_REPLY, ev::CLIENT_STATE, ev::FRAME_META,
-    ev::LIVE_START, ev::LIVE_STOP, ev::AX_RESULT, ev::AX_ELEMENTS,
+    ev::SESSION_CREATE,
+    ev::INPUT_TEXT_APPEND,
+    ev::INPUT_AUDIO_END,
+    ev::COMMAND_RESULTS,
+    ev::INPUT_NACK,
+    ev::TASK_ACTIVATE,
+    ev::TASK_DISMISS,
+    ev::TASK_FINISH,
+    ev::CONFIRM_REPLY,
+    ev::CLIENT_STATE,
+    ev::FRAME_META,
+    ev::LIVE_START,
+    ev::LIVE_STOP,
+    ev::AX_RESULT,
+    ev::AX_ELEMENTS,
 ];
 pub const BRAIN_TO_CLIENT: [&str; 15] = [
-    ev::SESSION_CREATED, ev::LABEL_UPDATED, ev::COMMANDS, ev::SAFETY_STARTED, ev::SAFETY_FINISHED,
-    ev::CONFIRM_REQUEST, ev::INK_DRAW, ev::SAY, ev::TASK_UPDATED, ev::CLOCK_REPORT, ev::ERROR, ev::LIVE_STATE,
-    ev::LIVE_TRANSCRIPT, ev::LIVE_ACTIVITY, ev::AX_QUERY,
+    ev::SESSION_CREATED,
+    ev::LABEL_UPDATED,
+    ev::COMMANDS,
+    ev::SAFETY_STARTED,
+    ev::SAFETY_FINISHED,
+    ev::CONFIRM_REQUEST,
+    ev::INK_DRAW,
+    ev::SAY,
+    ev::TASK_UPDATED,
+    ev::CLOCK_REPORT,
+    ev::ERROR,
+    ev::LIVE_STATE,
+    ev::LIVE_TRANSCRIPT,
+    ev::LIVE_ACTIVITY,
+    ev::AX_QUERY,
 ];
 
-/// Capabilities this skeleton implements. `live` and `voice.out` come later.
-pub const CAPABILITIES: [&str; 2] = ["ax.query", "ax.elements"];
+/// Capabilities a client may advertise: `ax.elements` needs a bound target,
+/// `live` and `voice.out` a UI that plays the agent's voice.
+pub const CAPABILITIES: [&str; 4] = ["ax.query", "ax.elements", "live", "voice.out"];
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -67,6 +92,8 @@ pub enum Mode {
     Background,
     /// Post real input; needs explicit drive consent.
     Drive,
+    /// Explain, point and draw; never act (no input, no accessibility action, no open).
+    Guide,
 }
 
 impl Mode {
@@ -75,6 +102,7 @@ impl Mode {
             Mode::DryRun => "dry-run",
             Mode::Background => "background",
             Mode::Drive => "drive",
+            Mode::Guide => "guide",
         }
     }
     pub fn parse(s: &str) -> Option<Mode> {
@@ -82,6 +110,7 @@ impl Mode {
             "dry-run" => Some(Mode::DryRun),
             "background" => Some(Mode::Background),
             "drive" => Some(Mode::Drive),
+            "guide" => Some(Mode::Guide),
             _ => None,
         }
     }
@@ -123,6 +152,18 @@ pub struct SessionCreate {
     pub capabilities: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drive_consent: Option<bool>,
+    /// "screen" (full screen) or "app" (Private mode).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture: Option<String>,
+    /// Some(false) when the user turned confirmations off; omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirmations: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct LiveStart {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -235,6 +276,9 @@ pub struct AxResult {
     pub query_id: String,
     pub app: Option<String>,
     pub elements: Vec<AxElement>,
+    /// The target's on-screen windows, `[x, y, w, h]` in frame pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows: Option<Vec<[i64; 4]>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<[u32; 2]>,
 }
@@ -291,6 +335,11 @@ pub struct WireCommand {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Commands {
     pub cmds: Vec<WireCommand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<String>,
+    /// The frame every command without its own `frame_seq` was planned on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_seq: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -327,7 +376,50 @@ pub struct TaskUpdated {
     pub title: String,
 }
 
-/// A decoded brain event. Events this skeleton does not act on stay `Other`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct InkDraw {
+    /// circle, rect, arrow, line, text or clear.
+    pub shape: String,
+    /// Frame pixels of the latest frame: x, y, w, h, r, text, ...
+    pub params: Value,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub ttl_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct LiveState {
+    pub on: bool,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub fps: Option<f64>,
+    #[serde(default)]
+    pub audio_rate: Option<u32>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct LiveTranscript {
+    /// user or agent.
+    pub role: String,
+    pub text: String,
+    #[serde(default)]
+    pub r#final: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct LiveActivity {
+    /// user or agent.
+    pub who: String,
+    pub active: bool,
+    #[serde(default)]
+    pub interrupted: Option<bool>,
+}
+
+/// A decoded brain event. Events this client does not act on stay `Other`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BrainEvent {
     SessionCreated(SessionCreated),
@@ -338,6 +430,10 @@ pub enum BrainEvent {
     Error(ErrorEvent),
     AxQuery(AxQuery),
     TaskUpdated(TaskUpdated),
+    Ink(InkDraw),
+    LiveState(LiveState),
+    LiveTranscript(LiveTranscript),
+    LiveActivity(LiveActivity),
     Other(String),
 }
 
@@ -345,7 +441,8 @@ impl BrainEvent {
     pub fn parse(text: &str) -> Result<BrainEvent, String> {
         let env: Envelope = serde_json::from_str(text).map_err(|e| format!("bad envelope: {e}"))?;
         fn data<T: serde::de::DeserializeOwned>(env: &Envelope) -> Result<T, String> {
-            serde_json::from_value(env.data.clone()).map_err(|e| format!("bad {} data: {e}", env.kind))
+            serde_json::from_value(env.data.clone())
+                .map_err(|e| format!("bad {} data: {e}", env.kind))
         }
         Ok(match env.kind.as_str() {
             ev::SESSION_CREATED => BrainEvent::SessionCreated(data(&env)?),
@@ -356,6 +453,10 @@ impl BrainEvent {
             ev::ERROR => BrainEvent::Error(data(&env)?),
             ev::AX_QUERY => BrainEvent::AxQuery(data(&env)?),
             ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
+            ev::INK_DRAW => BrainEvent::Ink(data(&env)?),
+            ev::LIVE_STATE => BrainEvent::LiveState(data(&env)?),
+            ev::LIVE_TRANSCRIPT => BrainEvent::LiveTranscript(data(&env)?),
+            ev::LIVE_ACTIVITY => BrainEvent::LiveActivity(data(&env)?),
             other if BRAIN_TO_CLIENT.contains(&other) => BrainEvent::Other(other.to_string()),
             other => return Err(format!("unknown event {other}")),
         })
@@ -363,7 +464,13 @@ impl BrainEvent {
 }
 
 /// One client envelope as JSON text.
-pub fn encode(kind: &str, session: Option<&str>, ts: f64, id: u64, data: &impl Serialize) -> String {
+pub fn encode(
+    kind: &str,
+    session: Option<&str>,
+    ts: f64,
+    id: u64,
+    data: &impl Serialize,
+) -> String {
     let env = Envelope {
         kind: kind.to_string(),
         id: Some(format!("evt_{id:016x}")),
@@ -382,6 +489,7 @@ mod tests {
     fn modes_use_wire_names() {
         assert_eq!(serde_json::to_string(&Mode::DryRun).unwrap(), "\"dry-run\"");
         assert_eq!(Mode::parse("drive"), Some(Mode::Drive));
+        assert_eq!(Mode::parse("guide"), Some(Mode::Guide));
         assert_eq!(Mode::default(), Mode::DryRun);
     }
 
