@@ -25,9 +25,9 @@ serde_json.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "=0.6.5"
 block2 = "=0.6.2"
-objc2-foundation = "=0.3.2"
-objc2-core-foundation = "=0.3.2"
-objc2-core-graphics = "=0.3.2"
-objc2-app-kit = "=0.3.2"
-objc2-web-kit = "=0.3.2"
-objc2-av-foundation = "=0.3.2"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSString", "NSArray", "NSData", "NSDictionary", "NSObject", "NSGeometry", "NSValue", "NSNotification", "NSTimer", "NSBundle", "NSURL", "NSKeyValueCoding", "NSDate", "block2"] }
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFBase", "CFCGTypes"] }
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "CGBase", "CGDirectDisplay", "CGGeometry"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication", "NSWorkspace", "NSEvent", "NSScreen", "NSWindow", "NSView", "NSPanel", "NSColor", "NSBezierPath", "NSFont", "NSImage", "NSAppearance", "NSAccessibility", "NSAccessibilityProtocols", "NSButton", "NSControl", "NSTextField", "NSMenu", "NSMenuItem", "NSPasteboard", "NSPopover", "NSStatusBar", "NSStatusItem", "NSViewController", "NSStatusBarButton", "NSCell", "objc2-core-foundation", "objc2-core-graphics", "block2"] }
+objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std", "WKWebView", "WKWebViewConfiguration", "WKUserContentController", "WKScriptMessage", "WKScriptMessageHandler", "WKNavigation", "objc2-app-kit", "block2", "objc2-core-foundation"] }
+objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
