@@ -10,7 +10,7 @@
 //! inspect X Y W H     say "short spoken reply"                done "summary"
 //! task add "..." | task activate ID | task done ID | note "..."
 //! point "Click the Apply button"   (hand one mouse step to the pointer lane)
-//! open "Safari" | open "Downloads"  (the client resolves the name)
+//! open "Safari" | open "Downloads" | open "lichess.org"  (the client resolves the name)
 //! press #N | click #N  type #N "text"  focus #N   (element N of the AX table)
 //! point X Y ["label"] | point #N ["label"]        (Guide: show, never act)
 //! circle X Y R    arrow X1 Y1 X2 Y2    highlight X Y W H    clear   (ink)
@@ -740,7 +740,7 @@ pub fn parse_line(line: &str, opts: LineOpts) -> Option<Parsed> {
             return cx.bad(format!("point needs one short instruction (1-{MAX_POINT_CHARS} printable chars)"));
         }
         if verb == "open" && !(!text.trim().is_empty() && char_len(&text) <= MAX_OPEN_CHARS && is_printable(&text)) {
-            return cx.bad(format!("open needs an app or folder name (1-{MAX_OPEN_CHARS} printable chars)"));
+            return cx.bad(format!("open needs an app, folder or web address (1-{MAX_OPEN_CHARS} printable chars)"));
         }
         return cx.ok(&verb, Args::Text { text });
     }

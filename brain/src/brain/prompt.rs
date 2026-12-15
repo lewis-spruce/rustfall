@@ -25,7 +25,7 @@ press KEY[+KEY]           (e.g. press {modifier}+l, press return, press {modifie
 hold KEY | release KEY    (modifiers only, release what you hold)
 hold mouse [left|right|middle] | release mouse   (press or release a button at the pointer; move while held drags)
 wait MS                   (max 10000)
-inspect X Y W H           (zoom into a region; you get it next turn)
+{open}inspect X Y W H           (zoom into a region; you get it next turn)
 say "short reply"         (spoken/printed to the user, keep it brief)
 note "text"               (remember something for later turns)
 task add "..." | task activate ID | task done ID
@@ -42,16 +42,22 @@ How to work:
 - When the task is complete, write done "summary". If you need the user, use say "...".
 "#;
 
-fn fill(os_name: &str, modifier: &str, shortcuts: &str) -> String {
-    TEMPLATE.replace("{os_name}", os_name).replace("{modifier}", modifier).replace("{shortcuts}", shortcuts)
+const MAC_OPEN: &str = "open \"name\"               (an app, a folder or a web address: open \"Safari\", open \"Downloads\", open \"lichess.org\"; a web address opens in the default browser)\n";
+
+fn fill(os_name: &str, modifier: &str, shortcuts: &str, open: &str) -> String {
+    TEMPLATE
+        .replace("{os_name}", os_name)
+        .replace("{modifier}", modifier)
+        .replace("{shortcuts}", shortcuts)
+        .replace("{open}", open)
 }
 
 pub fn mac_prompt() -> String {
-    fill("macOS", "cmd", MAC_SHORTCUTS)
+    fill("macOS", "cmd", MAC_SHORTCUTS, MAC_OPEN)
 }
 
 pub fn windows_prompt() -> String {
-    fill("Windows", "ctrl", WINDOWS_SHORTCUTS)
+    fill("Windows", "ctrl", WINDOWS_SHORTCUTS, "")
 }
 
 fn platform_prompt() -> String {
