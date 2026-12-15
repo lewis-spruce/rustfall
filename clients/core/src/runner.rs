@@ -30,23 +30,14 @@ pub struct Args {
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
-    let mut a = Args {
-        brain: DEFAULT_BRAIN_URL.into(),
-        text: None,
-        mode: Mode::DryRun,
-        private: None,
-        fake: false,
-        seconds: 30,
-    };
+    let mut a = Args { brain: DEFAULT_BRAIN_URL.into(), text: None, mode: Mode::DryRun, private: None, fake: false, seconds: 30 };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         let mut value = || it.next().cloned().ok_or(format!("{flag} needs a value"));
         match flag.as_str() {
             "--brain" => a.brain = value()?,
             "--text" => a.text = Some(value()?),
-            "--mode" => {
-                a.mode = Mode::parse(&value()?).ok_or("mode is dry-run, background or guide")?
-            }
+            "--mode" => a.mode = Mode::parse(&value()?).ok_or("mode is dry-run, background or guide")?,
             "--private" => a.private = Some(value()?),
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
             "--fake" => a.fake = true,
@@ -55,21 +46,16 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         }
     }
     if a.mode == Mode::Drive {
-        return Err(
-            "drive mode needs the app's consent flow, which this headless client does not have"
-                .into(),
-        );
+        return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
     }
     Ok(a)
 }
 
-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N]";
+pub const USAGE: &str =
+    "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N]";
 
 /// The fake app instance `--private` binds to in fake runs.
-pub const FAKE_TARGET: TargetBinding = TargetBinding {
-    pid: 4242,
-    start_time: 1,
-};
+pub const FAKE_TARGET: TargetBinding = TargetBinding { pid: 4242, start_time: 1 };
 
 /// The backends and the capture scope one run uses: the scope names a real
 /// display and, in Private mode, the app instance the client resolved.
@@ -85,11 +71,7 @@ pub fn fake_setup(a: &Args) -> Setup {
     let backends = fakes::backends(target).0;
     let display = backends.capture.displays().first().map_or(1, |d| d.id);
     let scope = match &a.private {
-        Some(name) => CaptureScope::Private {
-            display,
-            binding: FAKE_TARGET,
-            name: name.clone(),
-        },
+        Some(name) => CaptureScope::Private { display, binding: FAKE_TARGET, name: name.clone() },
         None => CaptureScope::FullScreen { display },
     };
     Setup { backends, scope }
@@ -181,31 +163,13 @@ pub fn run(client_name: &str, a: &Args, setup: Setup) -> Result<Vec<String>, Str
     let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
     let mut c = Client::new(cfg, t, setup.backends);
     let created = c.start(Duration::from_secs(5))?;
-    let mut out = vec![format!(
-        "session {} with {}",
-        created.session, created.brain
-    )];
+    let mut out = vec![format!("session {} with {}", created.session, created.brain)];
     // Without a request there is no task to wait for: one frame, then done.
-    let until = Instant::now()
-        + if a.text.is_some() {
-            Duration::from_secs(a.seconds)
-        } else {
-            Duration::ZERO
-        };
-    let d = Drive {
-        text: a.text.clone(),
-        frame_interval: Duration::from_secs(1),
-        until,
-        end_on_task: true,
-    };
+    let until = Instant::now() + if a.text.is_some() { Duration::from_secs(a.seconds) } else { Duration::ZERO };
+    let d = Drive { text: a.text.clone(), frame_interval: Duration::from_secs(1), until, end_on_task: true };
     let ended = drive(&mut c, &d, |_| Ok(true))? || a.text.is_none();
     for r in &c.results {
-        out.push(format!(
-            "{} ok={} {}",
-            r.cmd_id,
-            r.ok,
-            r.error.clone().unwrap_or_default()
-        ));
+        out.push(format!("{} ok={} {}", r.cmd_id, r.ok, r.error.clone().unwrap_or_default()));
     }
     out.extend(c.said.iter().map(|s| format!("say: {s}")));
     if !ended {
@@ -225,42 +189,23 @@ mod tests {
     #[test]
     fn dry_run_is_the_default_and_drive_is_refused() {
         let a = parse_args(&s(&["--fake", "--text", "hi"])).unwrap();
-        assert_eq!(
-            (a.mode, a.fake, a.brain.as_str()),
-            (Mode::DryRun, true, DEFAULT_BRAIN_URL)
-        );
+        assert_eq!((a.mode, a.fake, a.brain.as_str()), (Mode::DryRun, true, DEFAULT_BRAIN_URL));
         assert!(parse_args(&s(&["--mode", "drive"])).is_err());
         assert!(parse_args(&s(&["--mode"])).is_err());
         assert!(parse_args(&s(&["--bogus"])).is_err());
         assert_eq!(
-            parse_args(&s(&["--mode", "background", "--private", "FixtureApp"]))
-                .unwrap()
-                .private
-                .as_deref(),
+            parse_args(&s(&["--mode", "background", "--private", "FixtureApp"])).unwrap().private.as_deref(),
             Some("FixtureApp")
         );
-        assert_eq!(
-            parse_args(&s(&["--mode", "guide"])).unwrap().mode,
-            Mode::Guide
-        );
+        assert_eq!(parse_args(&s(&["--mode", "guide"])).unwrap().mode, Mode::Guide);
     }
 
     #[test]
     fn fake_setup_binds_private_mode_to_the_fake_target_on_a_real_display() {
         let a = parse_args(&s(&["--fake", "--private", "FixtureApp"])).unwrap();
         let setup = fake_setup(&a);
-        assert_eq!(
-            setup.scope,
-            CaptureScope::Private {
-                display: 1,
-                binding: FAKE_TARGET,
-                name: "FixtureApp".into()
-            }
-        );
+        assert_eq!(setup.scope, CaptureScope::Private { display: 1, binding: FAKE_TARGET, name: "FixtureApp".into() });
         let a = parse_args(&s(&["--fake"])).unwrap();
-        assert_eq!(
-            fake_setup(&a).scope,
-            CaptureScope::FullScreen { display: 1 }
-        );
+        assert_eq!(fake_setup(&a).scope, CaptureScope::FullScreen { display: 1 });
     }
 }

@@ -49,11 +49,7 @@ pub type FrameStream = Pin<Box<dyn Stream<Item = Frame> + Send>>;
 
 /// The BidiGenerateContent WebSocket URL for a Gemini REST base URL.
 pub fn build_ws_url(base_url: &str) -> String {
-    let base = if base_url.is_empty() {
-        DEFAULT_BASE_URL
-    } else {
-        base_url
-    };
+    let base = if base_url.is_empty() { DEFAULT_BASE_URL } else { base_url };
     let (scheme, rest) = base.split_once("://").unwrap_or(("", base));
     let (netloc, path) = match rest.find('/') {
         Some(i) => (&rest[..i], &rest[i..]),
@@ -63,34 +59,16 @@ pub fn build_ws_url(base_url: &str) -> String {
     if (scheme == "ws" || scheme == "wss") && path.contains("BidiGenerateContent") {
         return base.to_string();
     }
-    let ws = if scheme == "http" || scheme == "ws" {
-        "ws"
-    } else {
-        "wss"
-    };
-    let host = if netloc.is_empty() {
-        "generativelanguage.googleapis.com"
-    } else {
-        netloc
-    };
-    let version = path
-        .split('/')
-        .find(|s| !s.is_empty())
-        .filter(|s| s.starts_with('v'))
-        .unwrap_or("v1beta");
-    format!(
-        "{ws}://{host}/ws/google.ai.generativelanguage.{version}.GenerativeService.BidiGenerateContent"
-    )
+    let ws = if scheme == "http" || scheme == "ws" { "ws" } else { "wss" };
+    let host = if netloc.is_empty() { "generativelanguage.googleapis.com" } else { netloc };
+    let version = path.split('/').find(|s| !s.is_empty()).filter(|s| s.starts_with('v')).unwrap_or("v1beta");
+    format!("{ws}://{host}/ws/google.ai.generativelanguage.{version}.GenerativeService.BidiGenerateContent")
 }
 
 fn decode_ws_message(raw: &str) -> Result<Map<String, Value>> {
-    match serde_json::from_str::<Value>(raw)
-        .map_err(|e| Error::new("JSONDecodeError", e.to_string()))?
-    {
+    match serde_json::from_str::<Value>(raw).map_err(|e| Error::new("JSONDecodeError", e.to_string()))? {
         Value::Object(m) => Ok(m),
-        _ => Err(Error::provider(
-            "Gemini Live sent a non-object WebSocket payload",
-        )),
+        _ => Err(Error::provider("Gemini Live sent a non-object WebSocket payload")),
     }
 }
 
@@ -107,9 +85,7 @@ fn truthy(v: Option<&Value>) -> bool {
 
 /// `msg.get(a) or msg.get(b)` for camelCase / snake_case fields.
 fn either<'a>(m: &'a Map<String, Value>, a: &str, b: &str) -> Option<&'a Value> {
-    m.get(a)
-        .filter(|v| truthy(Some(v)))
-        .or_else(|| m.get(b).filter(|v| truthy(Some(v))))
+    m.get(a).filter(|v| truthy(Some(v))).or_else(|| m.get(b).filter(|v| truthy(Some(v))))
 }
 
 fn error_status(err: &Value) -> String {
@@ -191,11 +167,7 @@ pub fn build_setup_message(
     max_tokens: Option<u32>,
     resumption_handle: Option<&str>,
 ) -> Value {
-    let model_resource = if model.starts_with("models/") {
-        model.to_string()
-    } else {
-        format!("models/{model}")
-    };
+    let model_resource = if model.starts_with("models/") { model.to_string() } else { format!("models/{model}") };
     let mut gen_cfg = json!({"responseModalities": cfg.response_modalities});
     if let Some(n) = max_tokens.filter(|n| *n > 0) {
         gen_cfg["maxOutputTokens"] = json!(n);
@@ -372,17 +344,9 @@ enum Got {
 
 impl GeminiLiveSession {
     pub fn new(o: SessionOpts) -> Arc<Self> {
-        let base = if o.base_url.is_empty() {
-            DEFAULT_BASE_URL.to_string()
-        } else {
-            o.base_url
-        };
+        let base = if o.base_url.is_empty() { DEFAULT_BASE_URL.to_string() } else { o.base_url };
         Arc::new(GeminiLiveSession {
-            model: o
-                .model
-                .strip_prefix("models/")
-                .unwrap_or(&o.model)
-                .to_string(),
+            model: o.model.strip_prefix("models/").unwrap_or(&o.model).to_string(),
             key: o.api_key,
             base_url: base.trim_end_matches('/').to_string(),
             config: o.config,
@@ -411,10 +375,7 @@ impl GeminiLiveSession {
     pub async fn connect(&self, timing: Option<&TimingCell>) -> Result<()> {
         self.closed.store(false, Ordering::SeqCst);
         let url = build_ws_url(&self.base_url);
-        let pair = self
-            .connector
-            .connect(&url, &[("x-goog-api-key".into(), self.key.clone())], None)
-            .await?;
+        let pair = self.connector.connect(&url, &[("x-goog-api-key".into(), self.key.clone())], None).await?;
         *self.tx.lock().await = Some(pair.tx);
         *self.rx.lock().await = Some(pair.rx);
         self.connected.store(true, Ordering::SeqCst);
@@ -440,9 +401,7 @@ impl GeminiLiveSession {
             let remaining = (deadline - self.now()).max(0.1);
             let raw = {
                 let mut guard = self.rx.lock().await;
-                let rx = guard
-                    .as_mut()
-                    .ok_or_else(|| Error::provider("Gemini Live WebSocket is not connected"))?;
+                let rx = guard.as_mut().ok_or_else(|| Error::provider("Gemini Live WebSocket is not connected"))?;
                 tokio::time::timeout(Duration::from_secs_f64(remaining), rx.recv())
                     .await
                     .map_err(|_| Error::new("TimeoutError", "Gemini Live setup timed out"))??
@@ -454,10 +413,7 @@ impl GeminiLiveSession {
             let msg = decode_ws_message(&raw)?;
             self.handle_control_fields(&msg);
             if let Some(err) = msg.get("error") {
-                return Err(Error::provider(format!(
-                    "Gemini Live setup error: {}",
-                    error_status(err)
-                )));
+                return Err(Error::provider(format!("Gemini Live setup error: {}", error_status(err))));
             }
             if msg.contains_key("setupComplete") || msg.contains_key("setup_complete") {
                 return Ok(());
@@ -488,9 +444,7 @@ impl GeminiLiveSession {
         }
         {
             let st = self.state.lock().unwrap();
-            if st.reconnect_count >= self.config.max_reconnects
-                || st.valid_handle(self.now()).is_none()
-            {
+            if st.reconnect_count >= self.config.max_reconnects || st.valid_handle(self.now()).is_none() {
                 return Ok(false);
             }
         }
@@ -527,9 +481,7 @@ impl GeminiLiveSession {
         }
         {
             let mut guard = self.tx.lock().await;
-            let tx = guard
-                .as_mut()
-                .ok_or_else(|| Error::provider("Gemini Live WebSocket is not connected"))?;
+            let tx = guard.as_mut().ok_or_else(|| Error::provider("Gemini Live WebSocket is not connected"))?;
             tx.send(payload.to_string()).await?;
         }
         *self.last_send_at.lock().unwrap() = Some(self.now());
@@ -538,8 +490,7 @@ impl GeminiLiveSession {
 
     /// Answer `toolCall.functionCalls` (each: id, name, response).
     pub async fn send_tool_response(&self, responses: Vec<Value>) -> Result<()> {
-        self.send_json(&json!({"toolResponse": {"functionResponses": responses}}))
-            .await
+        self.send_json(&json!({"toolResponse": {"functionResponses": responses}})).await
     }
 
     /// Next server message for an always-on session (no turn boundaries).
@@ -556,9 +507,7 @@ impl GeminiLiveSession {
             }
             let got = {
                 let mut guard = self.rx.lock().await;
-                let rx = guard
-                    .as_mut()
-                    .ok_or_else(|| Error::provider("Gemini Live WebSocket is not connected"))?;
+                let rx = guard.as_mut().ok_or_else(|| Error::provider("Gemini Live WebSocket is not connected"))?;
                 rx.recv().await?
             };
             match got {
@@ -568,13 +517,8 @@ impl GeminiLiveSession {
                     return Ok(msg);
                 }
                 WsRecv::Closed(code) => {
-                    let can = !self.closed.load(Ordering::SeqCst)
-                        && self
-                            .state
-                            .lock()
-                            .unwrap()
-                            .valid_handle(self.now())
-                            .is_some();
+                    let can =
+                        !self.closed.load(Ordering::SeqCst) && self.state.lock().unwrap().valid_handle(self.now()).is_some();
                     if can && self.rotate().await {
                         continue;
                     }
@@ -597,8 +541,7 @@ impl GeminiLiveSession {
 
     /// Flush cached server audio at the end of an utterance or a mic pause.
     pub async fn send_audio_end(&self) -> Result<()> {
-        self.send_json(&json!({"realtimeInput": {"audioStreamEnd": true}}))
-            .await
+        self.send_json(&json!({"realtimeInput": {"audioStreamEnd": true}})).await
     }
 
     /// Send a JPEG frame within the 1 fps cap. False when dropped for the
@@ -620,10 +563,7 @@ impl GeminiLiveSession {
         }
         *self.last_frame_at.lock().unwrap() = Some(now);
         self.state.lock().unwrap().frames_sent += 1;
-        self.send_json(
-            &json!({"realtimeInput": {"video": {"mimeType": frame.mime(), "data": frame.b64()}}}),
-        )
-        .await?;
+        self.send_json(&json!({"realtimeInput": {"video": {"mimeType": frame.mime(), "data": frame.b64()}}})).await?;
         Ok(true)
     }
 
@@ -631,16 +571,11 @@ impl GeminiLiveSession {
         if text.is_empty() {
             return Ok(());
         }
-        self.send_json(&json!({"realtimeInput": {"text": text}}))
-            .await
+        self.send_json(&json!({"realtimeInput": {"text": text}})).await
     }
 
     /// Structured conversation turns via `clientContent`.
-    pub async fn send_client_content(
-        &self,
-        messages: &[Message],
-        turn_complete: bool,
-    ) -> Result<()> {
+    pub async fn send_client_content(&self, messages: &[Message], turn_complete: bool) -> Result<()> {
         let turns: Vec<Value> = messages
             .iter()
             .filter(|m| m.role != Role::System)
@@ -649,8 +584,7 @@ impl GeminiLiveSession {
         if turns.is_empty() && !turn_complete {
             return Ok(());
         }
-        self.send_json(&json!({"clientContent": {"turns": turns, "turnComplete": turn_complete}}))
-            .await
+        self.send_json(&json!({"clientContent": {"turns": turns, "turnComplete": turn_complete}})).await
     }
 
     /// Barge-in: stop yielding the active turn and interrupt generation.
@@ -677,9 +611,7 @@ impl GeminiLiveSession {
     fn handle_control_fields(&self, msg: &Map<String, Value>) {
         let now = self.now();
         let mut st = self.state.lock().unwrap();
-        if let Some(Value::Object(update)) =
-            either(msg, "sessionResumptionUpdate", "session_resumption_update")
-        {
+        if let Some(Value::Object(update)) = either(msg, "sessionResumptionUpdate", "session_resumption_update") {
             st.resumable = truthy(update.get("resumable"));
             if let Some(h) = either(update, "newHandle", "new_handle").and_then(Value::as_str) {
                 st.resumption_handle = Some(h.to_string());
@@ -692,9 +624,7 @@ impl GeminiLiveSession {
                 st.go_away_time_left = Some(value_str(tl));
             }
         }
-        if let Some(Value::Object(tc)) =
-            either(msg, "toolCallCancellation", "tool_call_cancellation")
-        {
+        if let Some(Value::Object(tc)) = either(msg, "toolCallCancellation", "tool_call_cancellation") {
             if let Some(Value::Array(ids)) = tc.get("ids") {
                 st.cancelled_tool_ids.extend(ids.iter().map(value_str));
             }
@@ -819,10 +749,7 @@ impl GeminiLiveSession {
 }
 
 fn closed_error(code: Option<u16>) -> Error {
-    Error::provider(format!(
-        "Gemini Live WebSocket closed (code={})",
-        code.unwrap_or(1006)
-    ))
+    Error::provider(format!("Gemini Live WebSocket closed (code={})", code.unwrap_or(1006)))
 }
 
 /// Extra inputs for one Live turn.
@@ -875,16 +802,8 @@ impl Drop for TurnGuard {
 
 impl GeminiLiveProvider {
     pub fn new(model: &str, key: Option<String>, base_url: &str) -> Self {
-        let model = if model.is_empty() {
-            DEFAULT_MODEL
-        } else {
-            model
-        };
-        let base = if base_url.is_empty() {
-            DEFAULT_BASE_URL
-        } else {
-            base_url
-        };
+        let model = if model.is_empty() { DEFAULT_MODEL } else { model };
+        let base = if base_url.is_empty() { DEFAULT_BASE_URL } else { base_url };
         GeminiLiveProvider {
             model: model.strip_prefix("models/").unwrap_or(model).to_string(),
             key,
@@ -915,15 +834,8 @@ impl GeminiLiveProvider {
         tools: &[ToolSpec],
         max_tokens: Option<u32>,
     ) -> Result<Arc<GeminiLiveSession>> {
-        let key = self
-            .key
-            .clone()
-            .ok_or_else(|| Error::provider("no Gemini API key (set GEMINI_API_KEY)"))?;
-        let state = if self.persist_resumption {
-            self.state.clone()
-        } else {
-            SharedState::default()
-        };
+        let key = self.key.clone().ok_or_else(|| Error::provider("no Gemini API key (set GEMINI_API_KEY)"))?;
+        let state = if self.persist_resumption { self.state.clone() } else { SharedState::default() };
         Ok(GeminiLiveSession::new(SessionOpts {
             model: self.model.clone(),
             api_key: key,
@@ -950,12 +862,8 @@ impl GeminiLiveProvider {
     /// One Live turn: frames (<= 1 fps), messages and optional mic audio in,
     /// text deltas out as soon as they arrive.
     pub fn stream_live(&self, req: StreamRequest, input: LiveTurnInput) -> TextStream {
-        let system: Vec<&str> = req
-            .messages
-            .iter()
-            .filter(|m| m.role == Role::System && !m.content.is_empty())
-            .map(|m| m.content.as_str())
-            .collect();
+        let system: Vec<&str> =
+            req.messages.iter().filter(|m| m.role == Role::System && !m.content.is_empty()).map(|m| m.content.as_str()).collect();
         let session = self.open_session(&system.join("\n\n"), &req.tools, Some(req.max_tokens));
         let timing = self.timing.clone();
         let active = self.active.clone();
@@ -1032,9 +940,5 @@ impl Provider for GeminiLiveProvider {
 }
 
 pub fn create(model: &str, config: &Config) -> Result<GeminiLiveProvider> {
-    Ok(GeminiLiveProvider::new(
-        model,
-        config.api_key("gemini"),
-        &config.base_url("gemini")?,
-    ))
+    Ok(GeminiLiveProvider::new(model, config.api_key("gemini"), &config.base_url("gemini")?))
 }

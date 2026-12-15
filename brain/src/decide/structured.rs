@@ -271,13 +271,15 @@ mod tests {
 
     #[test]
     fn answers_keeps_a_valid_answer() {
-        let a = answers(&[q()], &json!([{"name": "done", "type": "predicate", "probability": 0.25}]), "fixture", Instant::now()).unwrap();
+        let a = answers(&[q()], &json!([{"name": "done", "type": "predicate", "probability": 0.25}]), "fixture", Instant::now())
+            .unwrap();
         assert_eq!(a[0].probability, Some(0.25));
     }
 
     #[test]
     fn fenced_reply_is_read() {
-        let a = decide("```json\n{\"answers\": [{\"name\": \"done\", \"type\": \"predicate\", \"probability\": 0.9}]}\n```").unwrap();
+        let a =
+            decide("```json\n{\"answers\": [{\"name\": \"done\", \"type\": \"predicate\", \"probability\": 0.9}]}\n```").unwrap();
         assert_eq!(a[0].probability, Some(0.9));
     }
 }

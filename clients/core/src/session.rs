@@ -61,8 +61,7 @@ impl ClientConfig {
     }
 
     pub fn interrupts(&self) -> bool {
-        self.interrupt_on_input
-            .unwrap_or(!matches!(self.mode, Mode::Background | Mode::Guide))
+        self.interrupt_on_input.unwrap_or(!matches!(self.mode, Mode::Background | Mode::Guide))
     }
 }
 
@@ -209,14 +208,7 @@ impl<T: Transport> Client<T> {
             modes,
             mode: self.cfg.mode,
             input_backend,
-            capture: Some(
-                if target_app.is_some() {
-                    "app"
-                } else {
-                    "screen"
-                }
-                .into(),
-            ),
+            capture: Some(if target_app.is_some() { "app" } else { "screen" }.into()),
             target_app,
             capabilities,
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
@@ -239,12 +231,7 @@ impl<T: Transport> Client<T> {
     /// One chunk of microphone audio: PCM16 24 kHz mono, little endian.
     pub fn send_audio(&mut self, pcm: &[u8]) -> Result<(), String> {
         self.audio_seq = self.audio_seq.wrapping_add(1);
-        self.t.send_binary(media::encode(
-            MediaKind::AudioIn,
-            self.now(),
-            self.audio_seq,
-            pcm,
-        ))
+        self.t.send_binary(media::encode(MediaKind::AudioIn, self.now(), self.audio_seq, pcm))
     }
 
     /// Push to talk released.
@@ -275,11 +262,7 @@ impl<T: Transport> Client<T> {
             return Ok(false);
         }
         let display = self.cfg.scope.display();
-        let bounds = self
-            .b
-            .capture
-            .display_bounds(display)
-            .ok_or("unknown display")?;
+        let bounds = self.b.capture.display_bounds(display).ok_or("unknown display")?;
         let windows = self.b.capture.windows();
         let plan = match privacy::plan_capture(&self.cfg.scope, bounds, &windows) {
             Ok(p) => p,
@@ -290,10 +273,7 @@ impl<T: Transport> Client<T> {
         };
         let frame = self.b.capture.grab(display, &plan)?;
         if !self.guard.allow(frame.owner, self.b.probe.as_ref()) {
-            let why = format!(
-                "capture stopped: {}",
-                self.guard.tripped().unwrap_or("guard")
-            );
+            let why = format!("capture stopped: {}", self.guard.tripped().unwrap_or("guard"));
             self.note(why);
             return Ok(false);
         }
@@ -301,24 +281,13 @@ impl<T: Transport> Client<T> {
             Change::Unknown => None,
             Change::Changed(r) => Some(r.to_vec()),
             // A heartbeat: same picture, nothing to re-check.
-            Change::Unchanged
-                if self
-                    .last_sent
-                    .is_none_or(|t| t.elapsed() >= self.cfg.heartbeat) =>
-            {
-                Some(Vec::new())
-            }
+            Change::Unchanged if self.last_sent.is_none_or(|t| t.elapsed() >= self.cfg.heartbeat) => Some(Vec::new()),
             Change::Unchanged => return Ok(false),
         };
         self.seq += 1;
         let seq = self.seq;
         let size = [frame.width, frame.height];
-        self.t.send_binary(media::encode(
-            MediaKind::ScreenFrame,
-            self.now(),
-            seq,
-            &frame.jpeg,
-        ))?;
+        self.t.send_binary(media::encode(MediaKind::ScreenFrame, self.now(), seq, &frame.jpeg))?;
         self.last_sent = Some(Instant::now());
         let private = plan.keep.is_some();
         let meta = FrameMeta {
@@ -332,13 +301,7 @@ impl<T: Transport> Client<T> {
             windows: plan.windows,
         };
         self.send(ev::FRAME_META, &meta)?;
-        self.frames.push_back((
-            seq,
-            Mapping {
-                region: plan.region,
-                frame: size,
-            },
-        ));
+        self.frames.push_back((seq, Mapping { region: plan.region, frame: size }));
         while self.frames.len() > KEEP_FRAMES {
             self.frames.pop_front();
         }
@@ -348,13 +311,7 @@ impl<T: Transport> Client<T> {
         Ok(true)
     }
 
-    fn send_table(
-        &mut self,
-        target: TargetBinding,
-        seq: u32,
-        region: [f64; 4],
-        size: [u32; 2],
-    ) -> Result<(), String> {
+    fn send_table(&mut self, target: TargetBinding, seq: u32, region: [f64; 4], size: [u32; 2]) -> Result<(), String> {
         let tree = self.b.ax.tree(target, region, size)?;
         let (rows, truncated) = privacy::element_rows(&tree, target, size);
         let elements: Vec<AxElement> = rows.iter().map(|(e, _)| e.clone()).collect();
@@ -366,14 +323,7 @@ impl<T: Transport> Client<T> {
             let table = table.clone();
             return self.send(
                 ev::AX_ELEMENTS,
-                &AxElements {
-                    table,
-                    frame_seq: seq,
-                    frame: size,
-                    elements: None,
-                    truncated: None,
-                    unchanged: Some(true),
-                },
+                &AxElements { table, frame_seq: seq, frame: size, elements: None, truncated: None, unchanged: Some(true) },
             );
         }
         self.table_serial += 1;
@@ -407,12 +357,7 @@ impl<T: Transport> Client<T> {
             self.halt(Some(scope), Vec::new())?;
         }
         let now = Instant::now();
-        let expired: Vec<String> = self
-            .confirms
-            .iter()
-            .filter(|(_, d)| *d <= now)
-            .map(|(id, _)| id.clone())
-            .collect();
+        let expired: Vec<String> = self.confirms.iter().filter(|(_, d)| *d <= now).map(|(id, _)| id.clone()).collect();
         for id in expired {
             self.note(format!("confirmation {id} timed out: denied"));
             self.reply_confirm(&id, false)?;
@@ -439,9 +384,7 @@ impl<T: Transport> Client<T> {
 
     fn media(&mut self, frame: &[u8]) {
         match media::decode(frame) {
-            Ok((MediaKind::VoiceOut, _, _, pcm)) if !self.stopped() => {
-                self.emit(UiEvent::Voice(pcm.to_vec()))
-            }
+            Ok((MediaKind::VoiceOut, _, _, pcm)) if !self.stopped() => self.emit(UiEvent::Voice(pcm.to_vec())),
             Ok(_) => {}
             Err(e) => self.note(format!("bad media frame from the brain: {e}")),
         }
@@ -462,19 +405,12 @@ impl<T: Transport> Client<T> {
                 self.emit(UiEvent::Say(s.text.clone()));
             }
             BrainEvent::Error(e) => {
-                self.log
-                    .push(format!("brain error {}: {}", e.code, e.message));
+                self.log.push(format!("brain error {}: {}", e.code, e.message));
                 self.emit(UiEvent::Error(e.clone()));
             }
             BrainEvent::Commands(c) => {
-                let cmds: Vec<WireCommand> = c
-                    .cmds
-                    .iter()
-                    .map(|w| WireCommand {
-                        frame_seq: w.frame_seq.or(c.frame_seq),
-                        ..w.clone()
-                    })
-                    .collect();
+                let cmds: Vec<WireCommand> =
+                    c.cmds.iter().map(|w| WireCommand { frame_seq: w.frame_seq.or(c.frame_seq), ..w.clone() }).collect();
                 self.run_batch(&cmds)?;
             }
             BrainEvent::ConfirmRequest(r) => self.confirm(r)?,
@@ -482,10 +418,7 @@ impl<T: Transport> Client<T> {
             BrainEvent::TaskUpdated(t) => self.emit(UiEvent::Task(t.clone())),
             BrainEvent::Ink(i) => {
                 let mapping = self.frames.back().map(|(_, m)| *m);
-                self.emit(UiEvent::Ink {
-                    ink: i.clone(),
-                    mapping,
-                });
+                self.emit(UiEvent::Ink { ink: i.clone(), mapping });
             }
             BrainEvent::LiveState(l) => {
                 self.live = l.on;
@@ -508,8 +441,7 @@ impl<T: Transport> Client<T> {
 
     fn answer_query(&mut self, q: &AxQuery) -> Result<(), String> {
         // Only the bound target's elements; without one, nothing (no other app is read).
-        let (elements, windows, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m))
-        {
+        let (elements, windows, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
             (Some(target), Some(m)) => {
                 let tree = self.b.ax.tree(target, m.region, m.frame)?;
                 let windows = self
@@ -520,56 +452,28 @@ impl<T: Transport> Client<T> {
                     .filter(|w| w.owner == target && w.on_screen)
                     .filter_map(|w| m.rect_to_frame(w.rect))
                     .collect();
-                (
-                    privacy::element_table(&tree, target, m.frame).0,
-                    Some(windows),
-                    Some(m.frame),
-                )
+                (privacy::element_table(&tree, target, m.frame).0, Some(windows), Some(m.frame))
             }
             _ => (Vec::new(), None, None),
         };
         let app = self.target_name();
-        self.send(
-            ev::AX_RESULT,
-            &AxResult {
-                query_id: q.query_id.clone(),
-                app,
-                elements,
-                windows,
-                frame,
-            },
-        )
+        self.send(ev::AX_RESULT, &AxResult { query_id: q.query_id.clone(), app, elements, windows, frame })
     }
 
     // ------------------------------------------------------------ confirmations
 
     fn confirm(&mut self, r: &ConfirmRequest) -> Result<(), String> {
         if self.stopped() {
-            return self.send(
-                ev::CONFIRM_REPLY,
-                &ConfirmReply {
-                    confirm_id: r.confirm_id.clone(),
-                    approved: false,
-                },
-            );
+            return self.send(ev::CONFIRM_REPLY, &ConfirmReply { confirm_id: r.confirm_id.clone(), approved: false });
         }
         match self.ui.confirm(r) {
             Some(approved) => {
                 self.note(format!("confirm {approved}: {}", r.summary));
-                self.send(
-                    ev::CONFIRM_REPLY,
-                    &ConfirmReply {
-                        confirm_id: r.confirm_id.clone(),
-                        approved,
-                    },
-                )
+                self.send(ev::CONFIRM_REPLY, &ConfirmReply { confirm_id: r.confirm_id.clone(), approved })
             }
             None => {
-                let wait = Duration::try_from_secs_f64(r.countdown_s.max(0.0))
-                    .unwrap_or(CONFIRM_MAX)
-                    .min(CONFIRM_MAX);
-                self.confirms
-                    .push((r.confirm_id.clone(), Instant::now() + wait));
+                let wait = Duration::try_from_secs_f64(r.countdown_s.max(0.0)).unwrap_or(CONFIRM_MAX).min(CONFIRM_MAX);
+                self.confirms.push((r.confirm_id.clone(), Instant::now() + wait));
                 Ok(())
             }
         }
@@ -583,24 +487,12 @@ impl<T: Transport> Client<T> {
         };
         self.confirms.remove(i);
         let approved = approved && !self.stopped();
-        self.send(
-            ev::CONFIRM_REPLY,
-            &ConfirmReply {
-                confirm_id: confirm_id.into(),
-                approved,
-            },
-        )
+        self.send(ev::CONFIRM_REPLY, &ConfirmReply { confirm_id: confirm_id.into(), approved })
     }
 
     fn deny_pending(&mut self) -> Result<(), String> {
         for (id, _) in std::mem::take(&mut self.confirms) {
-            self.send(
-                ev::CONFIRM_REPLY,
-                &ConfirmReply {
-                    confirm_id: id,
-                    approved: false,
-                },
-            )?;
+            self.send(ev::CONFIRM_REPLY, &ConfirmReply { confirm_id: id, approved: false })?;
         }
         Ok(())
     }
@@ -631,11 +523,8 @@ impl<T: Transport> Client<T> {
         }
         if let Some(i) = cut {
             let ids = cmds[i..].iter().map(|c| c.cmd_id.clone()).collect();
-            let scope = self.safety.take_pending().unwrap_or(if self.stopped() {
-                NackScope::Escape
-            } else {
-                NackScope::UserInput
-            });
+            let scope =
+                self.safety.take_pending().unwrap_or(if self.stopped() { NackScope::Escape } else { NackScope::UserInput });
             self.halt(Some(scope), ids)?;
         }
         self.update_busy();
@@ -658,24 +547,12 @@ impl<T: Transport> Client<T> {
             self.deny_pending()?;
         }
         let Some(scope) = scope else { return Ok(()) };
-        self.emit(UiEvent::Interrupted {
-            scope,
-            released: released.clone(),
-        });
+        self.emit(UiEvent::Interrupted { scope, released: released.clone() });
         if cmd_ids.is_empty() && scope != NackScope::Escape && released.is_empty() {
             return Ok(());
         }
-        self.log.push(format!(
-            "nack {scope:?} cmds={cmd_ids:?} released={released:?}"
-        ));
-        self.send(
-            ev::INPUT_NACK,
-            &InputNack {
-                scope,
-                cmd_ids,
-                released,
-            },
-        )
+        self.log.push(format!("nack {scope:?} cmds={cmd_ids:?} released={released:?}"));
+        self.send(ev::INPUT_NACK, &InputNack { scope, cmd_ids, released })
     }
 
     /// Let go of every held key and button now (closing, an error).
@@ -698,31 +575,15 @@ impl<T: Transport> Client<T> {
             ) => self.mapping_for(c).and_then(|m| m.to_global(x, y).ok()),
             _ => None,
         };
-        self.emit(UiEvent::Command {
-            cmd_id: c.cmd_id.clone(),
-            line: c.line.clone(),
-            at,
-        });
+        self.emit(UiEvent::Command { cmd_id: c.cmd_id.clone(), line: c.line.clone(), at });
     }
 
     fn execute(&mut self, c: &WireCommand, cancel: &Cancel) -> CommandResult {
         let outcome = self.run(c, cancel);
         let at = self.now();
         match outcome {
-            Ok(observed) => CommandResult {
-                cmd_id: c.cmd_id.clone(),
-                ok: true,
-                at,
-                error: None,
-                observed: Some(observed),
-            },
-            Err(error) => CommandResult {
-                cmd_id: c.cmd_id.clone(),
-                ok: false,
-                at,
-                error: Some(error),
-                observed: None,
-            },
+            Ok(observed) => CommandResult { cmd_id: c.cmd_id.clone(), ok: true, at, error: None, observed: Some(observed) },
+            Err(error) => CommandResult { cmd_id: c.cmd_id.clone(), ok: false, at, error: Some(error), observed: None },
         }
     }
 
@@ -749,12 +610,7 @@ impl<T: Transport> Client<T> {
             _ => {}
         }
         let target = self.binding();
-        safety::check_mode(
-            self.cfg.mode,
-            c.mode,
-            self.cfg.drive_consent,
-            target.is_some(),
-        )?;
+        safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent, target.is_some())?;
         if line.is_show() {
             return self.run_show(c, &line);
         }
@@ -777,19 +633,12 @@ impl<T: Transport> Client<T> {
 
     /// Points and ink: the UI shows them; nothing is posted in any mode.
     fn run_show(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {
-        let mapping = self
-            .mapping_for(c)
-            .or_else(|| self.frames.back().map(|(_, m)| *m))
-            .ok_or("no_frame_mapping")?;
+        let mapping = self.mapping_for(c).or_else(|| self.frames.back().map(|(_, m)| *m)).ok_or("no_frame_mapping")?;
         let mark = match line {
             Line::PointElement { n, label } => {
                 // Read again on the latest frame; listed elements may reach past its edges.
                 let (el, _) = self.find_element(c, *n)?;
-                let m = self
-                    .frames
-                    .back()
-                    .map(|(_, m)| *m)
-                    .ok_or("no_frame_mapping")?;
+                let m = self.frames.back().map(|(_, m)| *m).ok_or("no_frame_mapping")?;
                 let (ax, ay) = m.clamp(el.x, el.y);
                 let (bx, by) = m.clamp(el.x + el.w - 1, el.y + el.h - 1);
                 let (a, b) = (m.to_global(ax, ay)?, m.to_global(bx, by)?);
@@ -815,60 +664,28 @@ impl<T: Transport> Client<T> {
             Mode::Guide => return Err(GUIDE_REFUSAL.into()),
         };
         let kind = self.b.open.open(name, self.binding(), how)?;
-        let via = if how == OpenHow::Resolve {
-            "dry-run"
-        } else {
-            "workspace"
-        };
+        let via = if how == OpenHow::Resolve { "dry-run" } else { "workspace" };
         Ok(json!({ "via": via, "open": kind.as_str() }))
     }
 
     /// Element `n` of the table the command names, read again now: it must
     /// still be there with the same role, name and frame. Returns the element
     /// as it is now and the handle listed with it.
-    fn find_element(
-        &mut self,
-        c: &WireCommand,
-        n: u32,
-    ) -> Result<(AxElement, Option<ElementHandle>), String> {
+    fn find_element(&mut self, c: &WireCommand, n: u32) -> Result<(AxElement, Option<ElementHandle>), String> {
         let target = self.binding().ok_or("no_target_app")?;
-        let r = c
-            .element
-            .as_ref()
-            .ok_or("bad_command: element line without a table")?;
+        let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
         if n != r.n {
             return Err("bad_command: element id differs from the table reference".into());
         }
-        let (_, table) = self
-            .tables
-            .iter()
-            .find(|(t, _)| *t == r.table)
-            .ok_or("stale_target")?;
-        let (el, handle) = table
-            .iter()
-            .find(|(e, _)| e.n == Some(n))
-            .cloned()
-            .ok_or("stale_target")?;
-        let m = self
-            .frames
-            .back()
-            .map(|(_, m)| *m)
-            .ok_or("no_frame_mapping")?;
+        let (_, table) = self.tables.iter().find(|(t, _)| *t == r.table).ok_or("stale_target")?;
+        let (el, handle) = table.iter().find(|(e, _)| e.n == Some(n)).cloned().ok_or("stale_target")?;
+        let m = self.frames.back().map(|(_, m)| *m).ok_or("no_frame_mapping")?;
         let tree = self.b.ax.tree(target, m.region, m.frame)?;
         let (now, _) = privacy::element_table(&tree, target, m.frame);
         let same = |e: &AxElement| {
             e.role == el.role
-                && (
-                    e.title.as_ref(),
-                    e.label.as_ref(),
-                    e.placeholder.as_ref(),
-                    e.id.as_ref(),
-                ) == (
-                    el.title.as_ref(),
-                    el.label.as_ref(),
-                    el.placeholder.as_ref(),
-                    el.id.as_ref(),
-                )
+                && (e.title.as_ref(), e.label.as_ref(), e.placeholder.as_ref(), e.id.as_ref())
+                    == (el.title.as_ref(), el.label.as_ref(), el.placeholder.as_ref(), el.id.as_ref())
                 && (e.x - el.x).abs() <= 1
                 && (e.y - el.y).abs() <= 1
                 && (e.w - el.w).abs() <= 1
@@ -878,12 +695,7 @@ impl<T: Transport> Client<T> {
         Ok((current, handle))
     }
 
-    fn run_element(
-        &mut self,
-        c: &WireCommand,
-        line: &Line,
-        cancel: &Cancel,
-    ) -> Result<Value, String> {
+    fn run_element(&mut self, c: &WireCommand, line: &Line, cancel: &Cancel) -> Result<Value, String> {
         let target = self.binding().ok_or("no_target_app")?;
         let (n, action) = match line {
             Line::PressElement { n } => (*n, AxAction::Press),
@@ -895,17 +707,14 @@ impl<T: Transport> Client<T> {
         if current.enabled == Some(false) && action != AxAction::Focus {
             return Err("element_disabled".into());
         }
-        let read_back =
-            json!({ "role": current.role, "title": current.title, "label": current.label });
+        let read_back = json!({ "role": current.role, "title": current.title, "label": current.label });
         if self.cfg.mode == Mode::DryRun {
             let verb = match action {
                 AxAction::Press => "press",
                 AxAction::Focus => "focus",
                 AxAction::Insert(_) => "insert",
             };
-            return Ok(
-                json!({ "via": "dry-run", "planned": [format!("ax {verb} #{n}")], "element": read_back }),
-            );
+            return Ok(json!({ "via": "dry-run", "planned": [format!("ax {verb} #{n}")], "element": read_back }));
         }
         let handle = handle.ok_or("stale_target")?;
         cancel.check()?;
@@ -926,12 +735,7 @@ impl<T: Transport> Client<T> {
 
     /// `client.state` with the pointer and held keys. `frontmost` is the
     /// frontmost app instance; only the target's name is ever sent.
-    pub fn send_state(
-        &mut self,
-        held: Vec<String>,
-        pointer: Point,
-        frontmost: Option<TargetBinding>,
-    ) -> Result<(), String> {
+    pub fn send_state(&mut self, held: Vec<String>, pointer: Point, frontmost: Option<TargetBinding>) -> Result<(), String> {
         let state = ClientState {
             held,
             frontmost_app: privacy::frontmost_for_wire(frontmost, &self.cfg.scope),

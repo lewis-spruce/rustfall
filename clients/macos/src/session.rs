@@ -24,9 +24,7 @@ use std::time::{Duration, Instant};
 
 use rustfall_client_core::backend::Backends;
 use rustfall_client_core::privacy::CaptureScope;
-use rustfall_client_core::protocol::{
-    CommandResult, ConfirmRequest, DEFAULT_BRAIN_URL, Mode, NackScope,
-};
+use rustfall_client_core::protocol::{CommandResult, ConfirmRequest, DEFAULT_BRAIN_URL, Mode, NackScope};
 use rustfall_client_core::runner::{self, Drive};
 use rustfall_client_core::safety::{Safety, UserEvent};
 use rustfall_client_core::session::{Client, ClientConfig};
@@ -140,10 +138,7 @@ impl SessionHandle {
         let _ = self.tx.send(SessionCommand::SendText(text.into()));
     }
     pub fn confirm(&self, confirm_id: &str, approved: bool) {
-        let _ = self.tx.send(SessionCommand::Confirm {
-            confirm_id: confirm_id.into(),
-            approved,
-        });
+        let _ = self.tx.send(SessionCommand::Confirm { confirm_id: confirm_id.into(), approved });
     }
     pub fn start_live(&self, provider: Option<String>) {
         let _ = self.tx.send(SessionCommand::StartLive(provider));
@@ -243,13 +238,8 @@ impl Ui for ChannelUi {
             }
             UiEvent::Result(r) => SessionEvent::Result(r),
             UiEvent::Note(n) => SessionEvent::Note(n),
-            UiEvent::Error(e) => {
-                SessionEvent::Note(format!("brain error {}: {}", e.code, e.message))
-            }
-            UiEvent::Interrupted {
-                scope: NackScope::Escape,
-                released,
-            } => SessionEvent::Stopped { released },
+            UiEvent::Error(e) => SessionEvent::Note(format!("brain error {}: {}", e.code, e.message)),
+            UiEvent::Interrupted { scope: NackScope::Escape, released } => SessionEvent::Stopped { released },
             UiEvent::Interrupted { .. } => SessionEvent::Paused,
             UiEvent::Voice(pcm) => {
                 if let Some(v) = &mut self.voice {
@@ -275,12 +265,7 @@ impl Ui for ChannelUi {
 
 /// Start a session on a new thread. `connect` opens the transport and
 /// `build` the backends, both on that thread.
-pub fn start<T, C, B>(
-    client_name: &str,
-    opts: SessionOptions,
-    connect: C,
-    build: B,
-) -> SessionHandle
+pub fn start<T, C, B>(client_name: &str, opts: SessionOptions, connect: C, build: B) -> SessionHandle
 where
     T: Transport + 'static,
     C: FnOnce(&str) -> Result<T, String> + Send + 'static,
@@ -333,12 +318,7 @@ where
             let _ = etx.send(SessionEvent::Ended);
         })
         .expect("spawn the session thread");
-    SessionHandle {
-        tx,
-        safety,
-        events,
-        thread: Some(thread),
-    }
+    SessionHandle { tx, safety, events, thread: Some(thread) }
 }
 
 #[cfg(target_os = "macos")]
@@ -363,15 +343,13 @@ fn voice() -> Option<Box<dyn VoiceOut>> {
 
 /// Feed the tap's events to `safety` on their own thread until the tap stops.
 fn forward(taps: Receiver<ObservedInput>, mut takeover: Takeover, safety: Safety) {
-    let spawned = std::thread::Builder::new()
-        .name("rustfall-takeover".into())
-        .spawn(move || {
-            for o in taps {
-                if let Some(e) = takeover.feed(&o, safety.busy()) {
-                    safety.observe(e);
-                }
+    let spawned = std::thread::Builder::new().name("rustfall-takeover".into()).spawn(move || {
+        for o in taps {
+            if let Some(e) = takeover.feed(&o, safety.busy()) {
+                safety.observe(e);
             }
-        });
+        }
+    });
     if let Err(e) = spawned {
         eprintln!("takeover thread: {e}");
     }
@@ -406,9 +384,7 @@ where
         return Err("Drive requires Input Monitoring".into());
     }
     if opts.listen && taps.is_none() {
-        emit(SessionEvent::Note(
-            "Input Monitoring is not granted: Esc-to-stop and takeover detection are off".into(),
-        ));
+        emit(SessionEvent::Note("Input Monitoring is not granted: Esc-to-stop and takeover detection are off".into()));
     }
     let backends = build()?;
     let t = connect(&opts.brain_url)?;
@@ -418,14 +394,8 @@ where
     cfg.drive_consent = opts.drive_consent;
     cfg.confirmations = opts.confirmations;
     cfg.interrupt_on_input = opts.interrupt_on_input;
-    let ui = ChannelUi {
-        out: out.clone(),
-        confirms: opts.ui_confirms,
-        voice: if opts.speak_live { voice() } else { None },
-    };
-    let mut c = Client::new(cfg, t, backends)
-        .with_safety(safety.clone())
-        .with_ui(Box::new(ui));
+    let ui = ChannelUi { out: out.clone(), confirms: opts.ui_confirms, voice: if opts.speak_live { voice() } else { None } };
+    let mut c = Client::new(cfg, t, backends).with_safety(safety.clone()).with_ui(Box::new(ui));
     // Kept until the session ends: dropping it stops the tap and the forwarder.
     let _tap = tap;
     if let Some(taps) = taps {
@@ -433,10 +403,7 @@ where
         forward(taps, takeover, safety.clone());
     }
     let created = c.start(Duration::from_secs(5))?;
-    emit(SessionEvent::Started {
-        session: created.session,
-        brain: created.brain,
-    });
+    emit(SessionEvent::Started { session: created.session, brain: created.brain });
 
     let d = Drive {
         text: opts.text.clone(),
@@ -448,10 +415,7 @@ where
         loop {
             match rx.try_recv() {
                 Ok(SessionCommand::SendText(t)) => c.send_text(&t)?,
-                Ok(SessionCommand::Confirm {
-                    confirm_id,
-                    approved,
-                }) => c.reply_confirm(&confirm_id, approved)?,
+                Ok(SessionCommand::Confirm { confirm_id, approved }) => c.reply_confirm(&confirm_id, approved)?,
                 Ok(SessionCommand::StartLive(p)) => c.start_live(p)?,
                 Ok(SessionCommand::StopLive) => c.stop_live()?,
                 Ok(SessionCommand::Audio(chunk)) => c.send_audio(&chunk)?,

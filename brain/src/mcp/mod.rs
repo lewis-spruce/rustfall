@@ -22,8 +22,7 @@ use crate::error::{Error, Result};
 use crate::server::Session;
 
 /// The nine tools, with the input and output schemas MCP clients see.
-pub static TOOLS: LazyLock<Value> =
-    LazyLock::new(|| serde_json::from_str(include_str!("tools.json")).expect("tools.json"));
+pub static TOOLS: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("tools.json")).expect("tools.json"));
 
 /// Protocol versions this server speaks, newest first.
 pub const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -94,10 +93,7 @@ fn bad(m: &str) -> Error {
 }
 
 fn want_str(args: &Map<String, Value>, k: &str) -> Result<String> {
-    args.get(k)
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| bad(&format!("{k}: Input should be a valid string")))
+    args.get(k).and_then(Value::as_str).map(str::to_string).ok_or_else(|| bad(&format!("{k}: Input should be a valid string")))
 }
 
 fn want_opt_str(args: &Map<String, Value>, k: &str) -> Result<Value> {
@@ -171,10 +167,8 @@ impl Server {
             "rustfall_observe" => {
                 let mut data = obj(b.call("observe", Map::new()).await?);
                 let jpeg = data.remove("jpeg").and_then(|j| j.as_str().map(str::to_string)).unwrap_or_default();
-                let content = [
-                    text(py_dumps(&Value::Object(data))),
-                    json!({"type": "image", "data": jpeg, "mimeType": "image/jpeg"}),
-                ];
+                let content =
+                    [text(py_dumps(&Value::Object(data))), json!({"type": "image", "data": jpeg, "mimeType": "image/jpeg"})];
                 json!({"content": content, "isError": false})
             }
             "rustfall_run_task" => {
@@ -185,11 +179,7 @@ impl Server {
                 dict_result(b.call("run_task", obj(args)).await?)
             }
             "rustfall_task_status" => {
-                let id = a
-                    .get("id")
-                    .filter(|i| i.is_i64())
-                    .cloned()
-                    .ok_or_else(|| bad("id: Input should be a valid integer"))?;
+                let id = a.get("id").filter(|i| i.is_i64()).cloned().ok_or_else(|| bad("id: Input should be a valid integer"))?;
                 dict_result(b.call("task_status", obj(json!({"id": id}))).await?)
             }
             "rustfall_tasks" => list_result(b.call("tasks", Map::new()).await?),
@@ -201,9 +191,7 @@ impl Server {
             }
             "rustfall_decide" => list_result(b.call("decide", obj(json!({"questions": want_questions(a)?}))).await?),
             "rustfall_stop" => dict_result(b.call("stop", Map::new()).await?),
-            "rustfall_set_mode" => {
-                dict_result(b.call("set_mode", obj(json!({"mode": want_mode(a.get("mode"), false)?}))).await?)
-            }
+            "rustfall_set_mode" => dict_result(b.call("set_mode", obj(json!({"mode": want_mode(a.get("mode"), false)?}))).await?),
             _ => return Err(bad(&format!("Unknown tool: {name}"))),
         })
     }

@@ -16,10 +16,7 @@ pub struct ProcessIdentity {
 impl ProcessIdentity {
     /// The core's binding: the start time as microseconds since the epoch.
     pub fn binding(&self) -> TargetBinding {
-        TargetBinding {
-            pid: self.pid as u32,
-            start_time: start_micros(self.start_sec, self.start_usec),
-        }
+        TargetBinding { pid: self.pid as u32, start_time: start_micros(self.start_sec, self.start_usec) }
     }
 
     /// Frames and reads are allowed only while the bound process is the one
@@ -43,21 +40,11 @@ pub fn identity(pid: i32) -> Option<ProcessIdentity> {
     unsafe {
         let mut info: libc::proc_bsdinfo = std::mem::zeroed();
         let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-        let n = libc::proc_pidinfo(
-            pid,
-            libc::PROC_PIDTBSDINFO,
-            0,
-            (&mut info as *mut libc::proc_bsdinfo).cast(),
-            size,
-        );
+        let n = libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size);
         if n != size || info.pbi_pid != pid as u32 {
             return None;
         }
-        Some(ProcessIdentity {
-            pid,
-            start_sec: info.pbi_start_tvsec as i64,
-            start_usec: info.pbi_start_tvusec as i64,
-        })
+        Some(ProcessIdentity { pid, start_sec: info.pbi_start_tvsec as i64, start_usec: info.pbi_start_tvusec as i64 })
     }
 }
 
@@ -87,26 +74,12 @@ mod tests {
 
     #[test]
     fn rebinding_needs_the_same_start_time() {
-        let bound = ProcessIdentity {
-            pid: 4242,
-            start_sec: 1_700_000_000,
-            start_usec: 5,
-        };
+        let bound = ProcessIdentity { pid: 4242, start_sec: 1_700_000_000, start_usec: 5 };
         assert!(ProcessIdentity::still_bound(&bound, Some(&bound)));
         assert!(!ProcessIdentity::still_bound(&bound, None));
-        let reused = ProcessIdentity {
-            pid: 4242,
-            start_sec: 1_700_000_900,
-            start_usec: 1,
-        };
+        let reused = ProcessIdentity { pid: 4242, start_sec: 1_700_000_900, start_usec: 1 };
         assert!(!ProcessIdentity::still_bound(&bound, Some(&reused)));
-        assert_eq!(
-            bound.binding(),
-            TargetBinding {
-                pid: 4242,
-                start_time: 1_700_000_000_000_005
-            }
-        );
+        assert_eq!(bound.binding(), TargetBinding { pid: 4242, start_time: 1_700_000_000_000_005 });
     }
 
     #[cfg(target_os = "macos")]

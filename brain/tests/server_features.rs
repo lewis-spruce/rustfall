@@ -88,8 +88,7 @@ fn element_command_reaches_the_client_with_its_table() {
 fn element_command_cannot_bypass_confirmation() {
     for approved in [false, true] {
         run(async {
-            let (mut ws, s) =
-                target_client("background", Some("FixtureApp"), "local", Factories::default(), None).await;
+            let (mut ws, s) = target_client("background", Some("FixtureApp"), "local", Factories::default(), None).await;
             ws.send("ax.elements", payload(&[field(), search(), send_btn()])).await;
             wait_table(&s).await;
             let work = act(&s, &["press #3"]);
@@ -136,8 +135,7 @@ fn tables_only_from_a_target_app_client() {
 fn planner_gets_the_table_and_acts_by_id() {
     run(async {
         let planner = fake(&["type #1 \"Jev\"\npress #2\ndone \"searched\"\n"]);
-        let (mut ws, s) =
-            target_client("background", Some("FixtureApp"), "fake", with_provider(planner.clone()), None).await;
+        let (mut ws, s) = target_client("background", Some("FixtureApp"), "fake", with_provider(planner.clone()), None).await;
         ws.send("ax.elements", payload(&[field(), search(), result_label()])).await;
         wait_table(&s).await;
         ws.send("input.text.append", json!({"text": "search for Jev"})).await;
@@ -158,8 +156,7 @@ fn planner_gets_the_table_and_acts_by_id() {
 fn stale_element_result_replans_on_a_newer_frame() {
     run(async {
         let planner = fake(&["press #2\n", "done \"new\""]);
-        let (mut ws, s) =
-            target_client("background", Some("FixtureApp"), "fake", with_provider(planner.clone()), None).await;
+        let (mut ws, s) = target_client("background", Some("FixtureApp"), "fake", with_provider(planner.clone()), None).await;
         ws.send("ax.elements", payload(&[field(), search()])).await;
         wait_table(&s).await;
         ws.send("input.text.append", json!({"text": "press search"})).await;
@@ -276,12 +273,7 @@ fn again_repeats_the_last_scroll_and_click_uses_the_pointer() {
         let c = ws.command().await;
         assert_eq!(c["line"], "open \"Nonexistent\"");
         ws.ack(&c, false, Some("open_not_found")).await;
-        assert!(
-            ws.until("error", json!({"code": "instant"})).await["message"]
-                .as_str()
-                .unwrap()
-                .contains("no app or folder")
-        );
+        assert!(ws.until("error", json!({"code": "instant"})).await["message"].as_str().unwrap().contains("no app or folder"));
     });
 }
 
@@ -327,8 +319,7 @@ fn where_do_i_search_points_at_the_search_field() {
             "say \"Type your search in the box at the top.\"\npoint 30 20 \"Search here\"\nclick 30 20\n",
             "say \"Then press the Search button.\"\npoint #2\n",
         ]);
-        let (mut ws, s) =
-            target_client("guide", Some("FixtureApp"), "fake", with_provider(planner.clone()), None).await;
+        let (mut ws, s) = target_client("guide", Some("FixtureApp"), "fake", with_provider(planner.clone()), None).await;
         ws.send("ax.elements", payload(&[field(), search(), send_btn(), result_label()])).await;
         wait_table(&s).await;
         ws.send("input.text.append", json!({"text": "where do I search"})).await;
@@ -383,8 +374,7 @@ fn instant_commands_are_refused_in_guide() {
 fn guide_refuses_open_lines_from_act() {
     run(async {
         let (_ws, s) = target_client("guide", Some("FixtureApp"), "local", Factories::default(), None).await;
-        let out =
-            lines(s.call("act", &args(json!({"lines": ["open \"Safari\"", "scroll 10 10 0 40"]}))).await.unwrap());
+        let out = lines(s.call("act", &args(json!({"lines": ["open \"Safari\"", "scroll 10 10 0 40"]}))).await.unwrap());
         // The batch stops at the first refusal.
         assert_eq!(out, ["open \"Safari\" (refused: guide mode never acts)"]);
         assert!(s.acted().is_empty());
@@ -425,9 +415,7 @@ fn guide_needs_the_client_to_offer_it() {
 #[test]
 fn scripted_planner_may_guide() {
     let s = Session::new(config("fake", "local", "fake:search"), None);
-    assert!(
-        s.scripted_ok("guide") && s.scripted_ok("dry-run") && !s.scripted_ok("drive") && !s.scripted_ok("background")
-    );
+    assert!(s.scripted_ok("guide") && s.scripted_ok("dry-run") && !s.scripted_ok("drive") && !s.scripted_ok("background"));
 }
 
 // ---------------------------------------------------------------- privacy

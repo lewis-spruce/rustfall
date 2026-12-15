@@ -35,9 +35,7 @@ pub fn form_encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
             b' ' => out.push('+'),
             _ => out.push_str(&format!("%{b:02X}")),
         }
@@ -48,11 +46,7 @@ pub fn form_encode(s: &str) -> String {
 impl OpenAIRealtime {
     pub fn new(model: &str, key: Option<String>, base_url: &str) -> Self {
         OpenAIRealtime {
-            model: if model.is_empty() {
-                DEFAULT_MODEL.into()
-            } else {
-                model.into()
-            },
+            model: if model.is_empty() { DEFAULT_MODEL.into() } else { model.into() },
             key,
             base_url: base_url.trim_end_matches('/').into(),
             timing: timing_cell(),
@@ -65,11 +59,7 @@ impl OpenAIRealtime {
     }
 
     pub fn url(&self) -> String {
-        format!(
-            "{}/realtime?model={}",
-            ws_scheme(&self.base_url),
-            form_encode(&self.model)
-        )
+        format!("{}/realtime?model={}", ws_scheme(&self.base_url), form_encode(&self.model))
     }
 
     /// One turn; `audio` is a finite stream of PCM chunks for an utterance.
@@ -181,10 +171,6 @@ impl Provider for OpenAIRealtime {
 
 pub fn create(model: &str, config: &Config) -> Result<OpenAIRealtime> {
     let base = config.base_url("openai")?;
-    let base = if base.is_empty() {
-        DEFAULT_BASE_URL.to_string()
-    } else {
-        base
-    };
+    let base = if base.is_empty() { DEFAULT_BASE_URL.to_string() } else { base };
     Ok(OpenAIRealtime::new(model, config.api_key("openai"), &base))
 }

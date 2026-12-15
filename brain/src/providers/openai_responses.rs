@@ -76,7 +76,9 @@ impl Provider for OpenAIResponses {
             body["tools"] = Value::Array(
                 req.tools
                     .iter()
-                    .map(|t| json!({"type": "function", "name": t.name, "description": t.description, "parameters": t.parameters}))
+                    .map(
+                        |t| json!({"type": "function", "name": t.name, "description": t.description, "parameters": t.parameters}),
+                    )
                     .collect(),
             );
         }

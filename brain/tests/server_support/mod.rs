@@ -89,10 +89,7 @@ pub struct Client {
     pub seen: Vec<Value>,
 }
 
-pub async fn connect(
-    hub: &Arc<Hub>,
-    request: tokio_tungstenite::tungstenite::handshake::client::Request,
-) -> Result<Ws, String> {
+pub async fn connect(hub: &Arc<Hub>, request: tokio_tungstenite::tungstenite::handshake::client::Request) -> Result<Ws, String> {
     let (a, b) = tokio::io::duplex(1 << 22);
     tokio::spawn(hub.clone().websocket(b));
     tokio_tungstenite::client_async(request, a).await.map(|(ws, _)| ws).map_err(|e| e.to_string())
@@ -118,9 +115,7 @@ impl Client {
 
     /// The next brain frame (validated), or panic after 3 s.
     pub async fn next(&mut self) -> Value {
-        let msg = tokio::time::timeout(Duration::from_secs(3), self.ws.next())
-            .await
-            .expect("timed out waiting for the brain");
+        let msg = tokio::time::timeout(Duration::from_secs(3), self.ws.next()).await.expect("timed out waiting for the brain");
         let msg = msg.expect("socket closed").expect("socket error");
         let Message::Text(t) = msg else { panic!("unexpected frame {msg:?}") };
         let event: Value = serde_json::from_str(t.as_str()).unwrap();
@@ -203,11 +198,7 @@ pub fn run<F: std::future::Future>(f: F) -> F::Output {
 
 /// A unique empty directory under the system temp dir.
 pub fn temp_dir(name: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!(
-        "ff-{name}-{}-{}",
-        std::process::id(),
-        rustfall_brain::telemetry::random_hex(8)
-    ));
+    let d = std::env::temp_dir().join(format!("ff-{name}-{}-{}", std::process::id(), rustfall_brain::telemetry::random_hex(8)));
     std::fs::create_dir_all(&d).unwrap();
     d
 }

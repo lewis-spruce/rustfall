@@ -6,6 +6,7 @@ mod common_safety;
 use std::sync::Arc;
 
 use common_safety::{cmd, mode, tmp_dir};
+use image::{Rgb, RgbImage};
 use rustfall_brain::capture::gate::{ChangeGate, downscale, encode_jpeg, fit_size};
 use rustfall_brain::capture::ring::{FrameRing, FrameSource};
 use rustfall_brain::clock::SessionClock;
@@ -16,7 +17,6 @@ use rustfall_brain::safety::killswitch::KillSwitch;
 use rustfall_brain::tasks::TaskStore;
 use rustfall_brain::telemetry::{Telemetry, read_run};
 use rustfall_brain::types::Frame;
-use image::{Rgb, RgbImage};
 use serde_json::json;
 
 fn risk(v: i64) -> Arc<FakeDecider> {

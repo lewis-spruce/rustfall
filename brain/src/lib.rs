@@ -6,8 +6,8 @@
 //! (macOS screen capture and input), telemetry (JSONL run logs), cli.
 
 pub mod act;
-pub mod bench_live;
 pub mod audio;
+pub mod bench_live;
 pub mod brain;
 pub mod capture;
 pub mod cli;

@@ -173,10 +173,9 @@ fn run_brain(w: u32, h: u32, scripts: Vec<String>) -> (Arc<FakeProvider>, RunRes
 
 #[test]
 fn brain_executes_grid_lines_in_frame_pixels() {
-    for (w, h, line, expected) in [
-        (872, 576, "click 414 384 left", "click 361 221 left"),
-        (1280, 831, "click 809 786 left", "click 1035 653 left"),
-    ] {
+    for (w, h, line, expected) in
+        [(872, 576, "click 414 384 left", "click 361 221 left"), (1280, 831, "click 809 786 left", "click 1035 653 left")]
+    {
         let (provider, result) = run_brain(w, h, vec![format!("{line}\n"), "done \"ok\"\n".into()]);
         assert_eq!(result.timings[0].command, expected);
         let calls = provider.calls();

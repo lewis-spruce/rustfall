@@ -16,10 +16,7 @@ pub fn fit_size(width: u32, height: u32, max_edge: u32) -> (u32, u32) {
         return (width, height);
     }
     let s = max_edge as f64 / long_edge as f64;
-    (
-        (crate::pyfmt::py_round_int(width as f64 * s) as u32).max(1),
-        (crate::pyfmt::py_round_int(height as f64 * s) as u32).max(1),
-    )
+    ((crate::pyfmt::py_round_int(width as f64 * s) as u32).max(1), (crate::pyfmt::py_round_int(height as f64 * s) as u32).max(1))
 }
 
 pub fn downscale(img: &RgbImage, max_edge: u32) -> RgbImage {

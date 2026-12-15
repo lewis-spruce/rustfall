@@ -76,14 +76,7 @@ pub fn quote_arg(text: &str) -> String {
 
 pub fn format_say(text: &str) -> String {
     let cleaned = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    format!(
-        "say {}",
-        quote_arg(if cleaned.is_empty() {
-            "action noted"
-        } else {
-            &cleaned
-        })
-    )
+    format!("say {}", quote_arg(if cleaned.is_empty() { "action noted" } else { &cleaned }))
 }
 
 /// Python `repr()` of a JSON value, for messages.
@@ -124,20 +117,12 @@ pub fn denormalize_value(value: &Value, size: i64) -> std::result::Result<i64, S
     }
 }
 
-pub fn denormalize_point(
-    x: f64,
-    y: f64,
-    width: i64,
-    height: i64,
-) -> std::result::Result<(i64, i64), String> {
+pub fn denormalize_point(x: f64, y: f64, width: i64, height: i64) -> std::result::Result<(i64, i64), String> {
     Ok((denormalize_coord(x, width)?, denormalize_coord(y, height)?))
 }
 
 /// Map a 0-999 scroll magnitude into positive screenshot pixels.
-pub fn denormalize_magnitude(
-    magnitude: &Value,
-    axis_size: i64,
-) -> std::result::Result<i64, String> {
+pub fn denormalize_magnitude(magnitude: &Value, axis_size: i64) -> std::result::Result<i64, String> {
     if axis_size <= 0 {
         return Err(format!("axis dimension must be positive, got {axis_size}"));
     }
@@ -161,17 +146,9 @@ pub fn normalize_gemini_key(raw: &str) -> Option<String> {
         // X11 / Playwright `Delete` is forward delete; macOS Backspace is `BackSpace`.
         return Some("forwarddelete".into());
     }
-    let token = KEY_ALIASES
-        .iter()
-        .find(|(a, _)| *a == token)
-        .map(|(_, v)| v.to_string())
-        .unwrap_or(token);
+    let token = KEY_ALIASES.iter().find(|(a, _)| *a == token).map(|(_, v)| v.to_string()).unwrap_or(token);
     let key = normalize_key(&token)?;
-    Some(if cfg!(windows) && key == "delete" {
-        "backspace".into()
-    } else {
-        key
-    })
+    Some(if cfg!(windows) && key == "delete" { "backspace".into() } else { key })
 }
 
 fn extract_xy(args: &Map<String, Value>, w: i64, h: i64, xk: &str, yk: &str) -> Option<(i64, i64)> {
@@ -184,21 +161,14 @@ fn unsupported_say(name: &str, args: &Map<String, Value>, detail: &str) -> Strin
     if !detail.is_empty() {
         bits.push(detail.to_string());
     }
-    if let Some(intent) = args
-        .get("intent")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(intent) = args.get("intent").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
         bits.push(format!("intent: {intent}"));
     }
     format_say(&bits.join("; "))
 }
 
 fn key_arg(data: &Map<String, Value>) -> Option<String> {
-    data.get("key")
-        .and_then(Value::as_str)
-        .and_then(normalize_gemini_key)
+    data.get("key").and_then(Value::as_str).and_then(normalize_gemini_key)
 }
 
 /// Convert one Gemini Computer Use function call into rustfall command lines.
@@ -217,30 +187,19 @@ pub fn action_to_lines(
     let bad_xy = || vec![unsupported_say(&action, data, "missing or invalid x/y")];
 
     if let Some(Value::Object(safety)) = data.get("safety_decision") {
-        let decision = safety
-            .get("decision")
-            .map(value_str)
-            .unwrap_or_default()
-            .trim()
-            .to_lowercase();
+        let decision = safety.get("decision").map(value_str).unwrap_or_default().trim().to_lowercase();
         let explanation = match safety.get("explanation") {
             None | Some(Value::Null) => String::new(),
             Some(v) => value_str(v).trim().to_string(),
         };
         let with = |head: String| {
-            if explanation.is_empty() {
-                head
-            } else {
-                format!("{head}: {explanation}")
-            }
+            if explanation.is_empty() { head } else { format!("{head}: {explanation}") }
         };
         if decision == "blocked" {
             return vec![format_say(&with(format!("Blocked action {action}")))];
         }
         if decision == "require_confirmation" && require_confirmation_blocks {
-            return vec![format_say(&with(format!(
-                "Confirmation required for {action}"
-            )))];
+            return vec![format_say(&with(format!("Confirmation required for {action}")))];
         }
     }
 
@@ -260,46 +219,27 @@ pub fn action_to_lines(
             let end = xy("end_x", "end_y").or_else(|| xy("destination_x", "destination_y"));
             return match (start, end) {
                 (Some(s), Some(e)) => vec![format!("drag {} {} {} {}", s.0, s.1, e.0, e.1)],
-                _ => vec![unsupported_say(
-                    &action,
-                    data,
-                    "missing or invalid drag coordinates",
-                )],
+                _ => vec![unsupported_say(&action, data, "missing or invalid drag coordinates")],
             };
         }
         "scroll" | "scroll_at" | "scroll_document" => {
             let centre = (width * 500 / GRID_SIZE, height * 500 / GRID_SIZE);
             let centre = denormalize_point(500.0, 500.0, width, height).unwrap_or(centre);
-            let pt = if action == "scroll_document"
-                && !data.contains_key("x")
-                && !data.contains_key("y")
-            {
+            let pt = if action == "scroll_document" && !data.contains_key("x") && !data.contains_key("y") {
                 centre
             } else {
                 xy("x", "y").unwrap_or(centre)
             };
-            let direction = data
-                .get("direction")
-                .map(value_str)
-                .unwrap_or_else(|| "down".into())
-                .trim()
-                .to_lowercase();
+            let direction = data.get("direction").map(value_str).unwrap_or_else(|| "down".into()).trim().to_lowercase();
             let default_mag = json!(DEFAULT_SCROLL_MAGNITUDE);
-            let raw_mag = data
-                .get("magnitude_in_pixels")
-                .or_else(|| data.get("magnitude"))
-                .unwrap_or(&default_mag);
+            let raw_mag = data.get("magnitude_in_pixels").or_else(|| data.get("magnitude")).unwrap_or(&default_mag);
             let d = match direction.as_str() {
                 "down" => denormalize_magnitude(raw_mag, height).map(|m| (0, m)),
                 "up" => denormalize_magnitude(raw_mag, height).map(|m| (0, -m)),
                 "right" => denormalize_magnitude(raw_mag, width).map(|m| (m, 0)),
                 "left" => denormalize_magnitude(raw_mag, width).map(|m| (-m, 0)),
                 _ => {
-                    return vec![unsupported_say(
-                        &action,
-                        data,
-                        &format!("unknown scroll direction {}", py_repr(&direction)),
-                    )];
+                    return vec![unsupported_say(&action, data, &format!("unknown scroll direction {}", py_repr(&direction)))];
                 }
             };
             return match d {
@@ -316,27 +256,13 @@ pub fn action_to_lines(
                 }
             }
             if truthy(data.get("clear_before_typing")) {
-                lines.push(
-                    if cfg!(windows) {
-                        "press ctrl+a"
-                    } else {
-                        "press cmd+a"
-                    }
-                    .into(),
-                );
+                lines.push(if cfg!(windows) { "press ctrl+a" } else { "press cmd+a" }.into());
                 lines.push("press delete".into());
             }
-            if let Some(text) = data
-                .get("text")
-                .and_then(Value::as_str)
-                .filter(|t| !t.is_empty())
-            {
+            if let Some(text) = data.get("text").and_then(Value::as_str).filter(|t| !t.is_empty()) {
                 let chars: Vec<char> = text.chars().collect();
                 for chunk in chars.chunks(MAX_TYPE_CHARS) {
-                    lines.push(format!(
-                        "type {}",
-                        quote_arg(&chunk.iter().collect::<String>())
-                    ));
+                    lines.push(format!("type {}", quote_arg(&chunk.iter().collect::<String>())));
                 }
             }
             if truthy(data.get("press_enter")) {
@@ -349,11 +275,7 @@ pub fn action_to_lines(
         }
         "press_key" | "key_down" | "key_up" => {
             let Some(norm) = key_arg(data) else {
-                return vec![unsupported_say(
-                    &action,
-                    data,
-                    &format!("unknown key {}", repr(data.get("key"))),
-                )];
+                return vec![unsupported_say(&action, data, &format!("unknown key {}", repr(data.get("key"))))];
             };
             let verb = match action.as_str() {
                 "press_key" => "press",
@@ -365,11 +287,7 @@ pub fn action_to_lines(
         "hotkey" | "key_combination" => {
             let raw = data.get("keys");
             let parts: Vec<String> = match raw {
-                Some(Value::String(s)) => s
-                    .split('+')
-                    .filter(|p| !p.is_empty())
-                    .map(str::to_string)
-                    .collect(),
+                Some(Value::String(s)) => s.split('+').filter(|p| !p.is_empty()).map(str::to_string).collect(),
                 Some(Value::Array(a)) => a.iter().map(value_str).collect(),
                 _ => vec![],
             };
@@ -391,17 +309,9 @@ pub fn action_to_lines(
         "wait" | "wait_5_seconds" => {
             let one = json!(1);
             let five = json!(5);
-            let raw = if action == "wait_5_seconds" {
-                &five
-            } else {
-                data.get("seconds").unwrap_or(&one)
-            };
+            let raw = if action == "wait_5_seconds" { &five } else { data.get("seconds").unwrap_or(&one) };
             let Some(sec) = number(raw).filter(|f| f.is_finite()) else {
-                return vec![unsupported_say(
-                    &action,
-                    data,
-                    &format!("invalid seconds {}", repr(Some(raw))),
-                )];
+                return vec![unsupported_say(&action, data, &format!("invalid seconds {}", repr(Some(raw))))];
             };
             let ms = py_round_int(sec * 1000.0).clamp(0, MAX_WAIT_MS);
             return vec![format!("wait {ms}")];
@@ -409,12 +319,7 @@ pub fn action_to_lines(
         "mouse_down" | "mouse_up" => {
             // `hold mouse` / `release mouse`, moving first when Gemini gives a point
             // (a move while the button is held becomes a drag in the executor).
-            let mut button = data
-                .get("button")
-                .map(value_str)
-                .unwrap_or_else(|| "left".into())
-                .trim()
-                .to_lowercase();
+            let mut button = data.get("button").map(value_str).unwrap_or_else(|| "left".into()).trim().to_lowercase();
             if !["left", "right", "middle"].contains(&button.as_str()) {
                 button = "left".into();
             }
@@ -425,11 +330,7 @@ pub fn action_to_lines(
                     None => return vec![unsupported_say(&action, data, "invalid x/y")],
                 }
             }
-            lines.push(if action == "mouse_down" {
-                format!("hold mouse {button}")
-            } else {
-                "release mouse".into()
-            });
+            lines.push(if action == "mouse_down" { format!("hold mouse {button}") } else { "release mouse".into() });
             return lines;
         }
         _ => {}
@@ -454,11 +355,7 @@ pub fn action_to_lines(
         }
         _ => {}
     }
-    let name = if action.is_empty() {
-        "unknown"
-    } else {
-        action.as_str()
-    };
+    let name = if action.is_empty() { "unknown" } else { action.as_str() };
     vec![unsupported_say(name, data, &detail.join(", "))]
 }
 
@@ -494,18 +391,9 @@ impl Default for PayloadOpts {
 }
 
 /// A `streamGenerateContent` request body with the `computerUse` tool.
-pub fn build_payload(
-    messages: &[Message],
-    images: &[Frame],
-    tools: &[ToolSpec],
-    max_tokens: u32,
-    opts: &PayloadOpts,
-) -> Value {
-    let system: Vec<&str> = messages
-        .iter()
-        .filter(|m| m.role == Role::System && !m.content.is_empty())
-        .map(|m| m.content.as_str())
-        .collect();
+pub fn build_payload(messages: &[Message], images: &[Frame], tools: &[ToolSpec], max_tokens: u32, opts: &PayloadOpts) -> Value {
+    let system: Vec<&str> =
+        messages.iter().filter(|m| m.role == Role::System && !m.content.is_empty()).map(|m| m.content.as_str()).collect();
     let mut contents: Vec<Value> = messages
         .iter()
         .filter(|m| m.role != Role::System)
@@ -515,10 +403,8 @@ pub fn build_payload(
         if contents.last().is_none_or(|c| c["role"] != "user") {
             contents.push(json!({"role": "user", "parts": []}));
         }
-        let mut parts: Vec<Value> = images
-            .iter()
-            .map(|f| json!({"inlineData": {"mimeType": f.mime(), "data": f.b64()}}))
-            .collect();
+        let mut parts: Vec<Value> =
+            images.iter().map(|f| json!({"inlineData": {"mimeType": f.mime(), "data": f.b64()}})).collect();
         let last = contents.last_mut().unwrap();
         parts.extend(last["parts"].as_array().cloned().unwrap_or_default());
         last["parts"] = Value::Array(parts);
@@ -551,8 +437,7 @@ pub fn build_payload(
     if let Some(level) = opts.thinking_level.as_deref().filter(|s| !s.is_empty()) {
         gen_cfg["thinkingConfig"] = json!({"thinkingLevel": level});
     }
-    let mut payload =
-        json!({"contents": contents, "tools": request_tools, "generationConfig": gen_cfg});
+    let mut payload = json!({"contents": contents, "tools": request_tools, "generationConfig": gen_cfg});
     if !system.is_empty() {
         payload["systemInstruction"] = json!({"parts": [{"text": system.join("\n\n")}]});
     }
@@ -573,16 +458,8 @@ pub struct GeminiComputerUseProvider {
 
 impl GeminiComputerUseProvider {
     pub fn new(model: &str, key: Option<String>, base_url: &str) -> Self {
-        let model = if model.is_empty() {
-            DEFAULT_MODEL
-        } else {
-            model
-        };
-        let base = if base_url.is_empty() {
-            DEFAULT_BASE_URL
-        } else {
-            base_url
-        };
+        let model = if model.is_empty() { DEFAULT_MODEL } else { model };
+        let base = if base_url.is_empty() { DEFAULT_BASE_URL } else { base_url };
         GeminiComputerUseProvider {
             model: model.strip_prefix("models/").unwrap_or(model).to_string(),
             key,
@@ -610,10 +487,7 @@ impl Provider for GeminiComputerUseProvider {
     }
     fn stream(&self, req: StreamRequest) -> TextStream {
         let setup = (|| -> Result<_> {
-            let key = self
-                .key
-                .clone()
-                .ok_or_else(|| Error::provider("no Gemini API key (set GEMINI_API_KEY)"))?;
+            let key = self.key.clone().ok_or_else(|| Error::provider("no Gemini API key (set GEMINI_API_KEY)"))?;
             let transport = match &self.transport {
                 Some(t) => t.clone(),
                 None => default_transport()?,
@@ -624,17 +498,8 @@ impl Provider for GeminiComputerUseProvider {
             Some(f) => (f.width as i64, f.height as i64),
             None => (self.default_width as i64, self.default_height as i64),
         };
-        let url = format!(
-            "{}/models/{}:streamGenerateContent?alt=sse",
-            self.base_url, self.model
-        );
-        let payload = build_payload(
-            &req.messages,
-            &req.images,
-            &req.tools,
-            req.max_tokens,
-            &self.opts,
-        );
+        let url = format!("{}/models/{}:streamGenerateContent?alt=sse", self.base_url, self.model);
+        let payload = build_payload(&req.messages, &req.images, &req.tools, req.max_tokens, &self.opts);
         let timing = self.timing.clone();
         let confirm = self.require_confirmation_blocks;
         Box::pin(async_stream::try_stream! {
@@ -710,9 +575,5 @@ impl Provider for GeminiComputerUseProvider {
 }
 
 pub fn create(model: &str, config: &Config) -> Result<GeminiComputerUseProvider> {
-    Ok(GeminiComputerUseProvider::new(
-        model,
-        config.api_key("gemini"),
-        &config.base_url("gemini")?,
-    ))
+    Ok(GeminiComputerUseProvider::new(model, config.api_key("gemini"), &config.base_url("gemini")?))
 }

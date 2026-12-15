@@ -5,14 +5,14 @@ mod common_brain;
 use std::sync::{Arc, Mutex};
 
 use common_brain::{Opts, make};
+use futures_util::future::BoxFuture;
+use image::{Rgb, RgbImage};
 use rustfall_brain::brain::BrainConfig;
 use rustfall_brain::capture::gate::encode_jpeg;
 use rustfall_brain::capture::ring::FrameSource;
 use rustfall_brain::commands::{LineOpts, Parsed, parse_line};
 use rustfall_brain::point::{PointDispatch, PointResult, Pointer};
 use rustfall_brain::types::Frame;
-use futures_util::future::BoxFuture;
-use image::{Rgb, RgbImage};
 
 const W: u32 = 400;
 const H: u32 = 300;

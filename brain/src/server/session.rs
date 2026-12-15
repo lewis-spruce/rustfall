@@ -86,8 +86,7 @@ impl LocalCapture for crate::capture::capturer::Capturer {
 pub type ProviderFactory = Arc<dyn Fn(&str, &Config) -> Result<Arc<dyn Provider>> + Send + Sync>;
 pub type DeciderFactory = Arc<dyn Fn(&str, &Config) -> Result<Arc<dyn Decider>> + Send + Sync>;
 pub type SttFactory = Arc<dyn Fn(&str, &Config) -> Result<Arc<dyn Stt>> + Send + Sync>;
-pub type CaptureFactory =
-    Arc<dyn Fn(&Config, Arc<FrameRing>, SessionClock) -> Result<Box<dyn LocalCapture>> + Send + Sync>;
+pub type CaptureFactory = Arc<dyn Fn(&Config, Arc<FrameRing>, SessionClock) -> Result<Box<dyn LocalCapture>> + Send + Sync>;
 
 /// How a session builds its models and capture; tests swap these.
 #[derive(Clone)]
@@ -252,18 +251,11 @@ impl Session {
         Self::with_factories(cfg, out, Factories::default())
     }
 
-    pub fn with_factories(
-        cfg: Config,
-        out: Option<mpsc::UnboundedSender<Outgoing>>,
-        factories: Factories,
-    ) -> Arc<Self> {
+    pub fn with_factories(cfg: Config, out: Option<mpsc::UnboundedSender<Outgoing>>, factories: Factories) -> Arc<Self> {
         let id = new_id("s_");
         let clock = SessionClock::new();
-        let telemetry = if cfg.log_sessions {
-            Telemetry::new(&cfg.runs_dir, clock, Some(id.clone()), true).ok().map(Arc::new)
-        } else {
-            None
-        };
+        let telemetry =
+            if cfg.log_sessions { Telemetry::new(&cfg.runs_dir, clock, Some(id.clone()), true).ok().map(Arc::new) } else { None };
         let st = State {
             mode: "dry-run".into(),
             modes: HashSet::from(["dry-run".to_string()]),
@@ -403,8 +395,7 @@ impl Session {
     // ---------------------------------------------------------------- wire
     pub fn emit(&self, kind: &str, data: Value) {
         let Some(out) = &self.out else { return };
-        let envelope =
-            json!({"type": kind, "id": new_id("evt_"), "session": self.id, "ts": self.clock.now(), "data": data});
+        let envelope = json!({"type": kind, "id": new_id("evt_"), "session": self.id, "ts": self.clock.now(), "data": data});
         let _ = out.send(Outgoing::Text(envelope.to_string()));
     }
 
@@ -474,9 +465,7 @@ impl Session {
     /// e.g. FixtureApp in tests and benches): events then go to that app's pid
     /// and nowhere else.
     pub fn scripted_ok(&self, mode: &str) -> bool {
-        mode == "dry-run"
-            || mode == "guide"
-            || (mode == "background" && self.st().target_app.is_some() && !self.is_local())
+        mode == "dry-run" || mode == "guide" || (mode == "background" && self.st().target_app.is_some() && !self.is_local())
     }
 
     pub fn create(&self, data: &Map<String, Value>) -> Result<()> {
@@ -513,8 +502,7 @@ impl Session {
         };
         {
             let mut st = self.st();
-            st.modes =
-                modes.iter().filter_map(Value::as_str).filter(|m| MODES.contains(m)).map(str::to_string).collect();
+            st.modes = modes.iter().filter_map(Value::as_str).filter(|m| MODES.contains(m)).map(str::to_string).collect();
             st.modes.insert("dry-run".into());
             st.consent = data.get("drive_consent") == Some(&Value::Bool(true));
             st.mode = mode.clone();
@@ -666,8 +654,7 @@ impl Session {
         }
         let cfg = self.cfg();
         let backend = crate::live::make_backend(Some(provider.unwrap_or(&cfg.live_provider)), &cfg)?;
-        let grounder =
-            if cfg.grounder.is_empty() { None } else { crate::live::ProviderGrounder::new(&cfg.grounder, &cfg).ok() };
+        let grounder = if cfg.grounder.is_empty() { None } else { crate::live::ProviderGrounder::new(&cfg.grounder, &cfg).ok() };
         let ax: Option<crate::live::resolve::AxQuery> = if self.st().capabilities.contains("ax.query") {
             let weak = Arc::downgrade(self);
             Some(Arc::new(move || {
@@ -798,8 +785,7 @@ impl Session {
                 }
             }
             "computer.command.results" => {
-                let results =
-                    d.get("results").and_then(Value::as_array).ok_or_else(|| Error::value("missing results"))?;
+                let results = d.get("results").and_then(Value::as_array).ok_or_else(|| Error::value("missing results"))?;
                 let current = self.cmd_id();
                 for r in results {
                     let id = r.get("cmd_id").and_then(Value::as_str).ok_or_else(|| Error::value("missing cmd_id"))?;
@@ -1183,10 +1169,8 @@ impl Session {
         match tokio::time::timeout(limit, work).await {
             Ok(Out::Ran(b, n)) => {
                 let timings: Vec<_> = b.timings().iter().map(|t| t.lock().unwrap().clone()).collect();
-                let failed: Vec<_> = timings
-                    .iter()
-                    .filter(|m| m.extra.get("error").is_some() || m.extra_str("verdict") == Some("deny"))
-                    .collect();
+                let failed: Vec<_> =
+                    timings.iter().filter(|m| m.extra.get("error").is_some() || m.extra_str("verdict") == Some("deny")).collect();
                 let _ = self.tasks.note(&format!("instant: {}", b.confirmed().join("; ")), Some(t.id));
                 if !failed.is_empty() || timings.len() < n {
                     self.st().stopped.insert(t.id);
@@ -1198,11 +1182,8 @@ impl Session {
                         },
                         None => "stopped".into(),
                     };
-                    let message = format!(
-                        "\u{201c}{}\u{201d} did not run: {}",
-                        take_chars(&t.title, 80),
-                        Self::instant_reason(&why)
-                    );
+                    let message =
+                        format!("\u{201c}{}\u{201d} did not run: {}", take_chars(&t.title, 80), Self::instant_reason(&why));
                     self.emit("error", json!({"code": "instant", "message": take_chars(&message, 300)}));
                 }
             }
@@ -1299,15 +1280,12 @@ impl Session {
                 Ok(json!({"jpeg": f.b64(), "seq": f.seq, "label": self.status(), "mode": self.mode(), "tasks": tasks}))
             }
             "tasks" => {
-                let all: Result<Vec<Value>> =
-                    self.tasks.list(None)?.into_iter().map(|t| self.describe(Some(t))).collect();
+                let all: Result<Vec<Value>> = self.tasks.list(None)?.into_iter().map(|t| self.describe(Some(t))).collect();
                 Ok(Value::Array(all?))
             }
             "task_status" => {
-                let id = args
-                    .get("id")
-                    .and_then(Value::as_i64)
-                    .ok_or_else(|| Error::new("TypeError", "id must be an integer"))?;
+                let id =
+                    args.get("id").and_then(Value::as_i64).ok_or_else(|| Error::new("TypeError", "id must be an integer"))?;
                 self.describe(self.tasks.get(id)?)
             }
             "set_mode" => {
@@ -1373,8 +1351,7 @@ impl Session {
 
 /// Every field of an answer, null when unset (as the Python brain's `asdict`).
 fn answer_json(a: &crate::decide::base::Answer) -> Value {
-    let probabilities =
-        a.probabilities.as_ref().map(|p| p.iter().map(|(k, v)| (k.clone(), json!(v))).collect::<Map<_, _>>());
+    let probabilities = a.probabilities.as_ref().map(|p| p.iter().map(|(k, v)| (k.clone(), json!(v))).collect::<Map<_, _>>());
     json!({
         "name": a.name, "kind": a.kind.as_str(), "probability": a.probability, "choice": a.choice,
         "probabilities": probabilities, "score": a.score, "latency_ms": a.latency_ms, "backend": a.backend,
@@ -1419,8 +1396,6 @@ fn jpeg_size(payload: &[u8]) -> Result<(u32, u32)> {
     if u64::from(w) * u64::from(h) > MAX_PIXELS {
         return Err(bad("frame too large"));
     }
-    image::ImageReader::with_format(Cursor::new(payload), image::ImageFormat::Jpeg)
-        .decode()
-        .map_err(|e| bad(&e.to_string()))?;
+    image::ImageReader::with_format(Cursor::new(payload), image::ImageFormat::Jpeg).decode().map_err(|e| bad(&e.to_string()))?;
     Ok((w, h))
 }

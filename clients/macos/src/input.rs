@@ -58,21 +58,11 @@ pub fn ax_shortcut(evs: &[OsEvent]) -> Option<AxShortcut> {
         {
             d.point().map(AxShortcut::Click)
         }
-        [d, u]
-            if d.kind == Kind::KeyDown
-                && u.kind == Kind::KeyUp
-                && d.key == u.key
-                && d.flags == 0 =>
-        {
-            d.key
-                .as_deref()
-                .filter(|k| *k == "return" || *k == "escape")
-                .map(|k| AxShortcut::Key(k.into()))
+        [d, u] if d.kind == Kind::KeyDown && u.kind == Kind::KeyUp && d.key == u.key && d.flags == 0 => {
+            d.key.as_deref().filter(|k| *k == "return" || *k == "escape").map(|k| AxShortcut::Key(k.into()))
         }
         _ if !evs.is_empty() && evs.iter().all(|e| e.kind == Kind::Unicode && e.flags == 0) => {
-            Some(AxShortcut::Type(
-                evs.iter().filter_map(|e| e.text.as_deref()).collect(),
-            ))
+            Some(AxShortcut::Type(evs.iter().filter_map(|e| e.text.as_deref()).collect()))
         }
         _ => None,
     }
@@ -97,21 +87,11 @@ pub struct MacInput {
 impl MacInput {
     /// Posts real CGEvents.
     pub fn new(mode: Mode, restrict_clicks: bool, target_name: &str) -> Self {
-        Self::with_poster(
-            mode,
-            restrict_clicks,
-            target_name,
-            Box::new(CgPoster::new()),
-        )
+        Self::with_poster(mode, restrict_clicks, target_name, Box::new(CgPoster::new()))
     }
 
     /// Posts through `poster` (a [`crate::poster::RecordingPoster`] in tests).
-    pub fn with_poster(
-        mode: Mode,
-        restrict_clicks: bool,
-        target_name: &str,
-        poster: Box<dyn Poster>,
-    ) -> Self {
+    pub fn with_poster(mode: Mode, restrict_clicks: bool, target_name: &str, poster: Box<dyn Poster>) -> Self {
         MacInput {
             mode,
             restrict_clicks,
@@ -148,24 +128,14 @@ impl MacInput {
         Ok(())
     }
 
-    fn background(
-        &mut self,
-        evs: &[OsEvent],
-        t: TargetBinding,
-        cancel: &Cancel,
-    ) -> Result<&'static str, String> {
+    fn background(&mut self, evs: &[OsEvent], t: TargetBinding, cancel: &Cancel) -> Result<&'static str, String> {
         let pid = t.pid as i32;
         if self.prefer_ax {
             cancel.check()?;
             let app = AxNode::application(pid);
             let via = match ax_shortcut(evs) {
-                Some(AxShortcut::Click((x, y))) => {
-                    app.element_or_deepest(x, y).and_then(|hit| ax_click(&hit))
-                }
-                Some(AxShortcut::Type(text)) => app
-                    .focused()
-                    .filter(|f| f.pid() == pid)
-                    .and_then(|f| ax_insert(&f, &text)),
+                Some(AxShortcut::Click((x, y))) => app.element_or_deepest(x, y).and_then(|hit| ax_click(&hit)),
+                Some(AxShortcut::Type(text)) => app.focused().filter(|f| f.pid() == pid).and_then(|f| ax_insert(&f, &text)),
                 Some(AxShortcut::Key(k)) => ax_confirm(&app, &k),
                 None => None,
             };
@@ -177,29 +147,17 @@ impl MacInput {
         Ok(if evs.is_empty() { "noop" } else { "pid-events" })
     }
 
-    fn drive(
-        &mut self,
-        evs: &[OsEvent],
-        target: Option<TargetBinding>,
-        cancel: &Cancel,
-    ) -> Result<&'static str, String> {
-        let presses = evs.iter().any(|e| {
-            matches!(e.kind, Kind::MouseDown | Kind::Scroll)
-                || e.kind == Kind::MouseUp && e.point().is_some()
-        });
+    fn drive(&mut self, evs: &[OsEvent], target: Option<TargetBinding>, cancel: &Cancel) -> Result<&'static str, String> {
+        let presses = evs
+            .iter()
+            .any(|e| matches!(e.kind, Kind::MouseDown | Kind::Scroll) || e.kind == Kind::MouseUp && e.point().is_some());
         if let (true, true, Some(t)) = (self.restrict_clicks, presses, target) {
             if self.probe.start_time(t.pid) != Some(t.start_time) {
                 return Err("no_target_app".into());
             }
             let own = own_windows::snapshot();
             let ct: Vec<i64> = own.click_through.iter().copied().collect();
-            let stack = click_stack(
-                &sys::window_rows(true),
-                t.pid as i32,
-                std::process::id() as i32,
-                &ct,
-                &own.taking_clicks,
-            );
+            let stack = click_stack(&sys::window_rows(true), t.pid as i32, std::process::id() as i32, &ct, &own.taking_clicks);
             if let Some((_, blocker)) = off_target(evs, &stack, sys::pointer()) {
                 let (error, note) = off_target_message(&self.target_name, blocker.as_ref());
                 if let Some(n) = note {
@@ -272,37 +230,18 @@ mod tests {
     use crate::poster::RecordingPoster;
 
     fn os(line: &str) -> Vec<OsEvent> {
-        let m = Mapping {
-            region: [0.0, 0.0, 100.0, 100.0],
-            frame: [100, 100],
-        };
-        events::to_os(
-            &plan(&parse(line).unwrap(), &m).unwrap(),
-            &HeldState::default(),
-        )
-        .unwrap()
+        let m = Mapping { region: [0.0, 0.0, 100.0, 100.0], frame: [100, 100] };
+        events::to_os(&plan(&parse(line).unwrap(), &m).unwrap(), &HeldState::default()).unwrap()
     }
 
     #[test]
     fn accessibility_takes_single_clicks_typing_and_return() {
-        assert_eq!(
-            ax_shortcut(&os("click 10 20")),
-            Some(AxShortcut::Click((10.5, 20.5)))
-        );
+        assert_eq!(ax_shortcut(&os("click 10 20")), Some(AxShortcut::Click((10.5, 20.5))));
         assert_eq!(ax_shortcut(&os("click 10 20 right")), None);
         assert_eq!(ax_shortcut(&os("double 10 20")), None);
-        assert_eq!(
-            ax_shortcut(&os(&format!("type \"{}\"", "a".repeat(30)))),
-            Some(AxShortcut::Type("a".repeat(30)))
-        );
-        assert_eq!(
-            ax_shortcut(&os("press return")),
-            Some(AxShortcut::Key("return".into()))
-        );
-        assert_eq!(
-            ax_shortcut(&os("press esc")),
-            Some(AxShortcut::Key("escape".into()))
-        );
+        assert_eq!(ax_shortcut(&os(&format!("type \"{}\"", "a".repeat(30)))), Some(AxShortcut::Type("a".repeat(30))));
+        assert_eq!(ax_shortcut(&os("press return")), Some(AxShortcut::Key("return".into())));
+        assert_eq!(ax_shortcut(&os("press esc")), Some(AxShortcut::Key("escape".into())));
         assert_eq!(ax_shortcut(&os("press cmd+return")), None);
         assert_eq!(ax_shortcut(&os("press tab")), None);
         assert_eq!(ax_shortcut(&os("drag 1 1 5 5")), None);
@@ -314,41 +253,22 @@ mod tests {
     #[test]
     fn refuses_before_posting_anything() {
         let rec = RecordingPoster::default();
-        let mut bg =
-            MacInput::with_poster(Mode::Background, false, "FixtureApp", Box::new(rec.clone()));
+        let mut bg = MacInput::with_poster(Mode::Background, false, "FixtureApp", Box::new(rec.clone()));
         assert_eq!(bg.name(), "ax+pid");
         let ev = [PlannedEvent::MouseMove { x: 1.0, y: 1.0 }];
         let never = Cancel::never();
         assert!(bg.post(&ev, Mode::DryRun, None, &never).is_err());
         assert!(bg.post(&ev, Mode::Guide, None, &never).is_err());
-        assert_eq!(
-            bg.post(&ev, Mode::Background, None, &never).unwrap_err(),
-            "no_target_app"
-        );
-        let gone = TargetBinding {
-            pid: u32::MAX / 2,
-            start_time: 1,
-        };
-        assert_eq!(
-            bg.post(&ev, Mode::Background, Some(gone), &never)
-                .unwrap_err(),
-            "no_target_app"
-        );
-        let mut drive =
-            MacInput::with_poster(Mode::Drive, true, "FixtureApp", Box::new(rec.clone()));
+        assert_eq!(bg.post(&ev, Mode::Background, None, &never).unwrap_err(), "no_target_app");
+        let gone = TargetBinding { pid: u32::MAX / 2, start_time: 1 };
+        assert_eq!(bg.post(&ev, Mode::Background, Some(gone), &never).unwrap_err(), "no_target_app");
+        let mut drive = MacInput::with_poster(Mode::Drive, true, "FixtureApp", Box::new(rec.clone()));
         assert_eq!(drive.name(), "cgevent");
         let click = [
             PlannedEvent::MouseMove { x: 1.0, y: 1.0 },
-            PlannedEvent::MouseDown {
-                button: rustfall_client_core::lines::Button::Left,
-            },
+            PlannedEvent::MouseDown { button: rustfall_client_core::lines::Button::Left },
         ];
-        assert_eq!(
-            drive
-                .post(&click, Mode::Drive, Some(gone), &never)
-                .unwrap_err(),
-            "no_target_app"
-        );
+        assert_eq!(drive.post(&click, Mode::Drive, Some(gone), &never).unwrap_err(), "no_target_app");
         assert!(bg.held().is_empty() && bg.release_all().is_empty());
         assert!(rec.log.borrow().is_empty());
     }
@@ -361,9 +281,7 @@ mod tests {
         let mut drive = MacInput::with_poster(Mode::Drive, false, "", Box::new(rec.clone()));
         let drag = [
             PlannedEvent::MouseMove { x: 1.0, y: 1.0 },
-            PlannedEvent::MouseDown {
-                button: rustfall_client_core::lines::Button::Left,
-            },
+            PlannedEvent::MouseDown { button: rustfall_client_core::lines::Button::Left },
             PlannedEvent::Sleep { ms: 5_000 },
             PlannedEvent::MouseMove { x: 50.0, y: 50.0 },
         ];
@@ -374,20 +292,14 @@ mod tests {
             safety.stop();
         });
         let started = std::time::Instant::now();
-        assert_eq!(
-            drive.post(&drag, Mode::Drive, None, &cancel).unwrap_err(),
-            rustfall_client_core::safety::INTERRUPTED
-        );
+        assert_eq!(drive.post(&drag, Mode::Drive, None, &cancel).unwrap_err(), rustfall_client_core::safety::INTERRUPTED);
         stopper.join().unwrap();
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
         assert_eq!(rec.log.borrow().len(), 2, "move and down only");
         assert_eq!(drive.held(), ["mouse_left"]);
         assert_eq!(drive.release_all(), ["mouse_left"]);
         let log = rec.log.borrow();
-        assert_eq!(
-            (log[2].0.kind, log[2].1),
-            (Kind::MouseUp, PostTarget::System)
-        );
+        assert_eq!((log[2].0.kind, log[2].1), (Kind::MouseUp, PostTarget::System));
         assert!(drive.held().is_empty());
     }
 }

@@ -59,20 +59,14 @@ pub struct Target {
 
 impl Target {
     pub fn scope(&self) -> CaptureScope {
-        CaptureScope::Private {
-            display: self.display,
-            binding: self.binding,
-            name: self.name.clone(),
-        }
+        CaptureScope::Private { display: self.display, binding: self.binding, name: self.name.clone() }
     }
 }
 
 /// Full-screen capture of the main display.
 #[cfg(target_os = "macos")]
 pub fn full_screen() -> CaptureScope {
-    CaptureScope::FullScreen {
-        display: sys::main_display().id,
-    }
+    CaptureScope::FullScreen { display: sys::main_display().id }
 }
 
 /// Bind to a running app by name, bundle id or pid (pid plus start time).
@@ -85,11 +79,7 @@ pub fn resolve_target(query: &str) -> Result<Target, String> {
         .and_then(|b| sys::containing(b[0] + b[2] / 2.0, b[1] + b[3] / 2.0))
         .unwrap_or_else(sys::main_display)
         .id;
-    Ok(Target {
-        name: app.name.unwrap_or_else(|| query.to_string()),
-        binding,
-        display,
-    })
+    Ok(Target { name: app.name.unwrap_or_else(|| query.to_string()), binding, display })
 }
 
 /// The macOS backends for one session. Build them on the session thread.
@@ -101,9 +91,7 @@ pub fn real_backends(mode: Mode, target: Option<&Target>) -> Result<Backends, St
         ax: Box::new(ax::MacAccessibility::new(mode)),
         input: Box::new(input::MacInput::new(mode, target.is_some(), name)),
         probe: Box::new(process::MacProbe),
-        open: Box::new(open::MacOpener {
-            target_name: name.to_string(),
-        }),
+        open: Box::new(open::MacOpener { target_name: name.to_string() }),
     })
 }
 

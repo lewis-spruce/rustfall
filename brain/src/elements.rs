@@ -29,9 +29,24 @@ pub const MAX_TEXT: usize = 200;
 pub const PROMPT_VALUE_CHARS: usize = 60;
 pub const TEXT_KEYS: &[&str] = &["title", "label", "placeholder", "id", "value"];
 pub const ACTIONABLE: &[&str] = &[
-    "AXButton", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXLink",
-    "AXDisclosureTriangle", "AXTab", "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXCell", "AXRow",
-    "AXSlider", "AXIncrementor", "AXColorWell",
+    "AXButton",
+    "AXCheckBox",
+    "AXRadioButton",
+    "AXMenuItem",
+    "AXMenuButton",
+    "AXPopUpButton",
+    "AXLink",
+    "AXDisclosureTriangle",
+    "AXTab",
+    "AXTextField",
+    "AXTextArea",
+    "AXSearchField",
+    "AXComboBox",
+    "AXCell",
+    "AXRow",
+    "AXSlider",
+    "AXIncrementor",
+    "AXColorWell",
 ];
 /// Roles whose value is a secret and is never kept.
 pub const SECURE_ROLES: &[&str] = &["AXSecureTextField"];
@@ -162,7 +177,8 @@ pub fn parse_table(data: &Value) -> Result<ElementTable> {
         return Err(Error::value("invalid element table frame_seq"));
     };
     let frame = data.get("frame").and_then(Value::as_array);
-    let size: Option<Vec<i64>> = frame.filter(|f| f.len() == 2).and_then(|f| f.iter().map(|v| int(Some(v)).filter(|x| *x > 0)).collect());
+    let size: Option<Vec<i64>> =
+        frame.filter(|f| f.len() == 2).and_then(|f| f.iter().map(|v| int(Some(v)).filter(|x| *x > 0)).collect());
     let Some(size) = size else { return Err(Error::value("invalid element table frame size")) };
     let Some(els) = data.get("elements").and_then(Value::as_array).filter(|e| e.len() <= MAX_WIRE_ELEMENTS) else {
         return Err(Error::value("invalid or oversized element list"));

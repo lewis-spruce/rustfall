@@ -69,20 +69,12 @@ static LAYOUT: Mutex<Option<Layout>> = Mutex::new(None);
 
 /// Install a table (the app after a layout change, and tests).
 pub fn install(id: &str, table: HashMap<String, KeyStroke>) {
-    *LAYOUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Layout {
-        id: id.into(),
-        table,
-    });
+    *LAYOUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Layout { id: id.into(), table });
 }
 
 /// The input source id the table was built from ("" before [`warm_up`]).
 pub fn current_layout_id() -> String {
-    LAYOUT
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .map(|l| l.id.clone())
-        .unwrap_or_default()
+    LAYOUT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|l| l.id.clone()).unwrap_or_default()
 }
 
 pub fn is_warm() -> bool {
@@ -244,25 +236,9 @@ mod tests {
         let t = build_table(&azerty);
         assert_eq!(t["a"], KeyStroke { code: 12, flags: 0 });
         assert_eq!(t["q"], KeyStroke { code: 0, flags: 0 });
-        assert_eq!(
-            t["0"],
-            KeyStroke {
-                code: 29,
-                flags: keys::FLAG_SHIFT
-            }
-        );
-        assert_eq!(
-            t["="],
-            KeyStroke {
-                code: 44,
-                flags: keys::FLAG_SHIFT
-            },
-            "main key layer beats the keypad"
-        );
-        assert!(
-            !t.contains_key("\r"),
-            "control characters are not typed keys"
-        );
+        assert_eq!(t["0"], KeyStroke { code: 29, flags: keys::FLAG_SHIFT });
+        assert_eq!(t["="], KeyStroke { code: 44, flags: keys::FLAG_SHIFT }, "main key layer beats the keypad");
+        assert!(!t.contains_key("\r"), "control characters are not typed keys");
         assert_eq!(t["ﬁ"].flags, keys::FLAG_OPTION);
     }
 
@@ -272,13 +248,7 @@ mod tests {
         assert_eq!(resolve("a"), Some(KeyStroke { code: 12, flags: 0 }));
         assert_eq!(resolve("A"), Some(KeyStroke { code: 12, flags: 0 }));
         assert_eq!(resolve("return"), Some(KeyStroke { code: 36, flags: 0 }));
-        assert_eq!(
-            resolve("f12"),
-            Some(KeyStroke {
-                code: 111,
-                flags: 0
-            })
-        );
+        assert_eq!(resolve("f12"), Some(KeyStroke { code: 111, flags: 0 }));
         assert_eq!(resolve("z"), None, "no key types it on this layout");
         assert_eq!(current_layout_id(), "test.azerty");
         assert!(is_warm());

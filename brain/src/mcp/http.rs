@@ -21,9 +21,7 @@ pub fn check_token(token: Option<&str>) -> Result<String> {
     let token = token.unwrap_or("");
     let printable = token.chars().all(|c| c.is_ascii() && !c.is_ascii_control());
     if token.len() < 32 || !printable || token.contains(' ') {
-        return Err(Error::value(
-            "Set RUSTFALL_MCP_TOKEN to a random token (32+ printable ASCII characters, no spaces)",
-        ));
+        return Err(Error::value("Set RUSTFALL_MCP_TOKEN to a random token (32+ printable ASCII characters, no spaces)"));
     }
     Ok(token.to_string())
 }

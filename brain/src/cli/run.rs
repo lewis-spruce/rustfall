@@ -124,7 +124,8 @@ async fn run_async(args: &RunArgs, cfg: Config) -> i32 {
             .with("config", config),
     );
 
-    let setup = pick_display(cfg.display).and_then(|d| Ok((d, make_backend(&args.common.capture_backend, &cfg.exclude_bundle_ids)?)));
+    let setup =
+        pick_display(cfg.display).and_then(|d| Ok((d, make_backend(&args.common.capture_backend, &cfg.exclude_bundle_ids)?)));
     let (display, backend) = match setup {
         Ok(v) => v,
         Err(e) => {
@@ -305,10 +306,7 @@ async fn run_async(args: &RunArgs, cfg: Config) -> i32 {
     } else {
         let summary = if result.summary.is_empty() { String::new() } else { format!(": {}", result.summary) };
         let error = result.error.as_ref().map(|e| format!(" [{e}]")).unwrap_or_default();
-        out(&format!(
-            "result: {} after {} turn(s), {} command(s){summary}{error}",
-            result.status, result.turns, result.commands
-        ));
+        out(&format!("result: {} after {} turn(s), {} command(s){summary}{error}", result.status, result.turns, result.commands));
     }
     println!(
         "\nPer-action clocks (ms): obs=observation net=transport inf=inference line=writing the line disp=dispatch app=app \

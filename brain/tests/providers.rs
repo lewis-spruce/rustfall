@@ -6,9 +6,8 @@ mod common_safety;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 
-
-
 use common_safety::tmp_dir;
+use futures_util::StreamExt;
 use rustfall_brain::config::{Config, Overrides, load_config_env, split_spec};
 use rustfall_brain::decide::get_decider;
 use rustfall_brain::env::MapEnv;
@@ -20,7 +19,6 @@ use rustfall_brain::providers::get_provider;
 use rustfall_brain::providers::http::{HttpRequest, MockTransport, default_transport, post_json, sse_body};
 use rustfall_brain::providers::openai_compatible::{self, Flavor, OpenAICompatibleProvider};
 use rustfall_brain::types::{Frame, Message};
-use futures_util::StreamExt;
 use serde_json::{Value, json};
 
 fn frame() -> Frame {
@@ -329,10 +327,8 @@ fn serve() -> String {
                         return;
                     }
                     let body = b"{\"ok\": true}";
-                    let head = format!(
-                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
-                        body.len()
-                    );
+                    let head =
+                        format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n", body.len());
                     if s.write_all(head.as_bytes()).and_then(|_| s.write_all(body)).is_err() {
                         return;
                     }
@@ -360,4 +356,3 @@ fn pooled_client_is_not_reused_across_event_loops() {
     // A second runtime: the first one (and its connection tasks) is gone.
     assert_eq!(call(url), json!({"ok": true}));
 }
-

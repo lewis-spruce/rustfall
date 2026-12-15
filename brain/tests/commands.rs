@@ -1,6 +1,6 @@
 //! Port of tests/test_commands.py.
 
-use rustfall_brain::commands::{Args, Command, LineOpts, LineParser, Parsed, parse_all, parse_line, PIXELS};
+use rustfall_brain::commands::{Args, Command, LineOpts, LineParser, PIXELS, Parsed, parse_all, parse_line};
 
 fn p(line: &str) -> Option<Parsed> {
     parse_line(line, LineOpts::default())
@@ -91,7 +91,9 @@ fn lenient_forms() {
 
 #[test]
 fn prose_is_ignored() {
-    for line in ["I will open the browser now.", "Move the mouse to the search box", "Type the query into the box", "", "# comment"] {
+    for line in
+        ["I will open the browser now.", "Move the mouse to the search box", "Type the query into the box", "", "# comment"]
+    {
         assert_eq!(p(line), None, "{line}");
     }
 }

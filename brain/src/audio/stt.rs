@@ -53,13 +53,7 @@ pub struct OpenAITranscription {
 
 impl OpenAITranscription {
     pub fn new(model: &str, key: Option<String>, base_url: &str, vendor: &str) -> Self {
-        OpenAITranscription {
-            model: model.into(),
-            vendor: vendor.into(),
-            key,
-            base_url: base_url.into(),
-            transport: None,
-        }
+        OpenAITranscription { model: model.into(), vendor: vendor.into(), key, base_url: base_url.into(), transport: None }
     }
 }
 
@@ -67,10 +61,7 @@ impl OpenAITranscription {
 fn multipart(boundary: &str, fields: &[(&str, &str)], file: (&str, &str, &str, &[u8])) -> Vec<u8> {
     let mut out = Vec::new();
     for (k, v) in fields {
-        out.extend_from_slice(
-            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n")
-                .as_bytes(),
-        );
+        out.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").as_bytes());
     }
     let (name, filename, mime, data) = file;
     out.extend_from_slice(
@@ -90,10 +81,7 @@ impl Stt for OpenAITranscription {
     }
     fn transcribe<'a>(&'a self, pcm: &'a [u8], rate: u32) -> BoxFuture<'a, Result<String>> {
         Box::pin(async move {
-            let key = self
-                .key
-                .clone()
-                .ok_or_else(|| Error::runtime(format!("no API key for STT {}", self.name())))?;
+            let key = self.key.clone().ok_or_else(|| Error::runtime(format!("no API key for STT {}", self.name())))?;
             let boundary = format!("rustfall-{}", crate::telemetry::random_hex(16));
             let body = multipart(
                 &boundary,
@@ -105,10 +93,7 @@ impl Stt for OpenAITranscription {
                 url: format!("{}/audio/transcriptions", self.base_url),
                 headers: vec![
                     ("authorization".into(), format!("Bearer {key}")),
-                    (
-                        "content-type".into(),
-                        format!("multipart/form-data; boundary={boundary}"),
-                    ),
+                    ("content-type".into(), format!("multipart/form-data; boundary={boundary}")),
                 ],
                 body,
                 timeout: Some(TIMEOUT),
@@ -116,18 +101,10 @@ impl Stt for OpenAITranscription {
             let (status, body) = send(transport(&self.transport)?, req).await?;
             if status >= 400 {
                 let text = crate::redact::redact(&String::from_utf8_lossy(&body));
-                return Err(Error::runtime(format!(
-                    "STT HTTP {status}: {}",
-                    take_chars(&text, 200)
-                )));
+                return Err(Error::runtime(format!("STT HTTP {status}: {}", take_chars(&text, 200))));
             }
             let data = json_body(&body)?;
-            Ok(data
-                .get("text")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string())
+            Ok(data.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string())
         })
     }
 }
@@ -139,15 +116,12 @@ pub struct GeminiTranscription {
     pub transport: Option<Arc<dyn Transport>>,
 }
 
-const GEMINI_PROMPT: &str = "Transcribe this audio verbatim. Return only the spoken words, or an empty string if there is no speech.";
+const GEMINI_PROMPT: &str =
+    "Transcribe this audio verbatim. Return only the spoken words, or an empty string if there is no speech.";
 
 impl GeminiTranscription {
     pub fn new(model: &str, key: Option<String>, base_url: &str) -> Self {
-        let model = if model.is_empty() {
-            "gemini-3.5-flash-lite"
-        } else {
-            model
-        };
+        let model = if model.is_empty() { "gemini-3.5-flash-lite" } else { model };
         GeminiTranscription {
             model: model.strip_prefix("models/").unwrap_or(model).to_string(),
             key,
@@ -163,10 +137,7 @@ impl Stt for GeminiTranscription {
     }
     fn transcribe<'a>(&'a self, pcm: &'a [u8], rate: u32) -> BoxFuture<'a, Result<String>> {
         Box::pin(async move {
-            let key = self
-                .key
-                .clone()
-                .ok_or_else(|| Error::runtime(format!("no API key for STT {}", self.name())))?;
+            let key = self.key.clone().ok_or_else(|| Error::runtime(format!("no API key for STT {}", self.name())))?;
             let audio = base64::engine::general_purpose::STANDARD.encode(pcm_to_wav(pcm, rate));
             let payload = json!({
                 "contents": [{
@@ -181,36 +152,20 @@ impl Stt for GeminiTranscription {
             let req = HttpRequest {
                 method: "POST",
                 url: format!("{}/models/{}:generateContent", self.base_url, self.model),
-                headers: vec![
-                    ("x-goog-api-key".into(), key),
-                    ("content-type".into(), "application/json".into()),
-                ],
+                headers: vec![("x-goog-api-key".into(), key), ("content-type".into(), "application/json".into())],
                 body: serde_json::to_vec(&payload).unwrap_or_default(),
                 timeout: Some(TIMEOUT),
             };
             let (status, body) = send(transport(&self.transport)?, req).await?;
             if status >= 400 {
-                return Err(Error::runtime(format!(
-                    "STT HTTP {status}: {}",
-                    safe_error_text(&body, 200)
-                )));
+                return Err(Error::runtime(format!("STT HTTP {status}: {}", safe_error_text(&body, 200))));
             }
             let data = json_body(&body)?;
             let mut text = String::new();
-            for cand in data
-                .get("candidates")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                let parts = cand
-                    .get("content")
-                    .and_then(|c| c.get("parts"))
-                    .and_then(Value::as_array);
+            for cand in data.get("candidates").and_then(Value::as_array).into_iter().flatten() {
+                let parts = cand.get("content").and_then(|c| c.get("parts")).and_then(Value::as_array);
                 for part in parts.into_iter().flatten() {
-                    let thought = part
-                        .get("thought")
-                        .is_some_and(|t| t.as_bool().unwrap_or(!t.is_null()));
+                    let thought = part.get("thought").is_some_and(|t| t.as_bool().unwrap_or(!t.is_null()));
                     if let Some(t) = part.get("text").and_then(Value::as_str) {
                         if !t.is_empty() && !thought {
                             text.push_str(t);
@@ -233,10 +188,7 @@ pub struct FakeStt {
 
 impl FakeStt {
     pub fn new(text: &str) -> Self {
-        FakeStt {
-            text: text.into(),
-            calls: AtomicUsize::new(0),
-        }
+        FakeStt { text: text.into(), calls: AtomicUsize::new(0) }
     }
 }
 
@@ -260,30 +212,17 @@ pub fn make_stt(spec: &str, config: &Config) -> Result<Arc<dyn Stt>> {
 }
 
 /// `make_stt` with an explicit HTTP transport (tests).
-pub fn make_stt_with(
-    spec: &str,
-    config: &Config,
-    t: Option<Arc<dyn Transport>>,
-) -> Result<Arc<dyn Stt>> {
+pub fn make_stt_with(spec: &str, config: &Config, t: Option<Arc<dyn Transport>>) -> Result<Arc<dyn Stt>> {
     let (vendor, model) = split_spec(spec);
     Ok(match vendor.as_str() {
         "fake" => Arc::new(FakeStt::new(&model)),
         "openai" | "groq" | "openai-compatible" => {
-            let mut s = OpenAITranscription::new(
-                &model,
-                config.api_key(&vendor),
-                &config.base_url(&vendor)?,
-                &vendor,
-            );
+            let mut s = OpenAITranscription::new(&model, config.api_key(&vendor), &config.base_url(&vendor)?, &vendor);
             s.transport = t;
             Arc::new(s)
         }
         "gemini" => {
-            let mut s = GeminiTranscription::new(
-                &model,
-                config.api_key("gemini"),
-                &config.base_url("gemini")?,
-            );
+            let mut s = GeminiTranscription::new(&model, config.api_key("gemini"), &config.base_url("gemini")?);
             s.transport = t;
             Arc::new(s)
         }

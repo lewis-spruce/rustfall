@@ -97,17 +97,11 @@ fn click_double_and_buttons() {
 fn press_combo_flags_and_order() {
     let evs = plan("press cmd+shift+t");
     let got: Vec<(&str, String)> = evs.iter().map(|e| (e.kind, e.key.clone().unwrap())).collect();
-    let want: Vec<(&str, String)> = [
-        ("key_down", "cmd"),
-        ("key_down", "shift"),
-        ("key_down", "t"),
-        ("key_up", "t"),
-        ("key_up", "shift"),
-        ("key_up", "cmd"),
-    ]
-    .iter()
-    .map(|(k, n)| (*k, n.to_string()))
-    .collect();
+    let want: Vec<(&str, String)> =
+        [("key_down", "cmd"), ("key_down", "shift"), ("key_down", "t"), ("key_up", "t"), ("key_up", "shift"), ("key_up", "cmd")]
+            .iter()
+            .map(|(k, n)| (*k, n.to_string()))
+            .collect();
     assert_eq!(got, want);
     assert_eq!(evs[2].flags, flag("cmd") | flag("shift"));
     assert_eq!(evs[2].keycode, key_code("t"));

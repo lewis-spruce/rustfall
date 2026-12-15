@@ -88,11 +88,8 @@ impl TaskStore {
                 Self::deactivate(&db)?;
                 status = "active";
             }
-            db.execute(
-                "INSERT INTO tasks (title, status, created, updated) VALUES (?,?,?,?)",
-                params![title, status, t, t],
-            )
-            .map_err(db_err)?;
+            db.execute("INSERT INTO tasks (title, status, created, updated) VALUES (?,?,?,?)", params![title, status, t, t])
+                .map_err(db_err)?;
             db.last_insert_rowid()
         };
         self.log("task_add", title, Some(id))?;
@@ -183,8 +180,7 @@ impl TaskStore {
                 st.query_map(params![limit], |r| r.get(0)).map_err(db_err)?.collect::<Result<_, _>>().map_err(db_err)?
             }
             Some(id) => {
-                let mut st =
-                    db.prepare("SELECT text FROM notes WHERE task_id=? ORDER BY id DESC LIMIT ?").map_err(db_err)?;
+                let mut st = db.prepare("SELECT text FROM notes WHERE task_id=? ORDER BY id DESC LIMIT ?").map_err(db_err)?;
                 st.query_map(params![id, limit], |r| r.get(0)).map_err(db_err)?.collect::<Result<_, _>>().map_err(db_err)?
             }
         };

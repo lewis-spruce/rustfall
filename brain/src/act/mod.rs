@@ -4,10 +4,10 @@ pub mod events;
 pub mod executor;
 pub mod interrupt;
 pub mod keys;
-pub mod mapping;
-pub mod quartz;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod mapping;
+pub mod quartz;
 pub mod windows;
 
 use crate::act::executor::{DryRunBackend, InputBackend};

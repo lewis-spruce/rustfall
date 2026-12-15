@@ -26,8 +26,8 @@ use crate::capture::gate::{decode_jpeg, encode_jpeg};
 use crate::capture::ring::FrameSource;
 use crate::clock::{ActionTiming, SessionClock};
 use crate::commands::{
-    Args, Command, ElementLookup, GUIDE_VERBS, LineOpts, LineParser, MAX_LABEL_CHARS, NORM1000, Parsed,
-    coordinate_space, element_name, is_mutating, parse_line, quote,
+    Args, Command, ElementLookup, GUIDE_VERBS, LineOpts, LineParser, MAX_LABEL_CHARS, NORM1000, Parsed, coordinate_space,
+    element_name, is_mutating, parse_line, quote,
 };
 use crate::decide::base::{self as dq, Answer, DecideInput, Decider, Question};
 use crate::elements::{ElementStore, ElementTable};
@@ -217,8 +217,7 @@ pub trait DispatchHooks: Send + Sync {
     /// Before the safety verdict is awaited.
     fn before<'a>(&'a self, brain: &'a Brain, cmd: &'a Command) -> BoxFuture<'a, ()>;
     /// After the command ran, failed or was denied.
-    fn after<'a>(&'a self, brain: &'a Brain, cmd: &'a Command, timing: &'a TimingRef, frame: &'a Frame)
-    -> BoxFuture<'a, ()>;
+    fn after<'a>(&'a self, brain: &'a Brain, cmd: &'a Command, timing: &'a TimingRef, frame: &'a Frame) -> BoxFuture<'a, ()>;
     /// After each planner turn and at the end of a run or batch.
     fn turn_done<'a>(&'a self, _brain: &'a Brain) -> BoxFuture<'a, ()> {
         Box::pin(async {})
@@ -372,10 +371,7 @@ impl Brain {
             Ok(Ok(a)) => a,
             Ok(Err(e)) => {
                 self.say(&format!("decide {} failed: {}: {}", names.join(","), e.kind, take_chars(&e.message, 120)));
-                self.log(
-                    "decision_error",
-                    J::obj().with("questions", names).with("error", take_chars(&e.message, 300)),
-                );
+                self.log("decision_error", J::obj().with("questions", names).with("error", take_chars(&e.message, 300)));
                 return None;
             }
             Err(_) => {
@@ -475,7 +471,9 @@ impl Brain {
         let hit = table
             .elements
             .iter()
-            .filter(|(_, el)| g(el, "x") <= *x && *x < g(el, "x") + g(el, "w") && g(el, "y") <= *y && *y < g(el, "y") + g(el, "h"))
+            .filter(|(_, el)| {
+                g(el, "x") <= *x && *x < g(el, "x") + g(el, "w") && g(el, "y") <= *y && *y < g(el, "y") + g(el, "h")
+            })
             .min_by_key(|(n, el)| (g(el, "w") * g(el, "h"), *n));
         let Some((n, el)) = hit else { return cmd };
         let shown = if label.is_empty() { take_chars(&element_name(el), MAX_LABEL_CHARS).to_string() } else { label.clone() };
@@ -952,12 +950,8 @@ impl Brain {
             let mut replan_done = false;
 
             let stream_part = async {
-                let mut stream = self.provider.stream(StreamRequest {
-                    messages,
-                    images,
-                    tools: vec![],
-                    max_tokens: self.cfg.max_tokens,
-                });
+                let mut stream =
+                    self.provider.stream(StreamRequest { messages, images, tools: vec![], max_tokens: self.cfg.max_tokens });
                 let mut line_start: Option<f64> = None;
                 let mut handle = |parsed: Vec<Parsed>, now: f64, ls: Option<f64>| {
                     let headers_t = self.provider.timing().and_then(|t| t.headers_at).map(|h| self.clock.from_instant(h));
@@ -1255,10 +1249,8 @@ impl Brain {
                 self.push_feedback("The user interrupted; re-check the screen before acting.");
             }
             turn += 1;
-            let overlap = self.st().turn_mutated
-                && self.cfg.early_done_threshold.is_some()
-                && self.decider.is_some()
-                && !self.cfg.dry_run;
+            let overlap =
+                self.st().turn_mutated && self.cfg.early_done_threshold.is_some() && self.decider.is_some() && !self.cfg.dry_run;
             {
                 let mut s = self.st();
                 s.turn_mutated = false;
@@ -1287,8 +1279,7 @@ impl Brain {
                     self.log("early_done", J::obj().with("turn", turn).with("p", p));
                     result.status = "done".into();
                     result.verified_p = Some(p);
-                    result.summary =
-                        format!("verified complete by step_done (p={p:.2}) without another planner turn");
+                    result.summary = format!("verified complete by step_done (p={p:.2}) without another planner turn");
                     turn -= 1; // that planner turn was abandoned before it acted
                     break;
                 }
@@ -1449,11 +1440,7 @@ pub fn timing_table(timings: &[ActionTiming]) -> String {
                 Some(v) => format!("{:>7}", format!("{v:.0}")),
             })
             .collect();
-        let cmd = if t.command.chars().count() <= 34 {
-            t.command.clone()
-        } else {
-            format!("{}...", take_chars(&t.command, 31))
-        };
+        let cmd = if t.command.chars().count() <= 34 { t.command.clone() } else { format!("{}...", take_chars(&t.command, 31)) };
         let idx = format!("{}.{:<3}", t.turn, t.index);
         rows.push(format!("{idx}  {}{cells}", pad(&cmd, 34)));
     }

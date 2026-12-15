@@ -34,14 +34,44 @@ use crate::pyfmt::{char_len, is_printable, py_repr, py_round_int, py_split, take
 
 pub const INK_VERBS: &[&str] = &["circle", "arrow", "highlight", "clear"];
 pub const VERBS: &[&str] = &[
-    "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "wait", "inspect", "say",
-    "done", "task", "note", "point", "focus", "open", "ink", "circle", "arrow", "highlight", "clear",
+    "move",
+    "click",
+    "double",
+    "drag",
+    "scroll",
+    "type",
+    "press",
+    "hold",
+    "release",
+    "wait",
+    "inspect",
+    "say",
+    "done",
+    "task",
+    "note",
+    "point",
+    "focus",
+    "open",
+    "ink",
+    "circle",
+    "arrow",
+    "highlight",
+    "clear",
 ];
 const VERB_ALIASES: &[(&str, &str)] = &[
-    ("doubleclick", "double"), ("double_click", "double"), ("dblclick", "double"),
-    ("rightclick", "click"), ("right_click", "click"), ("mouse_move", "move"), ("hover", "move"),
-    ("key", "press"), ("hotkey", "press"), ("keypress", "press"), ("sleep", "wait"),
-    ("finish", "done"), ("write", "type"),
+    ("doubleclick", "double"),
+    ("double_click", "double"),
+    ("dblclick", "double"),
+    ("rightclick", "click"),
+    ("right_click", "click"),
+    ("mouse_move", "move"),
+    ("hover", "move"),
+    ("key", "press"),
+    ("hotkey", "press"),
+    ("keypress", "press"),
+    ("sleep", "wait"),
+    ("finish", "done"),
+    ("write", "type"),
 ];
 /// Element commands (internal verbs; the wire line is `press #N`,
 /// `type #N "..."`, `focus #N`).
@@ -78,8 +108,7 @@ static RE_CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([A-Za-z_]+)\((
 static RE_VERB: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([A-Za-z_]+)\b(.*)$").unwrap());
 static RE_NUM_FULL: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^{NUM}$")).unwrap());
 static RE_NUM_PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^{NUM}")).unwrap());
-static RE_POINT_XY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"(?s)^({NUM})[\s,]+({NUM})(.*)$")).unwrap());
+static RE_POINT_XY: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?s)^({NUM})[\s,]+({NUM})(.*)$")).unwrap());
 static RE_SPLIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\s,]+").unwrap());
 static RE_CLICK_COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^x[1-3]$").unwrap());
 static RE_TASK_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9]{1,18}$").unwrap());
@@ -108,29 +137,81 @@ pub enum Args {
     /// clear
     None,
     /// move, double
-    Xy { x: i64, y: i64 },
-    Click { x: i64, y: i64, button: String, count: i64 },
+    Xy {
+        x: i64,
+        y: i64,
+    },
+    Click {
+        x: i64,
+        y: i64,
+        button: String,
+        count: i64,
+    },
     /// drag, arrow
-    Line { x1: i64, y1: i64, x2: i64, y2: i64 },
-    Scroll { x: i64, y: i64, dx: i64, dy: i64 },
+    Line {
+        x1: i64,
+        y1: i64,
+        x2: i64,
+        y2: i64,
+    },
+    Scroll {
+        x: i64,
+        y: i64,
+        dx: i64,
+        dy: i64,
+    },
     /// inspect, highlight
-    Rect { x: i64, y: i64, w: i64, h: i64 },
-    Circle { x: i64, y: i64, r: i64 },
+    Rect {
+        x: i64,
+        y: i64,
+        w: i64,
+        h: i64,
+    },
+    Circle {
+        x: i64,
+        y: i64,
+        r: i64,
+    },
     /// type, say, done, note, point, open
-    Text { text: String },
+    Text {
+        text: String,
+    },
     /// press
-    Keys { keys: Vec<String> },
+    Keys {
+        keys: Vec<String>,
+    },
     /// hold, release. `button` is set for `hold mouse` / `release mouse`;
     /// `modifier` is None for `release all`.
-    Key { key: String, modifier: Option<bool>, button: Option<String> },
-    Wait { ms: i64 },
-    TaskAdd { text: String },
+    Key {
+        key: String,
+        modifier: Option<bool>,
+        button: Option<String>,
+    },
+    Wait {
+        ms: i64,
+    },
+    TaskAdd {
+        text: String,
+    },
     /// task activate ID | task done ID
-    TaskRef { op: String, id: i64 },
+    TaskRef {
+        op: String,
+        id: i64,
+    },
     /// point X Y ["label"]
-    PointAt { x: i64, y: i64, label: String },
+    PointAt {
+        x: i64,
+        y: i64,
+        label: String,
+    },
     /// el_press, el_type, el_focus, el_point
-    Element { el: i64, element: Element, table: Option<String>, text: Option<String>, label: Option<String> },
+    Element {
+        el: i64,
+        element: Element,
+        table: Option<String>,
+        text: Option<String>,
+        label: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -445,11 +526,7 @@ fn element_line(
     elements: Option<&dyn ElementLookup>,
 ) -> Option<Parsed> {
     let Some(m) = RE_ELEMENT.captures(rest) else {
-        return if first_upper(verb_word) {
-            None
-        } else {
-            cx.bad(format!("{verb} needs #N (an element id from the table)"))
-        };
+        return if first_upper(verb_word) { None } else { cx.bad(format!("{verb} needs #N (an element id from the table)")) };
     };
     let n: i64 = m[1].parse().unwrap_or(0);
     let mut tail = m[2].trim().to_string();
@@ -853,11 +930,9 @@ pub fn grid_to_frame(cmd: &Command, width: i64, height: i64) -> Command {
             Args::Rect { x: gx(*x), y: gy(*y), w: grid_len_to_px(*w, width), h: grid_len_to_px(*h, height) }
         }
         Args::PointAt { x, y, label } => Args::PointAt { x: gx(*x), y: gy(*y), label: label.clone() },
-        Args::Circle { x, y, r } => Args::Circle {
-            x: gx(*x),
-            y: gy(*y),
-            r: grid_len_to_px(*r, py_round_int((width + height) as f64 / 2.0)),
-        },
+        Args::Circle { x, y, r } => {
+            Args::Circle { x: gx(*x), y: gy(*y), r: grid_len_to_px(*r, py_round_int((width + height) as f64 / 2.0)) }
+        }
         other => other.clone(),
     };
     let mut out = Command { verb: cmd.verb.clone(), args, raw: cmd.raw.clone(), index: cmd.index, source: Some(cmd.raw.clone()) };
@@ -882,10 +957,7 @@ pub struct LineParser<'a> {
 impl<'a> LineParser<'a> {
     pub fn new(width: Option<i64>, height: Option<i64>, space: &str, elements: Option<&'a dyn ElementLookup>) -> Result<Self> {
         if !COORDINATE_SPACES.contains(&space) {
-            return Err(Error::value(format!(
-                "unknown coordinate space {}; use one of ('pixels', 'norm1000')",
-                py_repr(space)
-            )));
+            return Err(Error::value(format!("unknown coordinate space {}; use one of ('pixels', 'norm1000')", py_repr(space))));
         }
         if space == NORM1000 && !matches!((width, height), (Some(w), Some(h)) if w > 0 && h > 0) {
             // Without the frame size, grid points cannot be converted and
@@ -964,7 +1036,13 @@ impl<'a> LineParser<'a> {
     }
 }
 
-pub fn parse_all(text: &str, width: Option<i64>, height: Option<i64>, space: &str, elements: Option<&dyn ElementLookup>) -> Result<Vec<Parsed>> {
+pub fn parse_all(
+    text: &str,
+    width: Option<i64>,
+    height: Option<i64>,
+    space: &str,
+    elements: Option<&dyn ElementLookup>,
+) -> Result<Vec<Parsed>> {
     let mut p = LineParser::new(width, height, space, elements)?;
     let mut out = p.feed(text);
     out.extend(p.flush());

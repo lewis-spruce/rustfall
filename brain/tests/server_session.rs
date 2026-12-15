@@ -92,8 +92,7 @@ fn streaming_and_audio() {
 #[test]
 fn nack_stops_pending_and_requires_fresh_frame() {
     run(async {
-        let (mut ws, s) =
-            client(config("fake", "fake", "fake:search"), Factories::default(), create("dry-run", json!({}))).await;
+        let (mut ws, s) = client(config("fake", "fake", "fake:search"), Factories::default(), create("dry-run", json!({}))).await;
         ws.send("input.text.append", json!({"text": "test"})).await;
         ws.command().await;
         ws.send("computer.input.nack", json!({"scope": "user-input", "cmd_ids": []})).await;
@@ -152,8 +151,7 @@ fn confirmations_off_never_asks() {
 #[test]
 fn consent_confirmation_and_revocation() {
     run(async {
-        let (mut ws, s) =
-            client(config("fake", "fake", "fake:search"), Factories::default(), create("dry-run", json!({}))).await;
+        let (mut ws, s) = client(config("fake", "fake", "fake:search"), Factories::default(), create("dry-run", json!({}))).await;
         assert!(s.call("set_mode", &args(json!({"mode": "drive"}))).await.is_err());
         ws.send("client.state", json!({"drive_consent": true})).await;
         ws.send("bad", json!({})).await;
@@ -309,8 +307,7 @@ fn confirmation_approval_and_task_events() {
 fn dry_run_only_for_a_scripted_planner_outside_dry_run() {
     run(async {
         let (mut ws, s) =
-            client(config("fake:demo", "fake", "fake:search"), Factories::default(), create("background", json!({})))
-                .await;
+            client(config("fake:demo", "fake", "fake:search"), Factories::default(), create("background", json!({}))).await;
         ws.send("input.text.append", json!({"text": "show me a dry run"})).await;
         let e = ws.until("error", json!({"code": "dry_run_only"})).await;
         assert!(e["message"].as_str().unwrap().contains("dry-run only"));
@@ -335,9 +332,7 @@ fn malformed_media_does_not_end_session() {
             ws.until("error", json!({"code": "bad_event"})).await;
         }
         let deep = "[".repeat(2000) + &"]".repeat(2000);
-        for t in
-            [r#"{"type":"client.state","data":{"held":null}}"#, r#"{"type":"client.state","data":[]}"#, deep.as_str()]
-        {
+        for t in [r#"{"type":"client.state","data":{"held":null}}"#, r#"{"type":"client.state","data":[]}"#, deep.as_str()] {
             ws.send_raw(t).await;
             ws.until("error", json!({"code": "bad_event"})).await;
         }
@@ -350,8 +345,7 @@ fn malformed_media_does_not_end_session() {
 #[test]
 fn inspect_overlay_and_say() {
     run(async {
-        let (mut ws, s) =
-            client(config("fake", "fake", "fake:search"), Factories::default(), create("dry-run", json!({}))).await;
+        let (mut ws, s) = client(config("fake", "fake", "fake:search"), Factories::default(), create("dry-run", json!({}))).await;
         let result = act(&s, &["inspect 1 2 30 40", "say \"look\""]);
         let ink = ws.until("ink.draw", json!({"shape": "rect"})).await;
         assert_eq!(ink["params"]["w"], 30);
@@ -377,8 +371,12 @@ fn session_timeout_reports_a_stopped_task_with_a_timeout_reason() {
         while let Ok(Outgoing::Text(t)) = rx.try_recv() {
             events.push(serde_json::from_str::<Value>(&t).unwrap());
         }
-        assert!(events.iter().any(|e| e["type"] == "error"
-            && e["data"] == json!({"code": "timeout", "message": "Task exceeded its time limit"})));
+        assert!(
+            events
+                .iter()
+                .any(|e| e["type"] == "error"
+                    && e["data"] == json!({"code": "timeout", "message": "Task exceeded its time limit"}))
+        );
         let id = t["task_id"].as_i64().unwrap();
         let d = s.describe(s.tasks.get(id).unwrap()).unwrap();
         assert_eq!(d["state"], "stopped");
@@ -482,17 +480,11 @@ fn every_frame_of_a_fake_dry_run_session_is_a_brain_event_in_the_spec() {
             }
         }
         let brain: Vec<String> = spec_events("brain-to-client").into_iter().map(|(k, _)| k).collect();
-        let kinds: std::collections::BTreeSet<String> =
-            ws.seen.iter().map(|e| e["type"].as_str().unwrap().to_string()).collect();
+        let kinds: std::collections::BTreeSet<String> = ws.seen.iter().map(|e| e["type"].as_str().unwrap().to_string()).collect();
         assert!(kinds.iter().all(|k| brain.contains(k)), "{kinds:?}");
-        for k in [
-            "session.created",
-            "computer.label.updated",
-            "computer.commands",
-            "computer.safety.started",
-            "say",
-            "clock.report",
-        ] {
+        for k in
+            ["session.created", "computer.label.updated", "computer.commands", "computer.safety.started", "say", "clock.report"]
+        {
             assert!(kinds.contains(k), "{k} never sent");
         }
     });
@@ -516,12 +508,8 @@ fn a_provider_error_ends_the_task_with_an_error_event() {
         }
     }
     run(async {
-        let (mut ws, s) = client(
-            config("fake", "fake", "fake:search"),
-            with_provider(Arc::new(Broken)),
-            create("dry-run", json!({})),
-        )
-        .await;
+        let (mut ws, s) =
+            client(config("fake", "fake", "fake:search"), with_provider(Arc::new(Broken)), create("dry-run", json!({}))).await;
         ws.send("input.text.append", json!({"text": "do it"})).await;
         ws.until("error", json!({"code": "error"})).await;
         ws.until("task.updated", json!({"state": "stopped"})).await;
@@ -587,13 +575,13 @@ fn live_mode_starts_and_esc_twice_ends_it() {
 #[test]
 fn an_unknown_frame_size_asks_for_window_rects_then_passes() {
     run(async {
-        let create =
-            json!({"mode": "dry-run", "modes": ["dry-run"], "target_app": "FixtureApp", "capabilities": ["ax.query"]});
+        let create = json!({"mode": "dry-run", "modes": ["dry-run"], "target_app": "FixtureApp", "capabilities": ["ax.query"]});
         let (mut ws, s) = client(config("fake", "local", "fake:search"), Factories::default(), create).await;
         s.set_frame_guard(Some(rustfall_brain::privacy::FrameGuard::new(&[[0, 0, 10, 10]], Some((400, 300)), 0.02)));
         ws.send_bytes(frame(18, WHITE)).await;
         let q = ws.until("ax.query", json!({})).await;
-        let reply = json!({"query_id": q["query_id"], "app": "FixtureApp", "elements": [], "frame": [W, H], "windows": [[0, 0, W, H]]});
+        let reply =
+            json!({"query_id": q["query_id"], "app": "FixtureApp", "elements": [], "frame": [W, H], "windows": [[0, 0, W, H]]});
         ws.send("ax.result", reply).await;
         for _ in 0..200 {
             if s.with_frame_guard(|g| g.is_some_and(|g| g.by_size.contains_key(&(W, H)))) {

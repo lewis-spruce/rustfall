@@ -8,6 +8,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures_util::future::BoxFuture;
+use futures_util::{SinkExt, StreamExt};
+use image::{Rgb, RgbImage};
+use rmpv::Value;
 use rustfall_brain::capture::gate::{decode_jpeg, encode_jpeg};
 use rustfall_brain::capture::ring::{FrameRing, FrameSource};
 use rustfall_brain::cli::doctor::pointer_check_with;
@@ -21,10 +25,6 @@ use rustfall_brain::point::wire::{Rect, ServerMsg, decode, pack};
 use rustfall_brain::point::{PointDispatch, PointResult, Pointer, get_pointer, guard_for, pointer_url};
 use rustfall_brain::privacy::box_around;
 use rustfall_brain::types::Frame;
-use futures_util::future::BoxFuture;
-use futures_util::{SinkExt, StreamExt};
-use image::{Rgb, RgbImage};
-use rmpv::Value;
 use tokio_tungstenite::tungstenite::Message;
 
 const W: u32 = 400;

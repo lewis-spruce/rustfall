@@ -100,7 +100,12 @@ mod tests {
     fn maps_controls_and_never_lists_password_fields_or_other_processes() {
         let me = TargetBinding { pid: 10, start_time: 99 };
         let el = |control_type, name: &str, pid, rect| UiaElement {
-            control_type, name: name.into(), is_enabled: true, process_id: pid, rect, ..Default::default()
+            control_type,
+            name: name.into(),
+            is_enabled: true,
+            process_id: pid,
+            rect,
+            ..Default::default()
         };
         let mut pw = el(control::EDIT, "Password", 10, [0, 40, 100, 20]);
         pw.is_password = true;

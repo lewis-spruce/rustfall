@@ -235,7 +235,13 @@ pub fn host_app(cfg: &Config) -> String {
 }
 
 /// Plain-word fixes for what `doctor` found. Empty = nothing to fix.
-pub fn doctor_fixes(perms: &[Perm], key_vendors: &HashSet<String>, local_up: &HashSet<String>, cfg: &Config, host: &str) -> Vec<String> {
+pub fn doctor_fixes(
+    perms: &[Perm],
+    key_vendors: &HashSet<String>,
+    local_up: &HashSet<String>,
+    cfg: &Config,
+    host: &str,
+) -> Vec<String> {
     let mut fixes = vec![];
     for (name, status, _) in perms {
         if name == "Microphone" {
@@ -371,7 +377,8 @@ pub fn chatgpt_plan_check_with(
         "signed-out" => "not signed in",
         _ => "sign-in state unknown",
     };
-    let line = format!("Codex CLI at {codex}, {words}{}", if selected { "; selected" } else { "; use it with --provider chatgpt:" });
+    let line =
+        format!("Codex CLI at {codex}, {words}{}", if selected { "; selected" } else { "; use it with --provider chatgpt:" });
     let fix = (selected && matches!(state, "signed-out" | "unknown"))
         .then(|| format!("The ChatGPT plan is selected but the Codex CLI is {words}. {}", chatgpt::SIGN_IN_HINT));
     (line, fix)
@@ -404,11 +411,7 @@ pub(crate) async fn ping(spec: &str, cfg: &Config) -> String {
         }
     }
     let total = t0.elapsed().as_secs_f64() * 1000.0;
-    format!(
-        "ok  first token {:.0} ms, total {total:.0} ms, reply {}",
-        first.unwrap_or(0.0),
-        py_repr(take_chars(text.trim(), 20))
-    )
+    format!("ok  first token {:.0} ms, total {total:.0} ms, reply {}", first.unwrap_or(0.0), py_repr(take_chars(text.trim(), 20)))
 }
 
 pub fn cmd_doctor(args: &DoctorArgs, io: &mut Io) -> Result<i32, ConfigError> {
@@ -475,11 +478,8 @@ pub fn cmd_doctor(args: &DoctorArgs, io: &mut Io) -> Result<i32, ConfigError> {
     for line in selected_key_report(&cfg, app_provider.as_deref(), app_saved) {
         let _ = writeln!(out, "{line}");
     }
-    let how = if cfg!(windows) {
-        "start with rustfall serve"
-    } else {
-        "rustfall.app starts one by itself; by hand: rustfall serve"
-    };
+    let how =
+        if cfg!(windows) { "start with rustfall serve" } else { "rustfall.app starts one by itself; by hand: rustfall serve" };
     let brain = if port_open("127.0.0.1", 8765) { "running".to_string() } else { format!("not running ({how})") };
     let _ = writeln!(out, "Brain on 127.0.0.1:8765: {brain}");
     if args.ping {
@@ -499,7 +499,8 @@ pub fn cmd_doctor(args: &DoctorArgs, io: &mut Io) -> Result<i32, ConfigError> {
     let _ = writeln!(out, "Pointer lane: {point_line}");
     let (plan_line, plan_fix) = chatgpt_plan_check(&cfg);
     let _ = writeln!(out, "ChatGPT plan: {plan_line}");
-    let keys: HashSet<String> = KEY_ENV_FOR.iter().filter(|(v, _)| cfg.api_key(v).is_some()).map(|(v, _)| v.to_string()).collect();
+    let keys: HashSet<String> =
+        KEY_ENV_FOR.iter().filter(|(v, _)| cfg.api_key(v).is_some()).map(|(v, _)| v.to_string()).collect();
     let mut up: HashSet<String> = local.iter().filter(|(_, s)| s.starts_with("reachable")).map(|(v, _)| v.clone()).collect();
     if plan_line.contains("signed in with ChatGPT") {
         up.insert("chatgpt".into()); // the user's ChatGPT plan is a usable model with no key
@@ -552,7 +553,8 @@ mod tests {
     #[test]
     fn doctor_explains_missing_permissions_and_keys() {
         let c = cfg(&[]);
-        let perms = vec![perm("Screen Recording", "MISSING", ""), perm("Accessibility", "ok", ""), perm("Microphone", "DENIED", "")];
+        let perms =
+            vec![perm("Screen Recording", "MISSING", ""), perm("Accessibility", "ok", ""), perm("Microphone", "DENIED", "")];
         let fixes = doctor_fixes(&perms, &set(&[]), &set(&[]), &c, "Terminal");
         let text = fixes.join("\n");
         assert_eq!(fixes.len(), 3);

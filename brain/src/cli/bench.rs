@@ -18,20 +18,10 @@ pub fn cmd_bench(args: &BenchArgs, io: &mut Io) -> Result<i32, ConfigError> {
     }
     let cfg = config_from_args(
         &args.common,
-        FlagOverrides {
-            provider: None,
-            decider: None,
-            max_turns: None,
-            fps: None,
-            stt: None,
-            runs_dir: None,
-        },
+        FlagOverrides { provider: None, decider: None, max_turns: None, fps: None, stt: None, runs_dir: None },
     )?;
     let display = crate::capture::displays::pick_display(cfg.display);
-    let backend = crate::capture::backends::make_backend(
-        &args.common.capture_backend,
-        &cfg.exclude_bundle_ids,
-    );
+    let backend = crate::capture::backends::make_backend(&args.common.capture_backend, &cfg.exclude_bundle_ids);
     let (display, mut backend) = match (display, backend) {
         (Ok(d), Ok(b)) => (d, b),
         (Err(e), _) | (_, Err(e)) => {
@@ -51,8 +41,7 @@ pub fn cmd_bench(args: &BenchArgs, io: &mut Io) -> Result<i32, ConfigError> {
             }
         };
         let t1 = Instant::now();
-        let jpeg =
-            crate::capture::gate::encode_jpeg(&img, cfg.jpeg_quality as u8).unwrap_or_default();
+        let jpeg = crate::capture::gate::encode_jpeg(&img, cfg.jpeg_quality as u8).unwrap_or_default();
         grabs.push(t1.duration_since(t0).as_secs_f64() * 1000.0);
         encs.push(t1.elapsed().as_secs_f64() * 1000.0);
         sizes.push(jpeg.len());
@@ -75,27 +64,16 @@ pub fn cmd_bench(args: &BenchArgs, io: &mut Io) -> Result<i32, ConfigError> {
         sizes[sizes.len() / 2] / 1024
     );
     if let Some(spec) = &args.provider {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("runtime");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
         for _ in 0..args.provider_n {
-            let _ = writeln!(
-                io.out,
-                "{spec}: {}",
-                rt.block_on(super::doctor::ping(spec, &cfg))
-            );
+            let _ = writeln!(io.out, "{spec}: {}", rt.block_on(super::doctor::ping(spec, &cfg)));
         }
     }
     Ok(0)
 }
 
 fn bench_live_cmd(args: &BenchArgs, io: &mut Io) -> i32 {
-    let (rustfall, fixture) = default_paths(
-        &repo_root(),
-        args.rustfall.as_deref(),
-        args.fixture.as_deref(),
-    );
+    let (rustfall, fixture) = default_paths(&repo_root(), args.rustfall.as_deref(), args.fixture.as_deref());
     for p in [&rustfall, &fixture] {
         if !p.exists() {
             let _ = writeln!(

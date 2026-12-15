@@ -70,14 +70,7 @@ pub struct VoiceEvent {
 
 impl VoiceEvent {
     fn new(kind: VoiceKind, text: String, t: f64) -> Self {
-        VoiceEvent {
-            kind,
-            text,
-            t,
-            probability: None,
-            stt_ms: 0.0,
-            decide_ms: 0.0,
-        }
+        VoiceEvent { kind, text, t, probability: None, stt_ms: 0.0, decide_ms: 0.0 }
     }
 }
 
@@ -144,16 +137,9 @@ impl VoicePipeline {
             questions.push(intent_complete());
         }
         let t0 = Instant::now();
-        let answers = tokio::time::timeout(
-            Duration::from_secs(5),
-            decider.decide(&questions, DecideInput::text(text)),
-        )
-        .await;
+        let answers = tokio::time::timeout(Duration::from_secs(5), decider.decide(&questions, DecideInput::text(text))).await;
         let p = match answers {
-            Ok(Ok(answers)) => answers
-                .iter()
-                .filter_map(|a| a.probability)
-                .reduce(f64::min),
+            Ok(Ok(answers)) => answers.iter().filter_map(|a| a.probability).reduce(f64::min),
             _ => None,
         };
         (p, ms_since(t0))
@@ -171,17 +157,8 @@ impl VoicePipeline {
             return;
         };
         let stt_ms = ms_since(t0);
-        self.push(VoiceEvent {
-            stt_ms,
-            ..VoiceEvent::new(
-                VoiceKind::Partial,
-                text.clone(),
-                start.elapsed().as_secs_f64(),
-            )
-        });
-        if self.fired.load(Ordering::SeqCst)
-            || text.split_whitespace().count() < self.min_words_for_intent
-        {
+        self.push(VoiceEvent { stt_ms, ..VoiceEvent::new(VoiceKind::Partial, text.clone(), start.elapsed().as_secs_f64()) });
+        if self.fired.load(Ordering::SeqCst) || text.split_whitespace().count() < self.min_words_for_intent {
             return;
         }
         let (p, dms) = self.addressed(&text, true).await;
@@ -239,11 +216,7 @@ impl VoicePipeline {
         let text = match self.stt.transcribe(&pcm, rate).await {
             Ok(t) => t,
             Err(e) => {
-                self.push(VoiceEvent::new(
-                    VoiceKind::Ignored,
-                    format!("stt failed: {e}"),
-                    start.elapsed().as_secs_f64(),
-                ));
+                self.push(VoiceEvent::new(VoiceKind::Ignored, format!("stt failed: {e}"), start.elapsed().as_secs_f64()));
                 return;
             }
         };
@@ -252,18 +225,10 @@ impl VoicePipeline {
             return;
         }
         let fired = self.fired.load(Ordering::SeqCst);
-        let (p, dms) = if fired {
-            (Some(1.0), 0.0)
-        } else {
-            self.addressed(&text, false).await
-        };
+        let (p, dms) = if fired { (Some(1.0), 0.0) } else { self.addressed(&text, false).await };
         // p is None only when a configured decider failed or gave no answer:
         // fail closed, so speech nobody judged as addressed never starts a task.
-        let kind = if p.is_some_and(|p| p >= 0.5) {
-            VoiceKind::Final
-        } else {
-            VoiceKind::Ignored
-        };
+        let kind = if p.is_some_and(|p| p >= 0.5) { VoiceKind::Final } else { VoiceKind::Ignored };
         self.push(VoiceEvent {
             kind,
             text: text.clone(),
@@ -317,26 +282,19 @@ impl VoicePipeline {
                         self.fired.store(false, Ordering::SeqCst);
                     }
                     VadKind::Speech => {
-                        if last_partial.elapsed().as_secs_f64() >= self.partial_every_s
-                            && pending.is_none()
-                        {
+                        if last_partial.elapsed().as_secs_f64() >= self.partial_every_s && pending.is_none() {
                             last_partial = Instant::now();
                             pending_fired.store(false, Ordering::SeqCst);
-                            pending =
-                                Some(Box::pin(self.partial(ev.pcm, r, start, &pending_fired)));
+                            pending = Some(Box::pin(self.partial(ev.pcm, r, start, &pending_fired)));
                         }
                     }
-                    VadKind::End => {
-                        self.finish(ev.pcm, r, start, &mut pending, &pending_fired)
-                            .await
-                    }
+                    VadKind::End => self.finish(ev.pcm, r, start, &mut pending, &pending_fired).await,
                 }
             }
         }
         if let Some(v) = vad.as_mut() {
             for ev in v.flush() {
-                self.finish(ev.pcm, rate, start, &mut pending, &pending_fired)
-                    .await;
+                self.finish(ev.pcm, rate, start, &mut pending, &pending_fired).await;
             }
         }
         if let Some(p) = pending.take() {

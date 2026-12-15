@@ -70,11 +70,7 @@ pub fn serve_notes(cfg: &mut Config) -> Vec<String> {
     let vendor = key_vendor(&cfg.provider);
     if !vendor_has_key(cfg, &cfg.provider) {
         let v = vendor.clone().unwrap_or_default();
-        let env = KEY_ENV_FOR
-            .iter()
-            .find(|(k, _)| *k == v)
-            .map(|(_, e)| e.to_string())
-            .unwrap_or_else(|| format!("a {v} key"));
+        let env = KEY_ENV_FOR.iter().find(|(k, _)| *k == v).map(|(_, e)| e.to_string()).unwrap_or_else(|| format!("a {v} key"));
         if from_app.is_some() {
             notes.push(format!(
                 "model {} needs {env}, which is not saved in rustfall.app: tasks will fail until you paste it in \
@@ -170,8 +166,7 @@ pub fn cmd_serve(a: &ServeArgs, io: &mut Io) -> Result<i32, ConfigError> {
     if !pointer.is_empty() && pointer != "off" && pointer != "none" {
         match crate::point::pointer_url(&cfg.pointer, &cfg) {
             Ok(url) => {
-                let _ =
-                    writeln!(io.out, "pointer lane: {} at {url} (used only by clients with a target app)", cfg.pointer);
+                let _ = writeln!(io.out, "pointer lane: {} at {url} (used only by clients with a target app)", cfg.pointer);
             }
             Err(e) => {
                 let _ = writeln!(io.err, "error: {}", e.message);

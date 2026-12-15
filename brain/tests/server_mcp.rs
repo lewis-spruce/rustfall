@@ -35,8 +35,7 @@ fn text(result: &Value, i: usize) -> String {
 #[test]
 fn sdk_tools() {
     run(async {
-        let (mut ws, s) =
-            client(config("fake", "fake", "fake:search"), Factories::default(), create("dry-run", json!({}))).await;
+        let (mut ws, s) = client(config("fake", "fake", "fake:search"), Factories::default(), create("dry-run", json!({}))).await;
         let server = Server::new(Arc::new(s.clone()));
         let init = rpc(&server, 1, "initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}})).await;
         assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
@@ -51,9 +50,7 @@ fn sdk_tools() {
         assert_eq!(tool(&server, "rustfall_set_mode", json!({"mode": "turbo"})).await["isError"], true);
         let q = json!({"name": "ok", "kind": "predicate", "instructions": "Ready?"});
         assert!(text(&tool(&server, "rustfall_decide", json!({"questions": [q]})).await, 0).contains("probability"));
-        assert!(
-            text(&tool(&server, "rustfall_act", json!({"lines": ["type \"sudo test\""]})).await, 0).contains("denied")
-        );
+        assert!(text(&tool(&server, "rustfall_act", json!({"lines": ["type \"sudo test\""]})).await, 0).contains("denied"));
         assert_eq!(tool(&server, "rustfall_act", json!({"lines": ["click 500 500"]})).await["isError"], true);
         let started = tool(&server, "rustfall_run_task", json!({"text": "hello"})).await;
         let key = serde_json::from_str::<Value>(&text(&started, 0)).unwrap()["task_id"].clone();
@@ -85,9 +82,7 @@ fn http_auth() {
             for a in auth {
                 b = b.header("authorization", a);
             }
-            b.header("accept", "application/json, text/event-stream")
-                .body(Full::new(Bytes::from(body.clone())))
-                .unwrap()
+            b.header("accept", "application/json, text/event-stream").body(Full::new(Bytes::from(body.clone()))).unwrap()
         };
         let good = format!("Bearer {token}");
         for auth in [vec![], vec!["Bearer wrong".to_string()], vec![good.clone(), good.clone()]] {
@@ -98,8 +93,7 @@ fn http_auth() {
         assert_eq!(r.status(), 200);
         let text = String::from_utf8(r.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
         assert!(text.contains("rustfall_observe"));
-        let get =
-            hyper::Request::builder().uri("/mcp").header("authorization", good).body(Full::new(Bytes::new())).unwrap();
+        let get = hyper::Request::builder().uri("/mcp").header("authorization", good).body(Full::new(Bytes::new())).unwrap();
         assert_eq!(http::handle(server, expected, get).await.status(), 405);
     });
 }
@@ -117,8 +111,7 @@ impl LocalCapture for OneShot {
 fn one_shot(seen: Arc<Mutex<Vec<(f64, u32, u8)>>>) -> Factories {
     Factories {
         capture: Arc::new(move |cfg: &Config, ring, clock| {
-            let backend =
-                Box::new(StaticCapture { image: image::RgbImage::from_pixel(128, 96, image::Rgb([255, 255, 255])) });
+            let backend = Box::new(StaticCapture { image: image::RgbImage::from_pixel(128, 96, image::Rgb([255, 255, 255])) });
             let c = capturer_for(cfg, backend, DisplayGeometry::new(1, 0.0, 0.0, 128.0, 96.0, 1.0), ring, clock);
             seen.lock().unwrap().push((c.fps, c.max_edge, c.jpeg_quality));
             Ok(Box::new(OneShot(c)) as Box<dyn LocalCapture>)
@@ -138,8 +131,7 @@ fn local_observe_uses_capture_settings() {
         let result = tool(&server, "rustfall_observe", json!({})).await;
         assert_eq!(result["isError"], false, "{result}");
         use base64::Engine as _;
-        let jpeg =
-            base64::engine::general_purpose::STANDARD.decode(result["content"][1]["data"].as_str().unwrap()).unwrap();
+        let jpeg = base64::engine::general_purpose::STANDARD.decode(result["content"][1]["data"].as_str().unwrap()).unwrap();
         let img = image::load_from_memory(&jpeg).unwrap();
         assert_eq!((img.width(), img.height()), (64, 48));
         assert_eq!(*seen.lock().unwrap(), [(1.0, 64, 50)]);
@@ -151,9 +143,8 @@ fn local_observe_uses_capture_settings() {
 fn fallback_starts_capture_and_simulates() {
     run(async {
         let home = temp_dir("bridge");
-        let factory = Box::new(|| {
-            Ok(Session::with_factories(config("fake", "fake", "fake:search"), None, one_shot(Arc::default())))
-        });
+        let factory =
+            Box::new(|| Ok(Session::with_factories(config("fake", "fake", "fake:search"), None, one_shot(Arc::default()))));
         let bridge = Bridge::with_local(home.clone(), 8765, factory);
         assert_eq!(bridge.call("observe", args(json!({}))).await.unwrap()["mode"], "dry-run");
         let out = bridge.call("act", args(json!({"lines": ["click 2 3"]}))).await.unwrap();
@@ -199,8 +190,7 @@ fn bridge_reaches_the_app_session_through_the_control_socket() {
         assert_eq!(*local_built.lock().unwrap(), 1);
         // An app connects (offering background mode).
         let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        let (mut ws, _) =
-            tokio_tungstenite::client_async(format!("ws://127.0.0.1:{port}/v1/session"), stream).await.unwrap();
+        let (mut ws, _) = tokio_tungstenite::client_async(format!("ws://127.0.0.1:{port}/v1/session"), stream).await.unwrap();
         let create = json!({"type": "session.create", "data": {"mode": "dry-run", "modes": ["dry-run", "background"]}});
         ws.send(Message::text(create.to_string())).await.unwrap();
         let mut answer = Value::Null;
@@ -316,14 +306,12 @@ fn mcp_over_stdio_lists_and_calls_tools() {
         out.read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap()
     };
-    let init =
-        ask(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}));
+    let init = ask(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}));
     assert_eq!(init["result"]["serverInfo"]["name"], "rustfall");
     let tools = ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
     assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 9);
-    let tasks = ask(
-        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "rustfall_tasks", "arguments": {}}}),
-    );
+    let tasks =
+        ask(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "rustfall_tasks", "arguments": {}}}));
     assert_eq!(tasks["result"]["structuredContent"], json!({"result": []}), "{tasks}");
     drop(stdin);
     assert!(child.wait().unwrap().success());

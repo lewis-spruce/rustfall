@@ -30,18 +30,59 @@ pub const WHEEL_DELTA: i64 = 120;
 pub const MODIFIER_VKS: [u16; 5] = [0x10, 0x11, 0x12, 0x5B, 0x5C];
 
 const NAMED: &[(&str, u16)] = &[
-    ("delete", 0x08), ("backspace", 0x08), ("tab", 0x09), ("return", 0x0D), ("enter", 0x0D),
-    ("capslock", 0x14), ("escape", 0x1B), ("esc", 0x1B), ("space", 0x20), ("pageup", 0x21),
-    ("pagedown", 0x22), ("end", 0x23), ("home", 0x24), ("left", 0x25), ("up", 0x26), ("right", 0x27),
-    ("down", 0x28), ("forwarddelete", 0x2E), ("help", 0x2F), ("cmd", 0x5B), ("win", 0x5B),
-    ("rightcmd", 0x5C), ("shift", 0xA0), ("rightshift", 0xA1), ("control", 0xA2), ("ctrl", 0xA2),
-    ("rightcontrol", 0xA3), ("option", 0xA4), ("alt", 0xA4), ("rightoption", 0xA5), ("mute", 0xAD),
-    ("volumedown", 0xAE), ("volumeup", 0xAF),
+    ("delete", 0x08),
+    ("backspace", 0x08),
+    ("tab", 0x09),
+    ("return", 0x0D),
+    ("enter", 0x0D),
+    ("capslock", 0x14),
+    ("escape", 0x1B),
+    ("esc", 0x1B),
+    ("space", 0x20),
+    ("pageup", 0x21),
+    ("pagedown", 0x22),
+    ("end", 0x23),
+    ("home", 0x24),
+    ("left", 0x25),
+    ("up", 0x26),
+    ("right", 0x27),
+    ("down", 0x28),
+    ("forwarddelete", 0x2E),
+    ("help", 0x2F),
+    ("cmd", 0x5B),
+    ("win", 0x5B),
+    ("rightcmd", 0x5C),
+    ("shift", 0xA0),
+    ("rightshift", 0xA1),
+    ("control", 0xA2),
+    ("ctrl", 0xA2),
+    ("rightcontrol", 0xA3),
+    ("option", 0xA4),
+    ("alt", 0xA4),
+    ("rightoption", 0xA5),
+    ("mute", 0xAD),
+    ("volumedown", 0xAE),
+    ("volumeup", 0xAF),
 ];
 
 const EXTENDED: &[&str] = &[
-    "pageup", "pagedown", "end", "home", "left", "up", "right", "down", "forwarddelete", "cmd", "win",
-    "rightcmd", "rightcontrol", "rightoption", "mute", "volumedown", "volumeup",
+    "pageup",
+    "pagedown",
+    "end",
+    "home",
+    "left",
+    "up",
+    "right",
+    "down",
+    "forwarddelete",
+    "cmd",
+    "win",
+    "rightcmd",
+    "rightcontrol",
+    "rightoption",
+    "mute",
+    "volumedown",
+    "volumeup",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,20 +238,25 @@ mod tests {
         let ev = |e| vec![e];
         let r = records(&ev(PlannedEvent::MouseMove { x: 960.0, y: 540.0 }), screen).unwrap();
         assert_eq!(r, vec![Record::Mouse { dx: 32785, dy: 32798, data: 0, flags: 0xC001 }]);
-        let r = records(&[PlannedEvent::KeyDown { key: "control".into() }, PlannedEvent::KeyUp { key: "right".into() }], screen).unwrap();
+        let r = records(&[PlannedEvent::KeyDown { key: "control".into() }, PlannedEvent::KeyUp { key: "right".into() }], screen)
+            .unwrap();
         assert_eq!(r, vec![Record::Key { vk: 0xA2, scan: 0, flags: 0 }, Record::Key { vk: 0x27, scan: 0, flags: 3 }]);
         let r = records(&ev(PlannedEvent::Unicode { text: "é😀".into() }), screen).unwrap();
         assert_eq!(r.len(), 6, "one BMP unit plus a surrogate pair, down and up each");
         // 80 px down and 40 px right: two notches down, one right (as Python's windows.py).
         let r = records(&ev(PlannedEvent::Scroll { dx: 40, dy: 80 }), screen).unwrap();
-        assert_eq!(r, vec![
-            Record::Mouse { dx: 0, dy: 0, data: -240, flags: MOUSEEVENTF_WHEEL },
-            Record::Mouse { dx: 0, dy: 0, data: 120, flags: MOUSEEVENTF_HWHEEL },
-        ]);
+        assert_eq!(
+            r,
+            vec![
+                Record::Mouse { dx: 0, dy: 0, data: -240, flags: MOUSEEVENTF_WHEEL },
+                Record::Mouse { dx: 0, dy: 0, data: 120, flags: MOUSEEVENTF_HWHEEL },
+            ]
+        );
         // Any non-zero distance scrolls at least one notch; up is positive.
-        assert_eq!(records(&ev(PlannedEvent::Scroll { dx: 0, dy: -5 }), screen).unwrap(), vec![
-            Record::Mouse { dx: 0, dy: 0, data: 120, flags: MOUSEEVENTF_WHEEL },
-        ]);
+        assert_eq!(
+            records(&ev(PlannedEvent::Scroll { dx: 0, dy: -5 }), screen).unwrap(),
+            vec![Record::Mouse { dx: 0, dy: 0, data: 120, flags: MOUSEEVENTF_WHEEL },]
+        );
         // 273 lines is the most the signed 16-bit wheel field holds: 10920 px.
         assert_eq!(records(&ev(PlannedEvent::Scroll { dx: 0, dy: 273 * 40 }), screen).unwrap().len(), 1);
         assert!(records(&ev(PlannedEvent::Scroll { dx: 0, dy: 274 * 40 }), screen).is_err());

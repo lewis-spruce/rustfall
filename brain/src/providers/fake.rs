@@ -10,8 +10,7 @@ use crate::env::{Env, strerror};
 use crate::error::{Error, Result};
 use crate::types::Message;
 
-pub const DEFAULT_SCRIPT: &str =
-    "press cmd+space\ntype \"Safari\"\npress return\nwait 500\ndone \"opened Safari (scripted)\"\n";
+pub const DEFAULT_SCRIPT: &str = "press cmd+space\ntype \"Safari\"\npress return\nwait 500\ndone \"opened Safari (scripted)\"\n";
 /// `fake:demo`: the app's first-run dry run. No key, no network, and in
 /// dry-run mode the client only plans these events and draws the Drop.
 pub const DEMO_SCRIPT: &str = "say \"This is a dry run. I plan every click and key, and post nothing.\"\n\
@@ -115,11 +114,10 @@ impl Provider for FakeProvider {
 pub fn create(model: &str, env: &dyn Env) -> Result<FakeProvider> {
     let mut raw = String::new();
     if let Some(path) = env.var("RUSTFALL_FAKE_SCRIPT_FILE").filter(|p| !p.is_empty()) {
-        let bytes = std::fs::read(Path::new(&path)).map_err(|e| {
-            Error::value(format!("RUSTFALL_FAKE_SCRIPT_FILE: cannot read {path} ({})", strerror(&e)))
-        })?;
-        raw = String::from_utf8(bytes)
-            .map_err(|_| Error::value(format!("RUSTFALL_FAKE_SCRIPT_FILE: {path} is not UTF-8 text")))?;
+        let bytes = std::fs::read(Path::new(&path))
+            .map_err(|e| Error::value(format!("RUSTFALL_FAKE_SCRIPT_FILE: cannot read {path} ({})", strerror(&e))))?;
+        raw =
+            String::from_utf8(bytes).map_err(|_| Error::value(format!("RUSTFALL_FAKE_SCRIPT_FILE: {path} is not UTF-8 text")))?;
     }
     let script: Option<Vec<String>> = if raw.trim().is_empty() {
         None

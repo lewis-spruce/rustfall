@@ -87,10 +87,10 @@ async fn gate_asks_before_sends_deletes_payments_and_credentials() {
     gate.confirm = Some(recording_confirm(calls.clone()));
     let frame = Frame::new(vec![], 100, 100, 0.0);
     for (line, ctx) in [
-        ("press cmd+return", "Task: send the email to Anna"),   // send
-        ("press cmd+delete", "Task: tidy the folder"),          // delete
+        ("press cmd+return", "Task: send the email to Anna"),      // send
+        ("press cmd+delete", "Task: tidy the folder"),             // delete
         ("type \"4242 4242 4242 4242\"", "Task: pay the invoice"), // payment
-        ("type \"hunter2\"", "Task: sign in with my password"),  // credential
+        ("type \"hunter2\"", "Task: sign in with my password"),    // credential
     ] {
         let cmd = parse_line(line, LineOpts::size(100, 100)).unwrap().command().unwrap().clone();
         let v = gate.check(&cmd, Some(&frame), ctx).await;

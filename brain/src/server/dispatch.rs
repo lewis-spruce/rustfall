@@ -191,8 +191,7 @@ pub struct WireSink {
 
 impl WireSink {
     pub fn new(session: &Arc<Session>, scripted: bool) -> Self {
-        let local =
-            Executor::new(Box::new(DryRunBackend::new()), session.clock, Some(Arc::new(KillSwitch::default())), false);
+        let local = Executor::new(Box::new(DryRunBackend::new()), session.clock, Some(Arc::new(KillSwitch::default())), false);
         local.held.lock().unwrap().keys = session.client_held();
         WireSink { s: session.clone(), local, scripted }
     }
@@ -201,8 +200,7 @@ impl WireSink {
         let s = &self.s;
         let mode = s.mode();
         let err = |e: &str| {
-            let mut r =
-                ExecResult { command: cmd.clone(), events: vec![], posted_t: None, injected: false, error: None };
+            let mut r = ExecResult { command: cmd.clone(), events: vec![], posted_t: None, injected: false, error: None };
             r.error = Some(e.to_string());
             Ok(r)
         };
@@ -238,8 +236,7 @@ impl WireSink {
             }
         }
         let cmd_id = s.cmd_id();
-        let mut item =
-            json!({"cmd_id": cmd_id, "line": cmd.raw, "seq": frame.seq, "frame_seq": frame.seq, "mode": mode});
+        let mut item = json!({"cmd_id": cmd_id, "line": cmd.raw, "seq": frame.seq, "frame_seq": frame.seq, "mode": mode});
         if let Some(t) = target(cmd, frame) {
             item["target"] = t.to_json();
         }
@@ -261,13 +258,7 @@ impl WireSink {
         if let Args::Scroll { dx, dy, .. } = cmd.args {
             s.set_last_scroll(dx, dy); // "again" / "a little more" repeat it (instant commands)
         }
-        Ok(ExecResult {
-            command: cmd.clone(),
-            events: vec![],
-            posted_t: Some(s.clock.now()),
-            injected: false,
-            error: None,
-        })
+        Ok(ExecResult { command: cmd.clone(), events: vec![], posted_t: Some(s.clock.now()), injected: false, error: None })
     }
 }
 
@@ -315,13 +306,7 @@ impl DispatchHooks for WireHooks {
         })
     }
 
-    fn after<'a>(
-        &'a self,
-        brain: &'a Brain,
-        _cmd: &'a Command,
-        timing: &'a TimingRef,
-        frame: &'a Frame,
-    ) -> BoxFuture<'a, ()> {
+    fn after<'a>(&'a self, brain: &'a Brain, _cmd: &'a Command, timing: &'a TimingRef, frame: &'a Frame) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let s = &self.s;
             let held: HashSet<String> = brain.gate.held.lock().unwrap().clone();

@@ -28,19 +28,10 @@ pub type Script = Vec<Vec<(String, Map<String, Value>)>>;
 pub fn fixture_script() -> Script {
     let obj = |v: Value| v.as_object().cloned().unwrap_or_default();
     vec![
-        vec![(
-            "act".into(),
-            obj(json!({"lines": ["click @\"search field\"", "type \"Jev\"", "press enter"]})),
-        )],
+        vec![("act".into(), obj(json!({"lines": ["click @\"search field\"", "type \"Jev\"", "press enter"]})))],
         vec![
-            (
-                "act".into(),
-                obj(json!({"lines": ["click @\"second result\""]})),
-            ),
-            (
-                "check".into(),
-                obj(json!({"question": "Is the second result opened?"})),
-            ),
+            ("act".into(), obj(json!({"lines": ["click @\"second result\""]}))),
+            ("check".into(), obj(json!({"question": "Is the second result opened?"}))),
         ],
     ]
 }
@@ -71,11 +62,7 @@ impl FakeLiveBackend {
     pub fn new(model: &str, script: Option<Script>, silence_ms: u64, think_s: f64) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
         FakeLiveBackend {
-            model: if model.is_empty() {
-                "fixture".into()
-            } else {
-                model.into()
-            },
+            model: if model.is_empty() { "fixture".into() } else { model.into() },
             script: script.unwrap_or_else(fixture_script),
             silence_s: silence_ms as f64 / 1000.0,
             think_s,
@@ -133,8 +120,7 @@ impl LiveBackend for FakeLiveBackend {
             if v.quiet_s >= self.silence_s {
                 v.speaking = false;
                 let _ = self.tx.send(LiveEvent::activity(false));
-                let mut e =
-                    LiveEvent::text("transcript_in", format!("(utterance {})", v.utterance + 1));
+                let mut e = LiveEvent::text("transcript_in", format!("(utterance {})", v.utterance + 1));
                 e.is_final = true;
                 let _ = self.tx.send(e);
                 if let Some(calls) = self.script.get(v.utterance).cloned() {
@@ -164,16 +150,8 @@ impl LiveBackend for FakeLiveBackend {
         let _ = self.tx.send(LiveEvent::new("turn_complete"));
         Box::pin(async { Ok(()) })
     }
-    fn send_tool_result<'a>(
-        &'a self,
-        _call_id: &'a str,
-        name: &'a str,
-        result: Value,
-    ) -> BoxFuture<'a, Result<()>> {
-        self.results
-            .lock()
-            .unwrap()
-            .push((name.to_string(), result));
+    fn send_tool_result<'a>(&'a self, _call_id: &'a str, name: &'a str, result: Value) -> BoxFuture<'a, Result<()>> {
+        self.results.lock().unwrap().push((name.to_string(), result));
         let _ = self.tx.send(LiveEvent::usage(Usage::default()));
         Box::pin(async { Ok(()) })
     }

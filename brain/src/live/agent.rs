@@ -37,11 +37,7 @@ use crate::pyfmt::{py_repr, py_round, take_chars};
 use crate::types::{Frame, ToolSpec};
 
 pub fn live_prompt() -> String {
-    let (os, mod_key) = if cfg!(windows) {
-        ("Windows PC", "ctrl")
-    } else {
-        ("Mac", "cmd")
-    };
+    let (os, mod_key) = if cfg!(windows) { ("Windows PC", "ctrl") } else { ("Mac", "cmd") };
     format!(
         r#"You are rustfall, a voice and screen assistant on the user's {os}. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
 
@@ -63,11 +59,7 @@ If a tool fails, fix it or tell the user in a few words. If the user corrects yo
 }
 
 pub fn tools() -> Vec<ToolSpec> {
-    let t = |name: &str, desc: &str, params: Value| ToolSpec {
-        name: name.into(),
-        description: desc.into(),
-        parameters: params,
-    };
+    let t = |name: &str, desc: &str, params: Value| ToolSpec { name: name.into(), description: desc.into(), parameters: params };
     vec![
         t(
             "act",
@@ -97,18 +89,14 @@ pub fn tools() -> Vec<ToolSpec> {
     ]
 }
 
-static REF: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"@(?:"([^"]+)"|'([^']+)'|(t\d+)\b)"#).unwrap());
+static REF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"@(?:"([^"]+)"|'([^']+)'|(t\d+)\b)"#).unwrap());
 pub const RAW_TOLERANCE_PX: i64 = 16;
 
 /// Frames the agent watches.
 pub trait LiveFrames: Send + Sync {
     fn newest(&self) -> Option<Frame>;
-    fn wait_for<'a>(
-        &'a self,
-        pred: Box<dyn Fn(&Frame) -> bool + Send + Sync + 'a>,
-        timeout: f64,
-    ) -> BoxFuture<'a, Option<Frame>>;
+    fn wait_for<'a>(&'a self, pred: Box<dyn Fn(&Frame) -> bool + Send + Sync + 'a>, timeout: f64)
+    -> BoxFuture<'a, Option<Frame>>;
 }
 
 impl LiveFrames for FrameRing {
@@ -165,10 +153,7 @@ pub struct LiveMetrics {
 /// Cheap energy check on PCM16LE (RMS over full scale) of the first 100 ms.
 pub fn voiced(pcm: &[u8], threshold: f64) -> bool {
     let n = (pcm.len() / 2 * 2).min(4800);
-    let a: Vec<i16> = pcm[..n]
-        .chunks_exact(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]))
-        .collect();
+    let a: Vec<i16> = pcm[..n].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
     if a.is_empty() {
         return false;
     }
@@ -179,11 +164,7 @@ pub fn voiced(pcm: &[u8], threshold: f64) -> bool {
 pub const VOICED_THRESHOLD: f64 = 0.01;
 
 /// (changed fraction 0..1, bounding box x0 y0 x1 y1 in `cur` pixels).
-pub fn diff_box(
-    prev: Option<&RgbImage>,
-    cur: &RgbImage,
-    threshold: u8,
-) -> (f64, Option<(u32, u32, u32, u32)>) {
+pub fn diff_box(prev: Option<&RgbImage>, cur: &RgbImage, threshold: u8) -> (f64, Option<(u32, u32, u32, u32)>) {
     let (cw, ch) = cur.dimensions();
     let Some(prev) = prev.filter(|p| p.dimensions() == (cw, ch)) else {
         return (1.0, Some((0, 0, cw, ch)));
@@ -208,16 +189,8 @@ pub fn diff_box(
         return (0.0, None);
     }
     let (sx, sy) = (cw as f64 / w as f64, ch as f64 / h as f64);
-    let full = (
-        (x0 as f64 * sx) as u32,
-        (y0 as f64 * sy) as u32,
-        (x1 as f64 * sx) as u32 + 1,
-        (y1 as f64 * sy) as u32 + 1,
-    );
-    (
-        (x1 - x0) as f64 * (y1 - y0) as f64 / (w * h) as f64,
-        Some(full),
-    )
+    let full = ((x0 as f64 * sx) as u32, (y0 as f64 * sy) as u32, (x1 as f64 * sx) as u32 + 1, (y1 as f64 * sy) as u32 + 1);
+    ((x1 - x0) as f64 * (y1 - y0) as f64 / (w * h) as f64, Some(full))
 }
 
 #[derive(Default)]
@@ -245,12 +218,7 @@ pub struct AgentOpts {
 
 impl Default for AgentOpts {
     fn default() -> Self {
-        AgentOpts {
-            crop_below: 0.3,
-            keepalive_s: 60.0,
-            idle_gap_s: 3.0,
-            busy_hold_s: 4.0,
-        }
+        AgentOpts { crop_below: 0.3, keepalive_s: 60.0, idle_gap_s: 3.0, busy_hold_s: 4.0 }
     }
 }
 
@@ -292,11 +260,7 @@ impl LiveAgent {
             decider,
             opts,
             fixed_gap: Mutex::new(None),
-            st: Mutex::new(AgentState {
-                last_voice_t: -1e9,
-                last_tool_t: -1e9,
-                ..Default::default()
-            }),
+            st: Mutex::new(AgentState { last_voice_t: -1e9, last_tool_t: -1e9, ..Default::default() }),
             running_tools: AtomicUsize::new(0),
             cancel_epoch: tokio::sync::watch::channel(0).0,
             tool_tasks: Mutex::new(Vec::new()),
@@ -374,12 +338,7 @@ impl LiveAgent {
                 }
             }
             if let Err(e) = self.backend.send_audio(&pcm, 24000).await {
-                self.st
-                    .lock()
-                    .unwrap()
-                    .metrics
-                    .errors
-                    .push(take_chars(&err_text(&e), 200).to_string());
+                self.st.lock().unwrap().metrics.errors.push(take_chars(&err_text(&e), 200).to_string());
             }
         }
     }
@@ -396,11 +355,7 @@ impl LiveAgent {
             || now - st.last_tool_t < self.opts.busy_hold_s
             || self.running_tools.load(Ordering::SeqCst) > 0;
         let fast = 1.0 / self.backend.max_fps().max(0.05);
-        if busy {
-            fast
-        } else {
-            fast.max(self.opts.idle_gap_s)
-        }
+        if busy { fast } else { fast.max(self.opts.idle_gap_s) }
     }
 
     /// Change-gated frames at <= the backend's fps (paced by activity);
@@ -412,9 +367,7 @@ impl LiveAgent {
         let mut prev: Option<RgbImage> = None;
         loop {
             let seq = last_seq;
-            let got = ring
-                .wait_for(Box::new(move |f: &Frame| f.seq > seq), 5.0)
-                .await;
+            let got = ring.wait_for(Box::new(move |f: &Frame| f.seq > seq), 5.0).await;
             if got.is_none() {
                 let idle = self.backend.idle_s();
                 if let Some(f) = ring.newest() {
@@ -435,8 +388,7 @@ impl LiveAgent {
             }
             let Some(f) = ring.newest() else { continue };
             last_seq = f.seq;
-            let Ok(img) = image::load_from_memory_with_format(&f.jpeg, image::ImageFormat::Jpeg)
-            else {
+            let Ok(img) = image::load_from_memory_with_format(&f.jpeg, image::ImageFormat::Jpeg) else {
                 continue;
             };
             let img = img.to_rgb8();
@@ -466,7 +418,9 @@ impl LiveAgent {
         while let Some(ev) = events.next().await {
             self.on_event(&ev).await;
             if ev.kind == "closed" {
-                self.host.emit("live.state", json!({"on": false, "provider": self.backend.name(), "error": "live session closed"})).await;
+                self.host
+                    .emit("live.state", json!({"on": false, "provider": self.backend.name(), "error": "live session closed"}))
+                    .await;
                 return;
             }
         }
@@ -480,20 +434,12 @@ impl LiveAgent {
             "transcript_in" => {
                 let text = {
                     let mut st = self.st.lock().unwrap();
-                    st.user_text = if ev.is_final {
-                        ev.text.clone()
-                    } else {
-                        format!("{}{}", st.user_text, ev.text)
-                    };
+                    st.user_text = if ev.is_final { ev.text.clone() } else { format!("{}{}", st.user_text, ev.text) };
                     let u = tail(&st.user_text, 200);
                     st.trace.push(json!({"t": py_round(now, 3), "user": u}));
                     tail(&st.user_text, 400)
                 };
-                h.emit(
-                    "live.transcript",
-                    json!({"role": "user", "text": text, "final": ev.is_final}),
-                )
-                .await;
+                h.emit("live.transcript", json!({"role": "user", "text": text, "final": ev.is_final})).await;
             }
             "transcript_out" => {
                 let text = {
@@ -501,11 +447,7 @@ impl LiveAgent {
                     st.agent_text.push_str(&ev.text);
                     tail(&st.agent_text, 400)
                 };
-                h.emit(
-                    "live.transcript",
-                    json!({"role": "agent", "text": text, "final": false}),
-                )
-                .await;
+                h.emit("live.transcript", json!({"role": "agent", "text": text, "final": false})).await;
             }
             "audio_out" => h.emit_media(3, ev.audio.clone()).await,
             "activity" => {
@@ -517,16 +459,11 @@ impl LiveAgent {
                         st.user_text.clear();
                     }
                 }
-                h.emit("live.activity", json!({"who": "user", "active": ev.active}))
-                    .await;
+                h.emit("live.activity", json!({"who": "user", "active": ev.active})).await;
             }
             "interrupted" => {
                 self.st.lock().unwrap().metrics.interrupts += 1;
-                h.emit(
-                    "live.activity",
-                    json!({"who": "agent", "active": false, "interrupted": true}),
-                )
-                .await;
+                h.emit("live.activity", json!({"who": "agent", "active": false, "interrupted": true})).await;
             }
             "turn_complete" => {
                 let text = {
@@ -535,17 +472,12 @@ impl LiveAgent {
                     if t.trim().is_empty() {
                         None
                     } else {
-                        st.trace
-                            .push(json!({"t": py_round(now, 3), "agent": tail(&t, 200)}));
+                        st.trace.push(json!({"t": py_round(now, 3), "agent": tail(&t, 200)}));
                         Some(tail(&t, 400))
                     }
                 };
                 if let Some(text) = text {
-                    h.emit(
-                        "live.transcript",
-                        json!({"role": "agent", "text": text, "final": true}),
-                    )
-                    .await;
+                    h.emit("live.transcript", json!({"role": "agent", "text": text, "final": true})).await;
                 }
             }
             "usage" => {
@@ -553,13 +485,7 @@ impl LiveAgent {
                     self.st.lock().unwrap().metrics.usage.add(u);
                 }
             }
-            "error" => self
-                .st
-                .lock()
-                .unwrap()
-                .metrics
-                .errors
-                .push(take_chars(&ev.text, 200).to_string()),
+            "error" => self.st.lock().unwrap().metrics.errors.push(take_chars(&ev.text, 200).to_string()),
             _ => {}
         }
     }
@@ -579,8 +505,7 @@ impl LiveAgent {
             };
             match result {
                 None => {
-                    me.reply(&ev, json!({"ok": false, "error": "stopped by the user"}))
-                        .await;
+                    me.reply(&ev, json!({"ok": false, "error": "stopped by the user"})).await;
                 }
                 Some(result) => {
                     let done = me.host.now();
@@ -614,21 +539,14 @@ impl LiveAgent {
             _ => return json!({"ok": false, "error": format!("unknown tool {name}")}),
         };
         if let Some(k) = args.keys().find(|k| !allowed.contains(&k.as_str())) {
-            let msg = format!(
-                "bad arguments: tool_{name}() got an unexpected keyword argument {}",
-                py_repr(k)
-            );
+            let msg = format!("bad arguments: tool_{name}() got an unexpected keyword argument {}", py_repr(k));
             return json!({"ok": false, "error": take_chars(&msg, 200)});
         }
         let s = |k: &str, d: &str| args.get(k).map(value_str).unwrap_or_else(|| d.to_string());
         match name {
             "act" => {
                 let lines: Vec<String> = match args.get("lines") {
-                    Some(Value::String(t)) => t
-                        .lines()
-                        .filter(|l| !l.trim().is_empty())
-                        .map(str::to_string)
-                        .collect(),
+                    Some(Value::String(t)) => t.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect(),
                     Some(Value::Array(a)) => a.iter().map(value_str).collect(),
                     _ => vec![],
                 };
@@ -642,17 +560,8 @@ impl LiveAgent {
     }
 
     async fn reply(&self, ev: &LiveEvent, result: Value) {
-        if let Err(e) = self
-            .backend
-            .send_tool_result(&ev.call_id, &ev.name, result)
-            .await
-        {
-            self.st
-                .lock()
-                .unwrap()
-                .metrics
-                .errors
-                .push(take_chars(&format!("tool reply: {}", e.message), 200).to_string());
+        if let Err(e) = self.backend.send_tool_result(&ev.call_id, &ev.name, result).await {
+            self.st.lock().unwrap().metrics.errors.push(take_chars(&format!("tool reply: {}", e.message), 200).to_string());
         }
     }
 
@@ -671,12 +580,7 @@ impl LiveAgent {
             return json!({"ok": true, "found": false, "target": target});
         };
         let params = json!({"x": f.x - 14, "y": f.y - 14, "w": 28, "h": 28});
-        self.host
-            .emit(
-                "ink.draw",
-                json!({"shape": "circle", "params": params, "color": "#4285ff", "ttl_ms": 900}),
-            )
-            .await;
+        self.host.emit("ink.draw", json!({"shape": "circle", "params": params, "color": "#4285ff", "ttl_ms": 900})).await;
         let (label, via) = (f.label.clone(), f.via.clone());
         json!({"ok": true, "found": true, "ref": self.add_ref(f), "label": label, "via": via})
     }
@@ -689,30 +593,17 @@ impl LiveAgent {
             let f = match desc {
                 Some(desc) => {
                     let r = self.resolver.as_ref().ok_or("no resolver")?;
-                    let f = r
-                        .find(&desc, 1.5)
-                        .await
-                        .ok_or_else(|| format!("could not find {} on screen", py_repr(&desc)))?;
+                    let f = r.find(&desc, 1.5).await.ok_or_else(|| format!("could not find {} on screen", py_repr(&desc)))?;
                     self.add_ref(f.clone());
                     f
                 }
                 None => {
                     let key = m.get(3).unwrap().as_str();
                     let st = self.st.lock().unwrap();
-                    st.refs
-                        .iter()
-                        .find(|(k, _)| k == key)
-                        .map(|(_, f)| f.clone())
-                        .ok_or_else(|| format!("unknown ref {key}"))?
+                    st.refs.iter().find(|(k, _)| k == key).map(|(_, f)| f.clone()).ok_or_else(|| format!("unknown ref {key}"))?
                 }
             };
-            return Ok(format!(
-                "{}{} {}{}",
-                &line[..whole.start()],
-                f.x,
-                f.y,
-                &line[whole.end()..]
-            ));
+            return Ok(format!("{}{} {}{}", &line[..whole.start()], f.x, f.y, &line[whole.end()..]));
         }
         let frame = self.host.frames().newest();
         let opts = LineOpts {
@@ -729,23 +620,22 @@ impl LiveAgent {
         };
         if POINTER.contains(&cmd.verb.as_str()) {
             let xy = match cmd.args {
-                Args::Xy { x, y }
-                | Args::Click { x, y, .. }
-                | Args::Scroll { x, y, .. }
-                | Args::Rect { x, y, .. } => Some((x, y)),
+                Args::Xy { x, y } | Args::Click { x, y, .. } | Args::Scroll { x, y, .. } | Args::Rect { x, y, .. } => {
+                    Some((x, y))
+                }
                 Args::Line { x1, y1, .. } => Some((x1, y1)),
                 _ => None,
             };
             let near = xy.is_some_and(|(x, y)| {
-                self.st.lock().unwrap().refs.iter().any(|(_, f)| {
-                    (f.x - x).abs() <= RAW_TOLERANCE_PX && (f.y - y).abs() <= RAW_TOLERANCE_PX
-                })
+                self.st
+                    .lock()
+                    .unwrap()
+                    .refs
+                    .iter()
+                    .any(|(_, f)| (f.x - x).abs() <= RAW_TOLERANCE_PX && (f.y - y).abs() <= RAW_TOLERANCE_PX)
             });
             if !near {
-                return Err(format!(
-                    "{}: use @\"description\" or a find ref, not raw coordinates",
-                    py_repr(line)
-                ));
+                return Err(format!("{}: use @\"description\" or a find ref, not raw coordinates", py_repr(line)));
             }
         }
         Ok(line.to_string())
@@ -766,10 +656,7 @@ impl LiveAgent {
             let status = out.last().cloned().unwrap_or_else(|| "no result".into());
             done.push(status.clone());
             self.st.lock().unwrap().last_act_t = Some(self.host.now());
-            if ["denied", "error", "skipped", "busy"]
-                .iter()
-                .any(|w| status.contains(w))
-            {
+            if ["denied", "error", "skipped", "busy"].iter().any(|w| status.contains(w)) {
                 return json!({"ok": false, "done": done, "error": status});
             }
         }
@@ -781,8 +668,7 @@ impl LiveAgent {
         let last = self.st.lock().unwrap().last_act_t;
         if let Some(t) = last {
             // look at a frame taken after the last action
-            ring.wait_for(Box::new(move |f: &Frame| f.t > t + 0.15), 1.2)
-                .await;
+            ring.wait_for(Box::new(move |f: &Frame| f.t > t + 0.15), 1.2).await;
         }
         let Some(frame) = ring.newest() else {
             return json!({"ok": false, "error": "no screen frame"});
@@ -793,21 +679,12 @@ impl LiveAgent {
         let q = Question {
             name: "check".into(),
             kind: Kind::Predicate,
-            instructions: if question.is_empty() {
-                "Is the task done?".into()
-            } else {
-                question.into()
-            },
+            instructions: if question.is_empty() { "Is the task done?".into() } else { question.into() },
             options: None,
             levels: None,
         };
         let input = DecideInput::default().with_images(vec![frame]);
-        let answers = match tokio::time::timeout(
-            Duration::from_secs(8),
-            decider.decide(std::slice::from_ref(&q), input),
-        )
-        .await
-        {
+        let answers = match tokio::time::timeout(Duration::from_secs(8), decider.decide(std::slice::from_ref(&q), input)).await {
             Err(_) => return json!({"ok": false, "error": "TimeoutError: "}),
             Ok(Err(e)) => return json!({"ok": false, "error": take_chars(&err_text(&e), 200)}),
             Ok(Ok(a)) => a,
@@ -822,9 +699,7 @@ impl LiveAgent {
     }
 
     pub async fn tool_say(&self, text: &str) -> Value {
-        self.host
-            .emit("say", json!({"text": take_chars(text, 300)}))
-            .await;
+        self.host.emit("say", json!({"text": take_chars(text, 300)})).await;
         json!({"ok": true})
     }
 
@@ -844,15 +719,9 @@ impl LiveAgent {
                 self.running_tools.fetch_add(1, Ordering::SeqCst);
                 let watcher = tokio::spawn(async move {
                     let d = me.host.wait_delegate(id).await;
-                    let note = d
-                        .get("notes")
-                        .and_then(Value::as_array)
-                        .and_then(|n| n.last())
-                        .map(value_str)
-                        .unwrap_or_default();
+                    let note = d.get("notes").and_then(Value::as_array).and_then(|n| n.last()).map(value_str).unwrap_or_default();
                     let state = d.get("state").map(value_str).unwrap_or_default();
-                    let msg =
-                        format!("[rustfall note] Delegated task #{id} ended ({state}): {note}");
+                    let msg = format!("[rustfall note] Delegated task #{id} ended ({state}): {note}");
                     let _ = me.backend.send_text(take_chars(&msg, 500)).await;
                     me.running_tools.fetch_sub(1, Ordering::SeqCst);
                 });
@@ -915,9 +784,7 @@ pub fn crop(f: &Frame, img: &RgbImage, bx: (u32, u32, u32, u32)) -> Option<(Fram
     let sub = image::imageops::crop_imm(img, x0, y0, x1 - x0, y1 - y0).to_image();
     let mut buf = Cursor::new(Vec::new());
     let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 75);
-    image::DynamicImage::ImageRgb8(sub)
-        .write_with_encoder(enc)
-        .ok()?;
+    image::DynamicImage::ImageRgb8(sub).write_with_encoder(enc).ok()?;
     let note = format!(
         "Screen update: only the region x={x0} y={y0} w={} h={} of the {w}x{h} screen changed; this image is that region.",
         x1 - x0,
@@ -926,7 +793,6 @@ pub fn crop(f: &Frame, img: &RgbImage, bx: (u32, u32, u32, u32)) -> Option<(Fram
     let mut out = Frame::new(buf.into_inner(), x1 - x0, y1 - y0, f.t);
     out.seq = f.seq;
     out.meta = f.meta.clone();
-    out.meta
-        .insert("crop".into(), json!([x0, y0, x1 - x0, y1 - y0]));
+    out.meta.insert("crop".into(), json!([x0, y0, x1 - x0, y1 - y0]));
     Some((out, note))
 }

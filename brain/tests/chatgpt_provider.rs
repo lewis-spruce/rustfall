@@ -15,6 +15,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use common_safety::tmp_dir;
+use futures_util::StreamExt;
+use futures_util::future::BoxFuture;
 use rustfall_brain::cli::doctor::chatgpt_plan_check_with;
 use rustfall_brain::cli::key_vendor;
 use rustfall_brain::config::Config;
@@ -24,8 +26,6 @@ use rustfall_brain::providers::base::{Provider, StreamRequest};
 use rustfall_brain::providers::chatgpt::{self, ChatGPTProvider, RpcTransport, RunOut, TransportFactory};
 use rustfall_brain::providers::get_provider;
 use rustfall_brain::types::{Frame, Message};
-use futures_util::StreamExt;
-use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 

@@ -47,14 +47,18 @@ static POLITE: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?i)^(?:please\s+|hey\s+rustfall[,\s]+|rustfall[,\s]+|can you\s+|could you\s+)+"));
 static PLEASE_END: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\s+please$"));
 static SCROLL: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"(?i)^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$")
+    re(
+        r"(?i)^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
+    )
 });
 static TAB: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev)\s+tab$"));
 static ZOOM: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^zoom\s+(in|out)$"));
 static CLICK: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?i)^(double[\s-]?click|right[\s-]?click|click)(?:\s+(?:here|there|it|that))?$"));
 static REPEAT: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"(?i)^(?:(again|once\s+more|one\s+more\s+time|keep\s+going|keep\s+scrolling|scroll\s+more|more)|((?:a\s+)?(?:little|tiny|bit|wee)(?:\s+bit)?\s+more))$")
+    re(
+        r"(?i)^(?:(again|once\s+more|one\s+more\s+time|keep\s+going|keep\s+scrolling|scroll\s+more|more)|((?:a\s+)?(?:little|tiny|bit|wee)(?:\s+bit)?\s+more))$",
+    )
 });
 static OPEN_THE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(the|my)\s+"));
 static OPEN_APP: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\s+(app|application)$"));

@@ -6,26 +6,25 @@
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
+use futures_util::StreamExt;
 use rustfall_brain::commands::{LineOpts, Parsed, parse_line};
 use rustfall_brain::config::Config;
 use rustfall_brain::env::MapEnv;
 use rustfall_brain::error::Error;
 use rustfall_brain::providers::base::{Provider, StreamRequest};
 use rustfall_brain::providers::gemini_computer_use::{
-    self as cu, DEFAULT_ENVIRONMENT, GeminiComputerUseProvider, PayloadOpts, action_to_lines,
-    build_payload, denormalize_coord, denormalize_magnitude, denormalize_point, denormalize_value,
-    normalize_gemini_key,
+    self as cu, DEFAULT_ENVIRONMENT, GeminiComputerUseProvider, PayloadOpts, action_to_lines, build_payload, denormalize_coord,
+    denormalize_magnitude, denormalize_point, denormalize_value, normalize_gemini_key,
 };
 use rustfall_brain::providers::gemini_live::{
-    self as live, Clock, GeminiLiveProvider, LiveSessionConfig, LiveTurnInput,
-    RESUMPTION_HANDLE_TTL_S, build_setup_message, build_ws_url,
+    self as live, Clock, GeminiLiveProvider, LiveSessionConfig, LiveTurnInput, RESUMPTION_HANDLE_TTL_S, build_setup_message,
+    build_ws_url,
 };
 use rustfall_brain::providers::get_provider;
 use rustfall_brain::providers::http::{MockTransport, sse_body};
 use rustfall_brain::providers::openai_realtime::OpenAIRealtime;
 use rustfall_brain::providers::ws::{MockRecv, MockWs, WsRecv, default_connector};
 use rustfall_brain::types::{Frame, Message, ToolSpec};
-use futures_util::StreamExt;
 use serde_json::{Value, json};
 
 fn frame(w: u32, h: u32) -> Frame {
@@ -41,10 +40,7 @@ fn lines(action: &str, args: Value) -> Vec<String> {
 }
 
 fn parses(line: &str, w: i64, h: i64) -> bool {
-    matches!(
-        parse_line(line, LineOpts::size(w, h)),
-        Some(Parsed::Command(_))
-    )
+    matches!(parse_line(line, LineOpts::size(w, h)), Some(Parsed::Command(_)))
 }
 
 struct FakeClock(Arc<Mutex<f64>>);
@@ -84,15 +80,9 @@ fn protocol_and_factories() {
     let c = cfg(&[("GEMINI_API_KEY", "test-secret-key")]);
     let p = cu::create("", &c).unwrap();
     assert_eq!(p.model, cu::DEFAULT_MODEL);
-    assert_eq!(
-        p.name(),
-        format!("gemini-computer-use:{}", cu::DEFAULT_MODEL)
-    );
+    assert_eq!(p.name(), format!("gemini-computer-use:{}", cu::DEFAULT_MODEL));
     assert!(p.supports_images() && !p.supports_audio_in());
-    assert_eq!(
-        cu::create("models/gemini-4-carbon", &c).unwrap().model,
-        "gemini-4-carbon"
-    );
+    assert_eq!(cu::create("models/gemini-4-carbon", &c).unwrap().model, "gemini-4-carbon");
 
     let l = live::create("", &c).unwrap();
     assert_eq!(l.model, live::DEFAULT_MODEL);
@@ -103,47 +93,22 @@ fn protocol_and_factories() {
 #[tokio::test(flavor = "current_thread")]
 async fn missing_api_key_raises_provider_error() {
     let p = GeminiComputerUseProvider::new("", None, "");
-    let e = drain(p.stream(
-        StreamRequest::new(vec![Message::user("click search")]).images(vec![frame(1280, 800)]),
-    ))
-    .await
-    .unwrap_err();
-    assert!(
-        e.kind == "ProviderError" && e.message.contains("GEMINI_API_KEY"),
-        "{e:?}"
-    );
-    let l = GeminiLiveProvider::new("", None, "");
-    let e = drain(l.stream(StreamRequest::new(vec![Message::user("hello")])))
+    let e = drain(p.stream(StreamRequest::new(vec![Message::user("click search")]).images(vec![frame(1280, 800)])))
         .await
         .unwrap_err();
-    assert!(
-        e.kind == "ProviderError" && e.message.contains("GEMINI_API_KEY"),
-        "{e:?}"
-    );
+    assert!(e.kind == "ProviderError" && e.message.contains("GEMINI_API_KEY"), "{e:?}");
+    let l = GeminiLiveProvider::new("", None, "");
+    let e = drain(l.stream(StreamRequest::new(vec![Message::user("hello")]))).await.unwrap_err();
+    assert!(e.kind == "ProviderError" && e.message.contains("GEMINI_API_KEY"), "{e:?}");
 }
 
 #[test]
 fn gemini_vendors_registered() {
     let c = cfg(&[("GEMINI_API_KEY", "g")]);
-    assert!(
-        get_provider("gemini-live:gemini-4-live", &c)
-            .unwrap()
-            .name()
-            .contains("gemini")
-    );
-    assert!(
-        get_provider("gemini-computer-use:gemini-3.5-flash-lite", &c)
-            .unwrap()
-            .name()
-            .contains("gemini")
-    );
+    assert!(get_provider("gemini-live:gemini-4-live", &c).unwrap().name().contains("gemini"));
+    assert!(get_provider("gemini-computer-use:gemini-3.5-flash-lite", &c).unwrap().name().contains("gemini"));
     let c = cfg(&[("OPENAI_API_KEY", "o")]);
-    assert_eq!(
-        get_provider("openai-realtime:gpt-realtime-2.1", &c)
-            .unwrap()
-            .name(),
-        "openai-realtime:gpt-realtime-2.1"
-    );
+    assert_eq!(get_provider("openai-realtime:gpt-realtime-2.1", &c).unwrap().name(), "openai-realtime:gpt-realtime-2.1");
 }
 
 // ------------------------------------------------------------- grid mapping
@@ -151,28 +116,13 @@ fn gemini_vendors_registered() {
 #[test]
 fn grid_denormalize_points_and_bounds() {
     assert_eq!(denormalize_point(0.0, 0.0, 1280, 800).unwrap(), (0, 0));
-    assert_eq!(
-        denormalize_point(500.0, 500.0, 1280, 800).unwrap(),
-        (640, 400)
-    );
-    assert_eq!(
-        denormalize_point(999.0, 999.0, 1280, 800).unwrap(),
-        (1278, 799)
-    );
+    assert_eq!(denormalize_point(500.0, 500.0, 1280, 800).unwrap(), (640, 400));
+    assert_eq!(denormalize_point(999.0, 999.0, 1280, 800).unwrap(), (1278, 799));
     assert_eq!(denormalize_point(-25.0, -1.0, 1280, 800).unwrap(), (0, 0));
-    assert_eq!(
-        denormalize_point(1000.0, 1500.0, 1280, 800).unwrap(),
-        (1278, 799)
-    );
+    assert_eq!(denormalize_point(1000.0, 1500.0, 1280, 800).unwrap(), (1278, 799));
     assert_eq!(denormalize_coord(999.0, 1).unwrap(), 0);
-    assert_eq!(
-        denormalize_point(250.0, 750.0, 1440, 900).unwrap(),
-        (360, 675)
-    );
-    assert_eq!(
-        denormalize_point(999.0, 999.0, 1440, 900).unwrap(),
-        (1438, 899)
-    );
+    assert_eq!(denormalize_point(250.0, 750.0, 1440, 900).unwrap(), (360, 675));
+    assert_eq!(denormalize_point(999.0, 999.0, 1440, 900).unwrap(), (1438, 899));
     assert_eq!(denormalize_magnitude(&json!(300), 800).unwrap(), 240);
     assert!(denormalize_magnitude(&json!(1), 800).unwrap() >= 1);
     assert_eq!(denormalize_magnitude(&json!(1000), 800).unwrap(), 800);
@@ -189,89 +139,25 @@ fn grid_denormalize_points_and_bounds() {
 
 #[test]
 fn action_to_lines_supported_actions() {
-    let cmd_a = if cfg!(windows) {
-        "press ctrl+a"
-    } else {
-        "press cmd+a"
-    };
-    let backspace = if cfg!(windows) {
-        "press backspace"
-    } else {
-        "press delete"
-    };
+    let cmd_a = if cfg!(windows) { "press ctrl+a" } else { "press cmd+a" };
+    let backspace = if cfg!(windows) { "press backspace" } else { "press delete" };
     let cases: Vec<(&str, Value, Vec<&str>)> = vec![
-        (
-            "click",
-            json!({"x": 500, "y": 250, "intent": "Click search"}),
-            vec!["click 640 200"],
-        ),
+        ("click", json!({"x": 500, "y": 250, "intent": "Click search"}), vec!["click 640 200"]),
         ("click_at", json!({"x": 0, "y": 999}), vec!["click 0 799"]),
-        (
-            "double_click",
-            json!({"x": 100, "y": 200}),
-            vec!["double 128 160"],
-        ),
-        (
-            "triple_click",
-            json!({"x": 100, "y": 200}),
-            vec!["click 128 160 left x3"],
-        ),
-        (
-            "right_click",
-            json!({"x": 250, "y": 500}),
-            vec!["click 320 400 right"],
-        ),
-        (
-            "middle_click",
-            json!({"x": 250, "y": 500}),
-            vec!["click 320 400 middle"],
-        ),
+        ("double_click", json!({"x": 100, "y": 200}), vec!["double 128 160"]),
+        ("triple_click", json!({"x": 100, "y": 200}), vec!["click 128 160 left x3"]),
+        ("right_click", json!({"x": 250, "y": 500}), vec!["click 320 400 right"]),
+        ("middle_click", json!({"x": 250, "y": 500}), vec!["click 320 400 middle"]),
         ("move", json!({"x": 750, "y": 125}), vec!["move 960 100"]),
-        (
-            "hover_at",
-            json!({"x": 750, "y": 125}),
-            vec!["move 960 100"],
-        ),
-        (
-            "drag_and_drop",
-            json!({"start_x": 100, "start_y": 200, "end_x": 500, "end_y": 600}),
-            vec!["drag 128 160 640 480"],
-        ),
-        (
-            "drag_and_drop",
-            json!({"x": 100, "y": 200, "destination_x": 500, "destination_y": 600}),
-            vec!["drag 128 160 640 480"],
-        ),
-        (
-            "scroll",
-            json!({"x": 500, "y": 500, "direction": "down", "magnitude_in_pixels": 300}),
-            vec!["scroll 640 400 0 240"],
-        ),
-        (
-            "scroll",
-            json!({"x": 500, "y": 500, "direction": "up", "magnitude_in_pixels": 250}),
-            vec!["scroll 640 400 0 -200"],
-        ),
-        (
-            "scroll",
-            json!({"x": 500, "y": 500, "direction": "right", "magnitude_in_pixels": 250}),
-            vec!["scroll 640 400 320 0"],
-        ),
-        (
-            "scroll",
-            json!({"x": 500, "y": 500, "direction": "left", "magnitude_in_pixels": 250}),
-            vec!["scroll 640 400 -320 0"],
-        ),
-        (
-            "scroll_document",
-            json!({"direction": "down", "magnitude": 500}),
-            vec!["scroll 640 400 0 400"],
-        ),
-        (
-            "type",
-            json!({"text": "hello \"world\"", "press_enter": true}),
-            vec!["type \"hello \\\"world\\\"\"", "press return"],
-        ),
+        ("hover_at", json!({"x": 750, "y": 125}), vec!["move 960 100"]),
+        ("drag_and_drop", json!({"start_x": 100, "start_y": 200, "end_x": 500, "end_y": 600}), vec!["drag 128 160 640 480"]),
+        ("drag_and_drop", json!({"x": 100, "y": 200, "destination_x": 500, "destination_y": 600}), vec!["drag 128 160 640 480"]),
+        ("scroll", json!({"x": 500, "y": 500, "direction": "down", "magnitude_in_pixels": 300}), vec!["scroll 640 400 0 240"]),
+        ("scroll", json!({"x": 500, "y": 500, "direction": "up", "magnitude_in_pixels": 250}), vec!["scroll 640 400 0 -200"]),
+        ("scroll", json!({"x": 500, "y": 500, "direction": "right", "magnitude_in_pixels": 250}), vec!["scroll 640 400 320 0"]),
+        ("scroll", json!({"x": 500, "y": 500, "direction": "left", "magnitude_in_pixels": 250}), vec!["scroll 640 400 -320 0"]),
+        ("scroll_document", json!({"direction": "down", "magnitude": 500}), vec!["scroll 640 400 0 400"]),
+        ("type", json!({"text": "hello \"world\"", "press_enter": true}), vec!["type \"hello \\\"world\\\"\"", "press return"]),
         (
             "type",
             json!({"x": 500, "y": 100, "text": "rustfall", "clear_before_typing": true}),
@@ -279,23 +165,11 @@ fn action_to_lines_supported_actions() {
         ),
         ("press_key", json!({"key": "Enter"}), vec!["press return"]),
         ("press_key", json!({"key": "BackSpace"}), vec![backspace]),
-        (
-            "press_key",
-            json!({"key": "Delete"}),
-            vec!["press forwarddelete"],
-        ),
+        ("press_key", json!({"key": "Delete"}), vec!["press forwarddelete"]),
         ("press_key", json!({"key": "ArrowUp"}), vec!["press up"]),
         ("press_key", json!({"key": " "}), vec!["press space"]),
-        (
-            "hotkey",
-            json!({"keys": ["Meta", "Shift", "t"]}),
-            vec!["press cmd+shift+t"],
-        ),
-        (
-            "key_combination",
-            json!({"keys": "Control_L+c"}),
-            vec!["press control+c"],
-        ),
+        ("hotkey", json!({"keys": ["Meta", "Shift", "t"]}), vec!["press cmd+shift+t"]),
+        ("key_combination", json!({"keys": "Control_L+c"}), vec!["press control+c"]),
         ("key_down", json!({"key": "Shift_L"}), vec!["hold shift"]),
         ("key_up", json!({"key": "Shift_L"}), vec!["release shift"]),
         ("wait", json!({"seconds": 1.5}), vec!["wait 1500"]),
@@ -321,26 +195,18 @@ fn unsupported_and_unknown_actions_become_say_lines() {
         ("open_app", json!({"app_name": "Safari"})),
         ("list_apps", json!({})),
         ("long_press", json!({"x": 200, "y": 300, "seconds": 2})),
-        (
-            "completely_unknown_future_action",
-            json!({"foo": "bar", "intent": "Try new thing"}),
-        ),
+        ("completely_unknown_future_action", json!({"foo": "bar", "intent": "Try new thing"})),
         ("click", json!({"intent": "Missing coordinates"})),
         ("press_key", json!({"key": "HyperKey999"})),
         ("hotkey", json!({"keys": ["cmd", "NotARealKey"]})),
-        (
-            "scroll",
-            json!({"x": 500, "y": 500, "direction": "diagonal"}),
-        ),
+        ("scroll", json!({"x": 500, "y": 500, "direction": "diagonal"})),
         ("type", json!({"text": ""})),
     ];
     for (action, args) in cases {
         let got = lines(action, args);
         assert_eq!(got.len(), 1);
         assert!(got[0].starts_with("say \""), "{got:?}");
-        let Some(Parsed::Command(c)) = parse_line(&got[0], LineOpts::size(1280, 800)) else {
-            panic!("{got:?}")
-        };
+        let Some(Parsed::Command(c)) = parse_line(&got[0], LineOpts::size(1280, 800)) else { panic!("{got:?}") };
         assert_eq!(c.verb, "say");
         assert!(c.text().unwrap().contains(action), "{got:?}");
     }
@@ -348,10 +214,8 @@ fn unsupported_and_unknown_actions_become_say_lines() {
 
 #[test]
 fn safety_decision_handling() {
-    let blocked = lines(
-        "click",
-        json!({"x": 500, "y": 500, "safety_decision": {"decision": "blocked", "explanation": "Disallowed site"}}),
-    );
+    let blocked =
+        lines("click", json!({"x": 500, "y": 500, "safety_decision": {"decision": "blocked", "explanation": "Disallowed site"}}));
     assert!(blocked.len() == 1 && blocked[0].starts_with("say \"Blocked action click"));
     let confirm = lines(
         "click",
@@ -359,44 +223,23 @@ fn safety_decision_handling() {
     );
     assert!(confirm.len() == 1 && confirm[0].contains("Confirmation required"));
     let args = json!({"x": 500, "y": 500, "safety_decision": {"decision": "require_confirmation", "explanation": "Ok"}});
-    assert_eq!(
-        action_to_lines("click", Some(&args), 1280, 800, false),
-        vec!["click 640 400"]
-    );
+    assert_eq!(action_to_lines("click", Some(&args), 1280, 800, false), vec!["click 640 400"]);
 }
 
 #[test]
 fn normalize_gemini_key_aliases() {
-    assert_eq!(
-        normalize_gemini_key("Control_L").as_deref(),
-        Some("control")
-    );
+    assert_eq!(normalize_gemini_key("Control_L").as_deref(), Some("control"));
     assert_eq!(normalize_gemini_key("Super_L").as_deref(), Some("cmd"));
-    assert_eq!(
-        normalize_gemini_key("Alt_R").as_deref(),
-        Some("rightoption")
-    );
-    assert_eq!(
-        normalize_gemini_key("BackSpace").as_deref(),
-        Some(if cfg!(windows) { "backspace" } else { "delete" })
-    );
-    assert_eq!(
-        normalize_gemini_key("Delete").as_deref(),
-        Some("forwarddelete")
-    );
+    assert_eq!(normalize_gemini_key("Alt_R").as_deref(), Some("rightoption"));
+    assert_eq!(normalize_gemini_key("BackSpace").as_deref(), Some(if cfg!(windows) { "backspace" } else { "delete" }));
+    assert_eq!(normalize_gemini_key("Delete").as_deref(), Some("forwarddelete"));
     assert_eq!(normalize_gemini_key("UnknownKeyXYZ"), None);
 }
 
 #[test]
 fn gemini_mouse_down_up_map_to_hold_release() {
-    assert_eq!(
-        lines("mouse_down", json!({"x": 500, "y": 500})),
-        vec!["move 640 400", "hold mouse left"]
-    );
-    assert_eq!(
-        lines("mouse_up", json!({"x": 500, "y": 500})),
-        vec!["move 640 400", "release mouse"]
-    );
+    assert_eq!(lines("mouse_down", json!({"x": 500, "y": 500})), vec!["move 640 400", "hold mouse left"]);
+    assert_eq!(lines("mouse_up", json!({"x": 500, "y": 500})), vec!["move 640 400", "release mouse"]);
     assert_eq!(lines("mouse_up", json!({})), vec!["release mouse"]);
     for l in ["move 640 400", "hold mouse left", "release mouse"] {
         assert!(parses(l, 1280, 800));
@@ -420,23 +263,12 @@ async fn computer_use_stream_sse_and_request_shape() {
     let body = sse_body(&events);
     let mock = MockTransport::new(move |_| (200, body.clone()));
     let mut p =
-        GeminiComputerUseProvider::new("gemini-4-neon", Some("super-secret-token".into()), "")
-            .with_transport(mock.clone());
-    p.opts = PayloadOpts {
-        enable_prompt_injection_detection: Some(true),
-        ..Default::default()
-    };
+        GeminiComputerUseProvider::new("gemini-4-neon", Some("super-secret-token".into()), "").with_transport(mock.clone());
+    p.opts = PayloadOpts { enable_prompt_injection_detection: Some(true), ..Default::default() };
     let req = StreamRequest {
-        messages: vec![
-            Message::system("Act safely."),
-            Message::user("Search for rustfall"),
-        ],
+        messages: vec![Message::system("Act safely."), Message::user("Search for rustfall")],
         images: vec![frame(1440, 900)],
-        tools: vec![ToolSpec {
-            name: "yield_to_user".into(),
-            description: "Ask human".into(),
-            parameters: Value::Null,
-        }],
+        tools: vec![ToolSpec { name: "yield_to_user".into(), description: "Ask human".into(), parameters: Value::Null }],
         max_tokens: 512,
     };
     let chunks = drain(p.stream(req)).await.unwrap();
@@ -455,15 +287,9 @@ async fn computer_use_stream_sse_and_request_shape() {
         b["tools"][0],
         json!({"computerUse": {"environment": DEFAULT_ENVIRONMENT, "enablePromptInjectionDetection": true}})
     );
-    assert_eq!(
-        b["tools"][1]["functionDeclarations"][0]["name"],
-        "yield_to_user"
-    );
+    assert_eq!(b["tools"][1]["functionDeclarations"][0]["name"], "yield_to_user");
     let contents = b["contents"].as_array().unwrap();
-    assert_eq!(
-        contents.last().unwrap()["parts"][0]["inlineData"]["mimeType"],
-        "image/jpeg"
-    );
+    assert_eq!(contents.last().unwrap()["parts"][0]["inlineData"]["mimeType"], "image/jpeg");
 
     let joined = chunks.concat();
     assert!(!joined.contains("Internal reasoning"));
@@ -482,19 +308,9 @@ async fn computer_use_stream_sse_and_request_shape() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn computer_use_error_does_not_leak_key() {
-    let mock = MockTransport::new(|_| {
-        (
-            403,
-            br#"{"error": {"status": "PERMISSION_DENIED"}}"#.to_vec(),
-        )
-    });
-    let p =
-        GeminiComputerUseProvider::new("", Some("do-not-leak-me".into()), "").with_transport(mock);
-    let e = drain(
-        p.stream(StreamRequest::new(vec![Message::user("hi")]).images(vec![frame(1280, 800)])),
-    )
-    .await
-    .unwrap_err();
+    let mock = MockTransport::new(|_| (403, br#"{"error": {"status": "PERMISSION_DENIED"}}"#.to_vec()));
+    let p = GeminiComputerUseProvider::new("", Some("do-not-leak-me".into()), "").with_transport(mock);
+    let e = drain(p.stream(StreamRequest::new(vec![Message::user("hi")]).images(vec![frame(1280, 800)]))).await.unwrap_err();
     assert_eq!(e.kind, "ProviderError");
     assert!(!e.to_string().contains("do-not-leak-me"));
 }
@@ -503,10 +319,7 @@ async fn computer_use_error_does_not_leak_key() {
 fn build_payload_minimal() {
     let p = build_payload(&[], &[], &[], 800, &PayloadOpts::default());
     assert_eq!(p["contents"][0]["role"], "user");
-    assert_eq!(
-        p["tools"][0]["computerUse"]["environment"],
-        DEFAULT_ENVIRONMENT
-    );
+    assert_eq!(p["tools"][0]["computerUse"]["environment"], DEFAULT_ENVIRONMENT);
 }
 
 // ------------------------------------------------------------- Gemini Live
@@ -531,44 +344,18 @@ fn live_ws_url_and_setup_payload() {
         proactive_video: true,
         ..Default::default()
     };
-    let tools = [ToolSpec {
-        name: "act".into(),
-        description: "Execute an action".into(),
-        parameters: Value::Null,
-    }];
-    let msg = build_setup_message(
-        "gemini-4-live",
-        &cfg,
-        "Be brief.",
-        &tools,
-        Some(400),
-        Some("resume-tok-1"),
-    );
+    let tools = [ToolSpec { name: "act".into(), description: "Execute an action".into(), parameters: Value::Null }];
+    let msg = build_setup_message("gemini-4-live", &cfg, "Be brief.", &tools, Some(400), Some("resume-tok-1"));
     let s = &msg["setup"];
     assert_eq!(s["model"], "models/gemini-4-live");
-    assert_eq!(
-        s["generationConfig"]["responseModalities"],
-        json!(["AUDIO"])
-    );
+    assert_eq!(s["generationConfig"]["responseModalities"], json!(["AUDIO"]));
     assert_eq!(s["generationConfig"]["maxOutputTokens"], 400);
     assert_eq!(s["outputAudioTranscription"], json!({}));
-    assert_eq!(
-        s["contextWindowCompression"],
-        json!({"slidingWindow": {"targetTokens": "4000"}, "triggerTokens": "7000"})
-    );
+    assert_eq!(s["contextWindowCompression"], json!({"slidingWindow": {"targetTokens": "4000"}, "triggerTokens": "7000"}));
     assert_eq!(s["sessionResumption"], json!({"handle": "resume-tok-1"}));
-    assert_eq!(
-        s["realtimeInputConfig"]["activityHandling"],
-        "START_OF_ACTIVITY_INTERRUPTS"
-    );
-    assert_eq!(
-        s["realtimeInputConfig"]["automaticActivityDetection"]["silenceDurationMs"],
-        400
-    );
-    assert_eq!(
-        s["proactivity"],
-        json!({"proactiveAudio": true, "proactiveVideo": true})
-    );
+    assert_eq!(s["realtimeInputConfig"]["activityHandling"], "START_OF_ACTIVITY_INTERRUPTS");
+    assert_eq!(s["realtimeInputConfig"]["automaticActivityDetection"]["silenceDurationMs"], 400);
+    assert_eq!(s["proactivity"], json!({"proactiveAudio": true, "proactiveVideo": true}));
     assert_eq!(s["tools"][0]["functionDeclarations"][0]["name"], "act");
 }
 
@@ -598,12 +385,9 @@ async fn live_stream_audio_frames_rate_limit_and_transcription() {
                  "usageMetadata": {"promptTokenCount": 512, "responseTokenCount": 24}}),
         ),
     ]]);
-    let mut p = GeminiLiveProvider::new("gemini-4-live", Some("live-secret-key".into()), "")
-        .with_connector(ws.clone());
+    let mut p = GeminiLiveProvider::new("gemini-4-live", Some("live-secret-key".into()), "").with_connector(ws.clone());
     let sink = audio_received.clone();
-    p.callbacks.on_audio = Some(Arc::new(move |b: &[u8]| {
-        sink.lock().unwrap().push(b.to_vec())
-    }));
+    p.callbacks.on_audio = Some(Arc::new(move |b: &[u8]| sink.lock().unwrap().push(b.to_vec())));
     p.clock = clock.clock();
     let audio = futures_util::stream::iter(vec![b"\x00\x01".repeat(160), b"\x02\x03".repeat(160)]);
     let req = StreamRequest::new(vec![Message::system("Voice assistant")]).images(vec![
@@ -611,47 +395,23 @@ async fn live_stream_audio_frames_rate_limit_and_transcription() {
         frame(1280, 800),
         frame(1440, 900),
     ]);
-    let out = drain(p.stream_live(
-        req,
-        LiveTurnInput {
-            audio: Some(Box::pin(audio)),
-            ..Default::default()
-        },
-    ))
-    .await
-    .unwrap();
+    let out = drain(p.stream_live(req, LiveTurnInput { audio: Some(Box::pin(audio)), ..Default::default() })).await.unwrap();
 
     let conn = &ws.conns()[0];
     assert!(!conn.url.contains("live-secret-key"));
-    assert_eq!(
-        conn.headers,
-        vec![("x-goog-api-key".to_string(), "live-secret-key".to_string())]
-    );
+    assert_eq!(conn.headers, vec![("x-goog-api-key".to_string(), "live-secret-key".to_string())]);
     assert_eq!(out, vec!["Clicking ", "search.", " Done."]);
     assert_eq!(*audio_received.lock().unwrap(), vec![b"\x01\x02".to_vec()]);
     let st = p.state();
-    assert_eq!(
-        (
-            st.frames_sent,
-            st.frames_dropped_rate_limit,
-            st.audio_bytes_sent
-        ),
-        (1, 2, 640)
-    );
+    assert_eq!((st.frames_sent, st.frames_dropped_rate_limit, st.audio_bytes_sent), (1, 2, 640));
     let tm = p.timing().unwrap();
     assert_eq!((tm.input_tokens, tm.output_tokens), (Some(512), Some(24)));
 
     let sent = ws.sent_json(0);
     assert!(sent[0].get("setup").is_some());
     assert_eq!(sent[1]["realtimeInput"]["video"]["mimeType"], "image/jpeg");
-    assert_eq!(
-        sent[2]["realtimeInput"]["audio"]["mimeType"],
-        "audio/pcm;rate=16000"
-    );
-    assert_eq!(
-        sent[3]["realtimeInput"]["audio"]["mimeType"],
-        "audio/pcm;rate=16000"
-    );
+    assert_eq!(sent[2]["realtimeInput"]["audio"]["mimeType"], "audio/pcm;rate=16000");
+    assert_eq!(sent[3]["realtimeInput"]["audio"]["mimeType"], "audio/pcm;rate=16000");
     assert_eq!(sent[4]["realtimeInput"], json!({"audioStreamEnd": true}));
 }
 
@@ -686,9 +446,7 @@ async fn live_server_barge_in_and_tool_cancellation() {
     let mut p = GeminiLiveProvider::new("", Some("k".into()), "").with_connector(ws);
     let f = flags.clone();
     p.callbacks.on_interrupt = Some(Arc::new(move || f.lock().unwrap().push(true)));
-    let out = drain(p.stream(StreamRequest::new(vec![Message::user("go")])))
-        .await
-        .unwrap();
+    let out = drain(p.stream(StreamRequest::new(vec![Message::user("go")]))).await.unwrap();
     assert_eq!(out, vec!["Starting..."]);
     assert_eq!(*flags.lock().unwrap(), vec![true]);
     let st = p.state();
@@ -712,10 +470,7 @@ async fn live_client_barge_in_cancel() {
     }
     assert_eq!(out, vec!["Part 1 "]);
     let sent = ws.sent_json(0);
-    assert!(sent.iter().any(|m| {
-        m.get("clientContent")
-            .is_some_and(|c| c["turnComplete"] == json!(false))
-    }));
+    assert!(sent.iter().any(|m| { m.get("clientContent").is_some_and(|c| c["turnComplete"] == json!(false)) }));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -732,16 +487,12 @@ async fn live_session_resumption_on_goaway_and_socket_drop() {
         vec![
             t(json!({"setupComplete": {}})),
             t(json!({"sessionResumptionUpdate": {"newHandle": "handle-v2", "resumable": true}})),
-            t(
-                json!({"serverContent": {"outputTranscription": {"text": "After resume."}, "turnComplete": true}}),
-            ),
+            t(json!({"serverContent": {"outputTranscription": {"text": "After resume."}, "turnComplete": true}})),
         ],
     ]);
     let mut p = GeminiLiveProvider::new("", Some("k".into()), "").with_connector(ws.clone());
     p.clock = clock.clock();
-    let out = drain(p.stream(StreamRequest::new(vec![Message::user("keep going")])))
-        .await
-        .unwrap();
+    let out = drain(p.stream(StreamRequest::new(vec![Message::user("keep going")]))).await.unwrap();
     assert_eq!(out, vec!["Before drop. ", "After resume."]);
     let st = p.state();
     assert_eq!(st.reconnect_count, 1);
@@ -750,11 +501,7 @@ async fn live_session_resumption_on_goaway_and_socket_drop() {
     let setup2 = &ws.sent_json(1)[0]["setup"];
     assert_eq!(setup1["sessionResumption"], json!({}));
     assert_eq!(setup2["sessionResumption"], json!({"handle": "handle-v1"}));
-    assert!(
-        setup1["contextWindowCompression"]
-            .get("slidingWindow")
-            .is_some()
-    );
+    assert!(setup1["contextWindowCompression"].get("slidingWindow").is_some());
     clock.advance(RESUMPTION_HANDLE_TTL_S + 1.0);
     assert_eq!(p.state().valid_handle(clock.now()), None);
 }
@@ -767,38 +514,18 @@ async fn realtime() {
         MockRecv::Text(r#"{"type":"response.output_text.delta","delta":"OK"}"#.into()),
         MockRecv::Text(r#"{"type":"response.done","response":{"status":"completed"}}"#.into()),
     ]]);
-    let p = OpenAIRealtime::new("", Some("test".into()), "https://api.openai.com/v1")
-        .with_connector(ws.clone());
+    let p = OpenAIRealtime::new("", Some("test".into()), "https://api.openai.com/v1").with_connector(ws.clone());
     let audio = futures_util::stream::iter(vec![b"abcd".to_vec(), b"efgh".to_vec()]);
     let req = StreamRequest::new(vec![]).images(vec![Frame::new(b"abc".to_vec(), 2, 1, 0.0)]);
-    let out = drain(p.stream_audio(req, Some(Box::pin(audio))))
-        .await
-        .unwrap();
+    let out = drain(p.stream_audio(req, Some(Box::pin(audio)))).await.unwrap();
     assert_eq!(out, vec!["OK"]);
     let conn = &ws.conns()[0];
-    assert_eq!(
-        conn.url,
-        "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1"
-    );
-    assert_eq!(
-        conn.headers,
-        vec![("Authorization".to_string(), "Bearer test".to_string())]
-    );
+    assert_eq!(conn.url, "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1");
+    assert_eq!(conn.headers, vec![("Authorization".to_string(), "Bearer test".to_string())]);
     let events = ws.sent_json(0);
     assert_eq!(events[1]["item"]["content"][0]["type"], "input_image");
-    let kinds: Vec<&str> = events[2..]
-        .iter()
-        .map(|e| e["type"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        kinds,
-        [
-            "input_audio_buffer.append",
-            "input_audio_buffer.append",
-            "input_audio_buffer.commit",
-            "response.create"
-        ]
-    );
+    let kinds: Vec<&str> = events[2..].iter().map(|e| e["type"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["input_audio_buffer.append", "input_audio_buffer.append", "input_audio_buffer.commit", "response.create"]);
 }
 
 /// The real tungstenite connector against a loopback server: headers go
@@ -813,40 +540,23 @@ async fn tungstenite_connector_loopback() {
         let seen = Arc::new(Mutex::new(String::new()));
         let s2 = seen.clone();
         let cb = move |req: &tungstenite::handshake::server::Request, resp| {
-            *s2.lock().unwrap() = req
-                .headers()
-                .get("x-goog-api-key")
-                .map(|v| v.to_str().unwrap().to_string())
-                .unwrap_or_default();
+            *s2.lock().unwrap() =
+                req.headers().get("x-goog-api-key").map(|v| v.to_str().unwrap().to_string()).unwrap_or_default();
             Ok(resp)
         };
         let mut ws = tungstenite::accept_hdr(stream, cb).unwrap();
         let first = ws.read().unwrap().into_text().unwrap().to_string();
-        ws.send(tungstenite::Message::text(format!("echo:{first}")))
-            .unwrap();
-        ws.send(tungstenite::Message::binary(b"{\"a\":1}".to_vec()))
-            .unwrap();
+        ws.send(tungstenite::Message::text(format!("echo:{first}"))).unwrap();
+        ws.send(tungstenite::Message::binary(b"{\"a\":1}".to_vec())).unwrap();
         ws.close(None).unwrap();
         seen.lock().unwrap().clone()
     });
     let c = default_connector();
-    let mut pair = c
-        .connect(
-            &format!("ws://127.0.0.1:{port}/x"),
-            &[("x-goog-api-key".into(), "k1".into())],
-            Some(1 << 20),
-        )
-        .await
-        .unwrap();
+    let mut pair =
+        c.connect(&format!("ws://127.0.0.1:{port}/x"), &[("x-goog-api-key".into(), "k1".into())], Some(1 << 20)).await.unwrap();
     pair.tx.send("hi".into()).await.unwrap();
-    assert_eq!(
-        pair.rx.recv().await.unwrap(),
-        WsRecv::Text("echo:hi".into())
-    );
-    assert_eq!(
-        pair.rx.recv().await.unwrap(),
-        WsRecv::Text("{\"a\":1}".into())
-    );
+    assert_eq!(pair.rx.recv().await.unwrap(), WsRecv::Text("echo:hi".into()));
+    assert_eq!(pair.rx.recv().await.unwrap(), WsRecv::Text("{\"a\":1}".into()));
     assert!(matches!(pair.rx.recv().await.unwrap(), WsRecv::Closed(_)));
     assert_eq!(server.join().unwrap(), "k1");
 }

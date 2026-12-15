@@ -23,28 +23,19 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::providers::http::value_str;
 use crate::providers::openai_realtime::form_encode;
-use crate::providers::ws::{
-    WsConnector, WsReceiver, WsRecv, WsSender, default_connector, ws_scheme,
-};
+use crate::providers::ws::{WsConnector, WsReceiver, WsRecv, WsSender, default_connector, ws_scheme};
 use crate::types::{Frame, ToolSpec};
 
 pub const QWEN_BASE_URL: &str = "https://dashscope-intl.aliyuncs.com/api-ws/v1";
 
 fn int(v: Option<&Value>) -> i64 {
-    v.and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
-        .unwrap_or(0)
+    v.and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))).unwrap_or(0)
 }
 
 pub fn usage_from(u: &Map<String, Value>) -> Usage {
     let empty = Map::new();
-    let i = u
-        .get("input_token_details")
-        .and_then(Value::as_object)
-        .unwrap_or(&empty);
-    let o = u
-        .get("output_token_details")
-        .and_then(Value::as_object)
-        .unwrap_or(&empty);
+    let i = u.get("input_token_details").and_then(Value::as_object).unwrap_or(&empty);
+    let o = u.get("output_token_details").and_then(Value::as_object).unwrap_or(&empty);
     let mut out = Usage {
         in_text: int(i.get("text_tokens")),
         in_audio: int(i.get("audio_tokens")),
@@ -93,31 +84,16 @@ pub struct OpenAIRealtimeBackend {
 }
 
 impl OpenAIRealtimeBackend {
-    pub fn new(
-        flavor: Flavor,
-        model: &str,
-        api_key: Option<String>,
-        base_url: &str,
-    ) -> Result<Self> {
+    pub fn new(flavor: Flavor, model: &str, api_key: Option<String>, base_url: &str) -> Result<Self> {
         let vendor = match flavor {
             Flavor::OpenAI => "openai",
             Flavor::Qwen => "qwen",
         };
-        let key = api_key
-            .filter(|k| !k.is_empty())
-            .ok_or_else(|| Error::provider(format!("no {vendor} API key")))?;
-        let default_model = if flavor == Flavor::Qwen {
-            "qwen3.8-omni-flash-realtime"
-        } else {
-            "gpt-realtime-2.1"
-        };
+        let key = api_key.filter(|k| !k.is_empty()).ok_or_else(|| Error::provider(format!("no {vendor} API key")))?;
+        let default_model = if flavor == Flavor::Qwen { "qwen3.8-omni-flash-realtime" } else { "gpt-realtime-2.1" };
         Ok(OpenAIRealtimeBackend {
             flavor,
-            model: if model.is_empty() {
-                default_model.into()
-            } else {
-                model.into()
-            },
+            model: if model.is_empty() { default_model.into() } else { model.into() },
             key,
             base_url: base_url.trim_end_matches('/').into(),
             silence_ms: 300,
@@ -140,16 +116,8 @@ impl OpenAIRealtimeBackend {
 
     pub fn url(&self) -> String {
         match self.flavor {
-            Flavor::OpenAI => format!(
-                "{}/realtime?model={}",
-                ws_scheme(&self.base_url),
-                form_encode(&self.model)
-            ),
-            Flavor::Qwen => format!(
-                "{}/realtime?model={}",
-                ws_scheme(&self.base_url),
-                self.model
-            ),
+            Flavor::OpenAI => format!("{}/realtime?model={}", ws_scheme(&self.base_url), form_encode(&self.model)),
+            Flavor::Qwen => format!("{}/realtime?model={}", ws_scheme(&self.base_url), self.model),
         }
     }
 
@@ -198,9 +166,7 @@ impl OpenAIRealtimeBackend {
 
     async fn send(&self, payload: Value) -> Result<()> {
         let mut g = self.tx.lock().await;
-        let tx = g
-            .as_mut()
-            .ok_or_else(|| Error::provider("Realtime WebSocket is not connected"))?;
+        let tx = g.as_mut().ok_or_else(|| Error::provider("Realtime WebSocket is not connected"))?;
         tx.send(payload.to_string()).await
     }
 
@@ -234,15 +200,10 @@ impl OpenAIRealtimeBackend {
                     break;
                 }
                 // retire dependent crops before their base
-                if rebase {
-                    im.ids.pop()
-                } else {
-                    Some(im.ids.remove(0))
-                }
+                if rebase { im.ids.pop() } else { Some(im.ids.remove(0)) }
             };
             if let Some(id) = victim {
-                self.send(json!({"type": "conversation.item.delete", "item_id": id}))
-                    .await?;
+                self.send(json!({"type": "conversation.item.delete", "item_id": id})).await?;
             }
         }
         let mut im = self.images.lock().unwrap();
@@ -263,9 +224,7 @@ pub fn events_from(ev: &Value) -> Vec<LiveEvent> {
         }
         "response.output_audio.delta" => {
             let mut e = LiveEvent::new("audio_out");
-            e.audio = base64::engine::general_purpose::STANDARD
-                .decode(s("delta"))
-                .unwrap_or_default();
+            e.audio = base64::engine::general_purpose::STANDARD.decode(s("delta")).unwrap_or_default();
             vec![e]
         }
         "conversation.item.input_audio_transcription.delta" => {
@@ -279,19 +238,12 @@ pub fn events_from(ev: &Value) -> Vec<LiveEvent> {
         "input_audio_buffer.speech_started" => vec![LiveEvent::activity(true)],
         "input_audio_buffer.speech_stopped" => vec![LiveEvent::activity(false)],
         "response.function_call_arguments.done" => {
-            let raw = ev
-                .get("arguments")
-                .and_then(Value::as_str)
-                .filter(|a| !a.is_empty())
-                .unwrap_or("{}");
+            let raw = ev.get("arguments").and_then(Value::as_str).filter(|a| !a.is_empty()).unwrap_or("{}");
             let args = match serde_json::from_str::<Value>(raw) {
                 Ok(Value::Object(m)) => m,
                 _ => {
                     let mut m = Map::new();
-                    m.insert(
-                        "_raw".into(),
-                        ev.get("arguments").cloned().unwrap_or(Value::Null),
-                    );
+                    m.insert("_raw".into(), ev.get("arguments").cloned().unwrap_or(Value::Null));
                     m
                 }
             };
@@ -303,10 +255,7 @@ pub fn events_from(ev: &Value) -> Vec<LiveEvent> {
             if resp.get("status").and_then(Value::as_str) == Some("cancelled") {
                 out.push(LiveEvent::new("interrupted"));
             }
-            if let Some(Value::Object(u)) = resp
-                .get("usage")
-                .filter(|u| u.as_object().is_some_and(|m| !m.is_empty()))
-            {
+            if let Some(Value::Object(u)) = resp.get("usage").filter(|u| u.as_object().is_some_and(|m| !m.is_empty())) {
                 out.push(LiveEvent::usage(usage_from(u)));
             }
             out.push(LiveEvent::new("turn_complete"));
@@ -328,11 +277,7 @@ pub fn events_from(ev: &Value) -> Vec<LiveEvent> {
 
 impl LiveBackend for OpenAIRealtimeBackend {
     fn name(&self) -> String {
-        let vendor = if self.flavor == Flavor::Qwen {
-            "qwen"
-        } else {
-            "openai"
-        };
+        let vendor = if self.flavor == Flavor::Qwen { "qwen" } else { "openai" };
         format!("{vendor}-realtime:{}", self.model)
     }
     fn model(&self) -> String {
@@ -340,18 +285,10 @@ impl LiveBackend for OpenAIRealtimeBackend {
     }
     /// OpenAI bills every image on each reply; Qwen takes 2/s.
     fn max_fps(&self) -> f64 {
-        if self.flavor == Flavor::Qwen {
-            1.0
-        } else {
-            0.5
-        }
+        if self.flavor == Flavor::Qwen { 1.0 } else { 0.5 }
     }
     fn audio_rate(&self) -> u32 {
-        if self.flavor == Flavor::Qwen {
-            16_000
-        } else {
-            24_000
-        }
+        if self.flavor == Flavor::Qwen { 16_000 } else { 24_000 }
     }
     fn prefers_crops(&self) -> bool {
         *self.prefers_crops.lock().unwrap()
@@ -362,10 +299,7 @@ impl LiveBackend for OpenAIRealtimeBackend {
     fn connect<'a>(&'a self, system: &'a str, tools: &'a [ToolSpec]) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let headers = [("Authorization".to_string(), format!("Bearer {}", self.key))];
-            let pair = self
-                .connector
-                .connect(&self.url(), &headers, Some(16 << 20))
-                .await?;
+            let pair = self.connector.connect(&self.url(), &headers, Some(16 << 20)).await?;
             *self.tx.lock().await = Some(pair.tx);
             *self.rx.lock().await = Some(pair.rx);
             self.send(self.session_update(system, tools)).await?;
@@ -384,15 +318,13 @@ impl LiveBackend for OpenAIRealtimeBackend {
         Box::pin(async move {
             let pcm = resample_pcm16(pcm, rate, self.audio_rate());
             let b64 = base64::engine::general_purpose::STANDARD.encode(pcm);
-            self.send(json!({"type": "input_audio_buffer.append", "audio": b64}))
-                .await
+            self.send(json!({"type": "input_audio_buffer.append", "audio": b64})).await
         })
     }
     fn send_frame<'a>(&'a self, frame: &'a Frame, note: &'a str) -> BoxFuture<'a, Result<bool>> {
         Box::pin(async move {
             if self.flavor == Flavor::Qwen {
-                self.send(json!({"type": "input_image_buffer.append", "image": frame.b64()}))
-                    .await?;
+                self.send(json!({"type": "input_image_buffer.append", "image": frame.b64()})).await?;
                 self.frames.fetch_add(1, Ordering::SeqCst);
                 return Ok(true);
             }
@@ -402,21 +334,14 @@ impl LiveBackend for OpenAIRealtimeBackend {
     fn send_text<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let item = json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]});
-            self.send(json!({"type": "conversation.item.create", "item": item}))
-                .await?;
+            self.send(json!({"type": "conversation.item.create", "item": item})).await?;
             self.send(json!({"type": "response.create"})).await
         })
     }
-    fn send_tool_result<'a>(
-        &'a self,
-        call_id: &'a str,
-        _name: &'a str,
-        result: Value,
-    ) -> BoxFuture<'a, Result<()>> {
+    fn send_tool_result<'a>(&'a self, call_id: &'a str, _name: &'a str, result: Value) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let item = json!({"type": "function_call_output", "call_id": call_id, "output": result.to_string()});
-            self.send(json!({"type": "conversation.item.create", "item": item}))
-                .await?;
+            self.send(json!({"type": "conversation.item.create", "item": item})).await?;
             self.send(json!({"type": "response.create"})).await
         })
     }
@@ -464,20 +389,12 @@ impl LiveBackend for OpenAIRealtimeBackend {
 
 pub fn create(model: &str, config: &Config) -> Result<OpenAIRealtimeBackend> {
     let base = config.base_url("openai")?;
-    let base = if base.is_empty() {
-        "https://api.openai.com/v1".to_string()
-    } else {
-        base
-    };
+    let base = if base.is_empty() { "https://api.openai.com/v1".to_string() } else { base };
     OpenAIRealtimeBackend::new(Flavor::OpenAI, model, config.api_key("openai"), &base)
 }
 
 pub fn create_qwen(model: &str, config: &Config) -> Result<OpenAIRealtimeBackend> {
     let base = config.base_url("dashscope")?;
-    let base = if base.is_empty() {
-        QWEN_BASE_URL.to_string()
-    } else {
-        base
-    };
+    let base = if base.is_empty() { QWEN_BASE_URL.to_string() } else { base };
     OpenAIRealtimeBackend::new(Flavor::Qwen, model, config.api_key("dashscope"), &base)
 }

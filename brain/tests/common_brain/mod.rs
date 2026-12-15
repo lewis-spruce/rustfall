@@ -117,8 +117,7 @@ pub fn make(scripts: &[&str], mut o: Opts) -> Harness {
     (o.gate)(&mut gate);
     let frames: Arc<dyn FrameSource> = ring;
     let sink: Arc<dyn CommandSink> = executor.clone();
-    let mut brain =
-        Brain::new(Arc::new(provider), Some(decider), frames, sink, Arc::new(gate), clock, o.cfg).expect("brain");
+    let mut brain = Brain::new(Arc::new(provider), Some(decider), frames, sink, Arc::new(gate), clock, o.cfg).expect("brain");
     brain.killswitch = ks.clone();
     brain.print = Arc::new(|_m: &str| {});
     brain.pointer = o.pointer;

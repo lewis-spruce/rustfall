@@ -6,10 +6,7 @@ pub fn rms_dbfs(pcm: &[u8]) -> f64 {
     if n == 0 {
         return -120.0;
     }
-    let sum: u64 = pcm
-        .chunks_exact(2)
-        .map(|b| (i16::from_le_bytes([b[0], b[1]]) as i64).pow(2) as u64)
-        .sum();
+    let sum: u64 = pcm.chunks_exact(2).map(|b| (i16::from_le_bytes([b[0], b[1]]) as i64).pow(2) as u64).sum();
     let acc = sum as f64 / n as f64;
     if acc <= 0.0 {
         return -120.0;
@@ -88,11 +85,7 @@ impl EnergyVad {
     }
 
     fn event(&self, kind: VadKind, pcm: Vec<u8>) -> VadEvent {
-        VadEvent {
-            kind,
-            pcm,
-            t: self.t(),
-        }
+        VadEvent { kind, pcm, t: self.t() }
     }
 
     pub fn feed(&mut self, pcm: &[u8]) -> Vec<VadEvent> {
@@ -111,11 +104,7 @@ impl EnergyVad {
             if self.pre.len() > 10 {
                 self.pre.remove(0);
             }
-            self.voiced_samples = if voiced {
-                self.voiced_samples + samples
-            } else {
-                0
-            };
+            self.voiced_samples = if voiced { self.voiced_samples + samples } else { 0 };
             if self.voiced_samples * 1000 >= self.start_ms * rate {
                 self.active = true;
                 self.silent_samples = 0;
@@ -125,11 +114,7 @@ impl EnergyVad {
             return out;
         }
         self.buf.extend_from_slice(pcm);
-        self.silent_samples = if voiced {
-            0
-        } else {
-            self.silent_samples + samples
-        };
+        self.silent_samples = if voiced { 0 } else { self.silent_samples + samples };
         out.push(self.event(VadKind::Speech, self.buf.clone()));
         if self.silent_samples * 1000 >= self.hangover_ms * rate
             || self.buf.len() as f64 / 2.0 / self.rate as f64 >= self.max_utterance_s

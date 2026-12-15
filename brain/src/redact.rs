@@ -31,15 +31,9 @@ static PATTERNS: LazyLock<Vec<(Regex, String)>> = LazyLock::new(|| {
         // Authorization: Bearer <token>, Basic <token>
         p(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=\-]{6,}".into(), format!("$1 {MARK}")),
         // Authorization: <scheme> <token>: scrub the token, keep the scheme word.
-        p(
-            format!(r#"(?i)(authorization"?\s*[:=]\s*"?{AUTH_SCHEMES}\s+)[^\s"',;&}}]{{6,}}"#),
-            format!("${{1}}{MARK}"),
-        ),
+        p(format!(r#"(?i)(authorization"?\s*[:=]\s*"?{AUTH_SCHEMES}\s+)[^\s"',;&}}]{{6,}}"#), format!("${{1}}{MARK}")),
         // ?key=... &api_key=... &access_token=...
-        p(
-            r#"(?i)([?&;](?:key|api[_-]?key|apikey|access[_-]?token|token|secret)=)[^&\s"'<>]+"#.into(),
-            format!("${{1}}{MARK}"),
-        ),
+        p(r#"(?i)([?&;](?:key|api[_-]?key|apikey|access[_-]?token|token|secret)=)[^&\s"'<>]+"#.into(), format!("${{1}}{MARK}")),
         // api-key: ..., x-api-key=..., "api_key": "...", Authorization: <raw token>
         p(
             format!(
@@ -64,8 +58,7 @@ pub fn remember_env(name: &str) {
 }
 
 fn secret_env_names(env: &dyn Env) -> BTreeSet<String> {
-    let mut names: BTreeSet<String> =
-        DEFAULT_KEY_ENVS.iter().flat_map(|(_, v)| v.iter().map(|s| s.to_string())).collect();
+    let mut names: BTreeSet<String> = DEFAULT_KEY_ENVS.iter().flat_map(|(_, v)| v.iter().map(|s| s.to_string())).collect();
     names.extend(EXTRA_ENVS.lock().unwrap().iter().cloned());
     for (k, _) in env.vars() {
         let up = k.to_uppercase();
@@ -78,11 +71,8 @@ fn secret_env_names(env: &dyn Env) -> BTreeSet<String> {
 
 /// Values of every key env var that is set, longest first.
 pub fn configured_secrets(env: &dyn Env) -> Vec<String> {
-    let values: BTreeSet<String> = secret_env_names(env)
-        .iter()
-        .filter_map(|n| env.var(n))
-        .filter(|v| v.chars().count() >= MIN_SECRET_LEN)
-        .collect();
+    let values: BTreeSet<String> =
+        secret_env_names(env).iter().filter_map(|n| env.var(n)).filter(|v| v.chars().count() >= MIN_SECRET_LEN).collect();
     let mut v: Vec<String> = values.into_iter().collect();
     v.sort_by_key(|s| std::cmp::Reverse(s.chars().count()));
     v
@@ -179,7 +169,8 @@ mod tests {
 
     #[test]
     fn jwt_is_scrubbed() {
-        let jwt = ["eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", "eyJzdWIiOiJ0ZXN0LXN1YmplY3QifQ", "dGVzdHNpZ25hdHVyZWR1bW15"].join(".");
+        let jwt =
+            ["eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", "eyJzdWIiOiJ0ZXN0LXN1YmplY3QifQ", "dGVzdHNpZ25hdHVyZWR1bW15"].join(".");
         let out = redact_env(&format!("token rejected: {jwt} retry later"), &[], &MapEnv::default());
         assert!(!out.contains(&jwt));
         assert!(out.contains("token rejected:") && out.contains("retry later"));

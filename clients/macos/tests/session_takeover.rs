@@ -56,20 +56,14 @@ fn drive_session(after: usize) -> (Brain, Sender<ObservedInput>, Receiver<()>, S
         move |_| Ok(client_end),
         move || {
             let (b, h) = fakes::backends(None);
-            *h.block.borrow_mut() = Some(Block {
-                after,
-                inside: inside_tx,
-            });
+            *h.block.borrow_mut() = Some(Block { after, inside: inside_tx });
             Ok(b)
         },
         taps,
     );
     let mut brain = Brain(brain_end);
     brain.wait_for("session.create");
-    brain.say(
-        "session.created",
-        json!({"session": "s_1", "brain": "rustfall/0.2"}),
-    );
+    brain.say("session.created", json!({"session": "s_1", "brain": "rustfall/0.2"}));
     brain.wait_for("media.frame.meta");
     (brain, tap, inside, h)
 }
@@ -97,21 +91,14 @@ fn event(h: &SessionHandle, want: impl Fn(&SessionEvent) -> bool) -> SessionEven
 }
 
 fn observed(kind: InputKind, t: f64, key_code: Option<u16>) -> ObservedInput {
-    ObservedInput {
-        key_code,
-        x: Some(400.0),
-        y: Some(300.0),
-        ..ObservedInput::new(kind, t)
-    }
+    ObservedInput { key_code, x: Some(400.0), y: Some(300.0), ..ObservedInput::new(kind, t) }
 }
 
 #[test]
 fn the_users_click_from_the_tap_pauses_a_blocked_batch() {
     let (mut brain, tap, inside, h) = drive_session(2);
     batch(&mut brain);
-    inside
-        .recv_timeout(WAIT)
-        .expect("the drag blocked with the button down");
+    inside.recv_timeout(WAIT).expect("the drag blocked with the button down");
     tap.send(observed(InputKind::MouseDown, 1.0, None)).unwrap();
     assert_eq!(
         brain.wait_for("computer.input.nack"),
@@ -126,10 +113,8 @@ fn escape_twice_from_the_tap_stops_a_blocked_batch_for_good() {
     let (mut brain, tap, inside, h) = drive_session(2);
     batch(&mut brain);
     inside.recv_timeout(WAIT).expect("blocked");
-    tap.send(observed(InputKind::KeyDown, 1.0, Some(ESCAPE_KEY_CODE)))
-        .unwrap();
-    tap.send(observed(InputKind::KeyDown, 1.3, Some(ESCAPE_KEY_CODE)))
-        .unwrap();
+    tap.send(observed(InputKind::KeyDown, 1.0, Some(ESCAPE_KEY_CODE))).unwrap();
+    tap.send(observed(InputKind::KeyDown, 1.3, Some(ESCAPE_KEY_CODE))).unwrap();
     // The first Esc may pause before the second stops: one or two NACKs,
     // ending with escape, naming both commands and the released button.
     let (mut ids, mut released) = (Vec::new(), Vec::new());
@@ -141,19 +126,10 @@ fn escape_twice_from_the_tap_stops_a_blocked_batch_for_good() {
             break;
         }
     }
-    assert_eq!(
-        (ids, released),
-        (vec![json!("c1"), json!("c2")], vec![json!("mouse_left")])
-    );
+    assert_eq!((ids, released), (vec![json!("c1"), json!("c2")], vec![json!("mouse_left")]));
     event(&h, |e| matches!(e, SessionEvent::Stopped { .. }));
-    brain.say(
-        "computer.commands",
-        json!({"cmds": [{"cmd_id": "c3", "line": "click 5 5", "frame_seq": 1, "mode": "drive"}]}),
-    );
+    brain.say("computer.commands", json!({"cmds": [{"cmd_id": "c3", "line": "click 5 5", "frame_seq": 1, "mode": "drive"}]}));
     let r = brain.wait_for("computer.command.results");
-    assert_eq!(
-        r["results"][0]["error"],
-        json!("bad_command: stopped by the user")
-    );
+    assert_eq!(r["results"][0]["error"], json!("bad_command: stopped by the user"));
     h.close();
 }

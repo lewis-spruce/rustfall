@@ -20,10 +20,7 @@ use rustfall_client_core::ui::{GuideKind, Ui, UiEvent};
 use rustfall_client_core::{Client, ClientConfig};
 use serde_json::{Value, json};
 
-const APP: TargetBinding = TargetBinding {
-    pid: 4242,
-    start_time: 1,
-};
+const APP: TargetBinding = TargetBinding { pid: 4242, start_time: 1 };
 const T: Duration = Duration::from_millis(200);
 
 struct Brain(MemTransport);
@@ -75,18 +72,11 @@ fn session_with(
     let mut cfg = ClientConfig::new("rustfall-test/0.1");
     cfg.mode = mode;
     if private {
-        cfg.scope = CaptureScope::Private {
-            display: 1,
-            binding: APP,
-            name: "FixtureApp".into(),
-        };
+        cfg.scope = CaptureScope::Private { display: 1, binding: APP, name: "FixtureApp".into() };
     }
     edit(&mut cfg);
     let mut brain = Brain(brain_end);
-    brain.say(
-        "session.created",
-        json!({"session": "s_1", "brain": "rustfall/0.2"}),
-    );
+    brain.say("session.created", json!({"session": "s_1", "brain": "rustfall/0.2"}));
     let mut c = Client::new(cfg, client_end, backends);
     if let Some(ui) = ui {
         c = c.with_ui(Box::new(ui));
@@ -129,10 +119,7 @@ fn command(brain: &mut Brain, c: &mut Client<MemTransport>, cmds: Value) -> Vec<
     c.pump(T).unwrap();
     (0..n)
         .map(|_| {
-            let r = brain.expect("computer.command.results")["results"]
-                .as_array()
-                .unwrap()
-                .clone();
+            let r = brain.expect("computer.command.results")["results"].as_array().unwrap().clone();
             assert_eq!(r.len(), 1, "one result per message");
             r[0].clone()
         })
@@ -140,14 +127,7 @@ fn command(brain: &mut Brain, c: &mut Client<MemTransport>, cmds: Value) -> Vec<
 }
 
 fn button(title: &str, rect: [i64; 4], enabled: bool) -> AxNode {
-    AxNode {
-        role: "button".into(),
-        title: Some(title.into()),
-        enabled,
-        owner: Some(APP),
-        rect,
-        ..Default::default()
-    }
+    AxNode { role: "button".into(), title: Some(title.into()), enabled, owner: Some(APP), rect, ..Default::default() }
 }
 
 #[test]
@@ -156,10 +136,7 @@ fn full_screen_dry_run_plans_and_posts_nothing() {
     assert!(c.capture_once().unwrap());
     assert_eq!(brain.expect("media")["seq"], json!(1));
     let meta = brain.expect("media.frame.meta");
-    assert_eq!(
-        (meta["width"].clone(), meta.get("region")),
-        (json!(1280), None)
-    );
+    assert_eq!((meta["width"].clone(), meta.get("region")), (json!(1280), None));
     assert!(brain.idle(), "no element table without a bound target");
     let r = command(
         &mut brain,
@@ -174,52 +151,33 @@ fn full_screen_dry_run_plans_and_posts_nothing() {
         ]),
     );
     assert_eq!(r[0]["observed"]["via"], json!("dry-run"));
-    assert_eq!(
-        r[0]["observed"]["planned"],
-        json!(["mouse_move 640.5 360.5", "mouse_down left", "mouse_up left"])
-    );
+    assert_eq!(r[0]["observed"]["planned"], json!(["mouse_move 640.5 360.5", "mouse_down left", "mouse_up left"]));
     assert_eq!(r[1]["observed"]["planned"], json!(["unicode 5 chars"]));
     assert_eq!(r[2]["observed"]["via"], json!("noop"));
     assert_eq!(r[3]["error"], json!("no_frame_mapping"));
-    assert!(
-        r[4]["error"]
-            .as_str()
-            .unwrap()
-            .starts_with("bad_command: mode drive")
-    );
+    assert!(r[4]["error"].as_str().unwrap().starts_with("bad_command: mode drive"));
     assert_eq!(r[5]["error"], json!("no_target_app"));
     assert!(h.posted.borrow().is_empty(), "dry-run never posts");
-    assert!(
-        h.ax_reads.borrow().is_empty(),
-        "no app is read without a target"
-    );
+    assert!(h.ax_reads.borrow().is_empty(), "no app is read without a target");
 }
 
 #[test]
 fn confirmations_are_denied_and_queries_never_read_other_apps() {
     let (mut c, mut brain, h) = session(Mode::DryRun, false);
-    brain.say("confirm.request", json!({"confirm_id": "k1", "cmd_id": "c1", "summary": "press return (send)", "countdown_s": 60}));
+    brain
+        .say("confirm.request", json!({"confirm_id": "k1", "cmd_id": "c1", "summary": "press return (send)", "countdown_s": 60}));
     c.pump(T).unwrap();
-    assert_eq!(
-        brain.expect("confirm.reply"),
-        json!({"confirm_id": "k1", "approved": false})
-    );
+    assert_eq!(brain.expect("confirm.reply"), json!({"confirm_id": "k1", "approved": false}));
     brain.say("ax.query", json!({"query_id": "q1"}));
     c.pump(T).unwrap();
-    assert_eq!(
-        brain.expect("ax.result"),
-        json!({"query_id": "q1", "app": null, "elements": []})
-    );
+    assert_eq!(brain.expect("ax.result"), json!({"query_id": "q1", "app": null, "elements": []}));
     assert!(h.ax_reads.borrow().is_empty());
 }
 
 #[test]
 fn private_background_session_acts_on_the_target_without_the_pointer() {
     let (mut c, mut brain, h) = session(Mode::Background, true);
-    h.tree.borrow_mut().extend([
-        button("Search", [600, 300, 80, 30], true),
-        button("Later", [100, 100, 80, 30], false),
-    ]);
+    h.tree.borrow_mut().extend([button("Search", [600, 300, 80, 30], true), button("Later", [100, 100, 80, 30], false)]);
     assert!(c.capture_once().unwrap());
     brain.expect("media");
     let meta = brain.expect("media.frame.meta");
@@ -252,12 +210,7 @@ fn private_background_session_acts_on_the_target_without_the_pointer() {
     assert_eq!(r[3]["error"], json!("stale_target"));
     assert_eq!(r[4]["observed"]["via"], json!("pid-events"));
     assert_eq!(h.acted.borrow().len(), 2);
-    assert!(
-        h.posted
-            .borrow()
-            .iter()
-            .all(|(m, _)| *m == Mode::Background)
-    );
+    assert!(h.posted.borrow().iter().all(|(m, _)| *m == Mode::Background));
 
     // The element moved: the old table no longer holds.
     h.tree.borrow_mut()[0].rect = [10, 10, 80, 30];
@@ -295,23 +248,12 @@ fn escape_twice_nacks_and_stops_every_later_command() {
     let (mut c, mut brain, h) = session(Mode::Background, true);
     c.capture_once().unwrap();
     while !brain.idle() {}
-    let esc = |t| UserEvent {
-        kind: UserEventKind::KeyDown { escape: true },
-        tag: 0,
-        t,
-    };
+    let esc = |t| UserEvent { kind: UserEventKind::KeyDown { escape: true }, tag: 0, t };
     assert_eq!(c.on_user_event(esc(1.0)).unwrap(), Decision::Ignore);
     assert_eq!(c.on_user_event(esc(1.4)).unwrap(), Decision::KillAll);
-    assert_eq!(
-        brain.expect("computer.input.nack"),
-        json!({"scope": "escape", "cmd_ids": [], "released": []})
-    );
+    assert_eq!(brain.expect("computer.input.nack"), json!({"scope": "escape", "cmd_ids": [], "released": []}));
     assert!(c.stopped());
-    let r = command(
-        &mut brain,
-        &mut c,
-        json!([{"cmd_id": "c1", "line": "click 10 10", "frame_seq": 1, "mode": "background"}]),
-    );
+    let r = command(&mut brain, &mut c, json!([{"cmd_id": "c1", "line": "click 10 10", "frame_seq": 1, "mode": "background"}]));
     assert_eq!(r[0]["error"], json!("bad_command: stopped by the user"));
     assert!(h.posted.borrow().is_empty());
     assert!(!c.capture_once().unwrap());
@@ -320,19 +262,11 @@ fn escape_twice_nacks_and_stops_every_later_command() {
 #[test]
 fn client_state_never_names_another_app() {
     let (mut c, mut brain, _) = session(Mode::DryRun, true);
-    let other = TargetBinding {
-        pid: 7,
-        start_time: 7,
-    };
-    c.send_state(vec![], Point { x: 1.0, y: 2.0 }, Some(other))
-        .unwrap();
+    let other = TargetBinding { pid: 7, start_time: 7 };
+    c.send_state(vec![], Point { x: 1.0, y: 2.0 }, Some(other)).unwrap();
     assert_eq!(brain.expect("client.state")["frontmost_app"], Value::Null);
-    c.send_state(vec![], Point { x: 1.0, y: 2.0 }, Some(APP))
-        .unwrap();
-    assert_eq!(
-        brain.expect("client.state")["frontmost_app"],
-        json!("FixtureApp")
-    );
+    c.send_state(vec![], Point { x: 1.0, y: 2.0 }, Some(APP)).unwrap();
+    assert_eq!(brain.expect("client.state")["frontmost_app"], json!("FixtureApp"));
 }
 
 // ------------------------------------------------------------ cutting a batch short
@@ -346,21 +280,15 @@ fn user(kind: UserEventKind, t: f64) -> UserEvent {
 /// of the batch never runs, and one NACK names all three commands.
 #[test]
 fn user_input_pauses_mid_batch_and_releases_what_is_held() {
-    let (mut c, mut brain, h, _) =
-        session_with(Mode::Drive, false, |cfg| cfg.drive_consent = true, None);
+    let (mut c, mut brain, h, _) = session_with(Mode::Drive, false, |cfg| cfg.drive_consent = true, None);
     c.capture_once().unwrap();
     drain(&mut brain);
     let (inside_tx, inside) = channel();
     // Block after the drag's move and mouse-down: the left button is down.
-    *h.block.borrow_mut() = Some(Block {
-        after: 2,
-        inside: inside_tx,
-    });
+    *h.block.borrow_mut() = Some(Block { after: 2, inside: inside_tx });
     let safety = c.safety();
     let tap = std::thread::spawn(move || {
-        inside
-            .recv_timeout(Duration::from_secs(5))
-            .expect("the fake input blocked mid-batch");
+        inside.recv_timeout(Duration::from_secs(5)).expect("the fake input blocked mid-batch");
         safety.observe(user(UserEventKind::MouseDown, 1.0))
     });
     brain.say(
@@ -380,26 +308,11 @@ fn user_input_pauses_mid_batch_and_releases_what_is_held() {
     assert!(brain.idle(), "cut commands get no result");
     let posted: Vec<PlannedEvent> = h.posted.borrow().iter().map(|(_, e)| e.clone()).collect();
     assert_eq!(posted.len(), 3, "{posted:?}");
-    assert!(matches!(
-        posted[1],
-        PlannedEvent::MouseDown {
-            button: Button::Left
-        }
-    ));
-    assert_eq!(
-        posted[2],
-        PlannedEvent::MouseUp {
-            button: Button::Left
-        },
-        "released, nothing else posted"
-    );
+    assert!(matches!(posted[1], PlannedEvent::MouseDown { button: Button::Left }));
+    assert_eq!(posted[2], PlannedEvent::MouseUp { button: Button::Left }, "released, nothing else posted");
     assert!(h.held.borrow().is_empty());
     // A pause is not a stop: the next batch runs.
-    let r = command(
-        &mut brain,
-        &mut c,
-        json!([{"cmd_id": "c4", "line": "click 5 5", "frame_seq": 1, "mode": "drive"}]),
-    );
+    let r = command(&mut brain, &mut c, json!([{"cmd_id": "c4", "line": "click 5 5", "frame_seq": 1, "mode": "drive"}]));
     assert_eq!(r[0]["ok"], json!(true));
 }
 
@@ -410,22 +323,13 @@ fn escape_twice_mid_batch_stops_everything() {
     let (mut c, mut brain, h, _) = session_with(Mode::Background, true, |_| {}, None);
     c.capture_once().unwrap();
     drain(&mut brain);
-    let r = command(
-        &mut brain,
-        &mut c,
-        json!([{"cmd_id": "c1", "line": "hold shift", "frame_seq": 1, "mode": "background"}]),
-    );
+    let r = command(&mut brain, &mut c, json!([{"cmd_id": "c1", "line": "hold shift", "frame_seq": 1, "mode": "background"}]));
     assert_eq!(r[0]["ok"], json!(true));
     let (inside_tx, inside) = channel();
-    *h.block.borrow_mut() = Some(Block {
-        after: h.posted.borrow().len() + 1,
-        inside: inside_tx,
-    });
+    *h.block.borrow_mut() = Some(Block { after: h.posted.borrow().len() + 1, inside: inside_tx });
     let safety = c.safety();
     let tap = std::thread::spawn(move || {
-        inside
-            .recv_timeout(Duration::from_secs(5))
-            .expect("blocked");
+        inside.recv_timeout(Duration::from_secs(5)).expect("blocked");
         let esc = |t| user(UserEventKind::KeyDown { escape: true }, t);
         (safety.observe(esc(2.0)), safety.observe(esc(2.3)))
     });
@@ -440,38 +344,20 @@ fn escape_twice_mid_batch_stops_everything() {
     c.pump(T).unwrap();
     // Background: one Esc does not pause (the user keeps working); two stop.
     assert_eq!(tap.join().unwrap(), (Decision::Ignore, Decision::KillAll));
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "stopped at once, not after the 5 s block"
-    );
-    assert_eq!(
-        brain.expect("computer.input.nack"),
-        json!({"scope": "escape", "cmd_ids": ["c2", "c3"], "released": ["shift"]})
-    );
+    assert!(started.elapsed() < Duration::from_secs(2), "stopped at once, not after the 5 s block");
+    assert_eq!(brain.expect("computer.input.nack"), json!({"scope": "escape", "cmd_ids": ["c2", "c3"], "released": ["shift"]}));
     assert!(c.stopped());
     let before = h.posted.borrow().len();
-    let r = command(
-        &mut brain,
-        &mut c,
-        json!([{"cmd_id": "c4", "line": "click 10 10", "frame_seq": 1, "mode": "background"}]),
-    );
+    let r = command(&mut brain, &mut c, json!([{"cmd_id": "c4", "line": "click 10 10", "frame_seq": 1, "mode": "background"}]));
     assert_eq!(r[0]["error"], json!("bad_command: stopped by the user"));
-    assert_eq!(
-        h.posted.borrow().len(),
-        before,
-        "nothing posted after the stop"
-    );
+    assert_eq!(h.posted.borrow().len(), before, "nothing posted after the stop");
 }
 
 /// `wait` really waits, and a stop from another thread cuts it short.
 #[test]
 fn a_wait_is_cut_short_by_a_stop() {
     let (mut c, mut brain, _h) = session(Mode::DryRun, false);
-    let r = command(
-        &mut brain,
-        &mut c,
-        json!([{"cmd_id": "w1", "line": "wait 30", "mode": "dry-run"}]),
-    );
+    let r = command(&mut brain, &mut c, json!([{"cmd_id": "w1", "line": "wait 30", "mode": "dry-run"}]));
     assert_eq!(r[0]["observed"]["via"], json!("noop"));
     let safety = c.safety();
     let stopper = std::thread::spawn(move || {
@@ -479,17 +365,11 @@ fn a_wait_is_cut_short_by_a_stop() {
         safety.stop();
     });
     let started = Instant::now();
-    brain.say(
-        "computer.commands",
-        json!({"cmds": [{"cmd_id": "w2", "line": "wait 10000", "mode": "dry-run"}]}),
-    );
+    brain.say("computer.commands", json!({"cmds": [{"cmd_id": "w2", "line": "wait 10000", "mode": "dry-run"}]}));
     c.pump(T).unwrap();
     stopper.join().unwrap();
     assert!(started.elapsed() < Duration::from_secs(2));
-    assert_eq!(
-        brain.expect("computer.input.nack"),
-        json!({"scope": "escape", "cmd_ids": ["w2"], "released": []})
-    );
+    assert_eq!(brain.expect("computer.input.nack"), json!({"scope": "escape", "cmd_ids": ["w2"], "released": []}));
 }
 
 /// The brain pausing (label Paused) lets go of held input without a NACK.
@@ -498,24 +378,12 @@ fn a_paused_label_releases_held_input() {
     let (mut c, mut brain, h) = session(Mode::Background, true);
     c.capture_once().unwrap();
     drain(&mut brain);
-    command(
-        &mut brain,
-        &mut c,
-        json!([{"cmd_id": "c1", "line": "hold mouse right", "frame_seq": 1, "mode": "background"}]),
-    );
+    command(&mut brain, &mut c, json!([{"cmd_id": "c1", "line": "hold mouse right", "frame_seq": 1, "mode": "background"}]));
     assert_eq!(*h.held.borrow(), ["mouse_right"]);
-    let r = command(
-        &mut brain,
-        &mut c,
-        json!([{"cmd_id": "c2", "line": "release mouse", "frame_seq": 1, "mode": "background"}]),
-    );
+    let r = command(&mut brain, &mut c, json!([{"cmd_id": "c2", "line": "release mouse", "frame_seq": 1, "mode": "background"}]));
     assert_eq!(r[0]["ok"], json!(true));
     assert!(h.held.borrow().is_empty());
-    command(
-        &mut brain,
-        &mut c,
-        json!([{"cmd_id": "c3", "line": "hold cmd", "frame_seq": 1, "mode": "background"}]),
-    );
+    command(&mut brain, &mut c, json!([{"cmd_id": "c3", "line": "hold cmd", "frame_seq": 1, "mode": "background"}]));
     brain.say("computer.label.updated", json!({"label": "Paused"}));
     c.pump(T).unwrap();
     assert_eq!(*h.released.borrow(), [vec!["cmd".to_string()]]);
@@ -530,9 +398,7 @@ fn guide_never_acts_and_shows_points_and_ink() {
     let events = ui.events.clone();
     let (mut c, mut brain, h, create) = session_with(Mode::Guide, true, |_| {}, Some(ui));
     assert_eq!(create["input_backend"], json!("none"));
-    h.tree
-        .borrow_mut()
-        .push(button("Search", [600, 300, 80, 30], true));
+    h.tree.borrow_mut().push(button("Search", [600, 300, 80, 30], true));
     c.capture_once().unwrap();
     drain(&mut brain);
     let el = json!({"table": "t1", "n": 1});
@@ -554,14 +420,7 @@ fn guide_never_acts_and_shows_points_and_ink() {
         "type #1 \"x\"",
         "focus #1",
     ];
-    let showing = [
-        "point 10 10 \"here\"",
-        "point #1",
-        "circle 50 50 10",
-        "arrow 1 1 100 100",
-        "highlight 10 10 20 20",
-        "clear",
-    ];
+    let showing = ["point 10 10 \"here\"", "point #1", "circle 50 50 10", "arrow 1 1 100 100", "highlight 10 10 20 20", "clear"];
     let quiet = ["say \"look\"", "wait 1", "note \"n\""];
     let cmds: Vec<Value> = acting
         .iter()
@@ -578,37 +437,16 @@ fn guide_never_acts_and_shows_points_and_ink() {
             assert_eq!(res["ok"], json!(true), "{res}");
         }
     }
-    assert!(
-        h.posted.borrow().is_empty() && h.acted.borrow().is_empty() && h.opened.borrow().is_empty()
-    );
-    let marks: Vec<_> = events
-        .borrow()
-        .iter()
-        .filter_map(|e| {
-            if let UiEvent::Guide(m) = e {
-                Some(m.clone())
-            } else {
-                None
-            }
-        })
-        .collect();
+    assert!(h.posted.borrow().is_empty() && h.acted.borrow().is_empty() && h.opened.borrow().is_empty());
+    let marks: Vec<_> =
+        events.borrow().iter().filter_map(|e| if let UiEvent::Guide(m) = e { Some(m.clone()) } else { None }).collect();
     assert_eq!(
         marks.iter().map(|m| m.kind).collect::<Vec<_>>(),
-        [
-            GuideKind::Point,
-            GuideKind::Point,
-            GuideKind::Circle,
-            GuideKind::Arrow,
-            GuideKind::Highlight,
-            GuideKind::Clear
-        ]
+        [GuideKind::Point, GuideKind::Point, GuideKind::Circle, GuideKind::Arrow, GuideKind::Highlight, GuideKind::Clear]
     );
     assert_eq!(marks[0].label.as_deref(), Some("here"));
     let elem = marks[1].rect.unwrap();
-    assert!(
-        elem[2] > 2.0 && elem[3] > 2.0,
-        "point #N outlines the element: {elem:?}"
-    );
+    assert!(elem[2] > 2.0 && elem[3] > 2.0, "point #N outlines the element: {elem:?}");
 }
 
 #[test]
@@ -624,10 +462,7 @@ fn open_resolves_in_dry_run_and_stays_on_the_target() {
         ]),
     );
     assert_eq!(r[0]["observed"], json!({"via": "dry-run", "open": "app"}));
-    assert_eq!(
-        r[1]["observed"],
-        json!({"via": "dry-run", "open": "folder"})
-    );
+    assert_eq!(r[1]["observed"], json!({"via": "dry-run", "open": "folder"}));
     assert_eq!(r[2]["error"], json!("open_not_found"));
     assert!(h.opened.borrow().is_empty(), "dry-run opens nothing");
     let (mut c, mut brain, h) = session(Mode::Background, true);
@@ -643,127 +478,73 @@ fn open_resolves_in_dry_run_and_stays_on_the_target() {
     assert_eq!(r[0]["observed"], json!({"via": "workspace", "open": "app"}));
     assert_eq!(r[1]["error"], json!("off_target_app"));
     assert_eq!(r[2]["error"], json!("off_target_app"));
-    assert_eq!(
-        *h.opened.borrow(),
-        [("FixtureApp".to_string(), OpenHow::Background)]
-    );
+    assert_eq!(*h.opened.borrow(), [("FixtureApp".to_string(), OpenHow::Background)]);
 }
 
 // ------------------------------------------------------------ confirmations
 
 #[test]
 fn the_ui_answers_confirmations_later_and_silence_or_a_stop_denies() {
-    let ui = RecUi {
-        answer: None,
-        ..Default::default()
-    };
+    let ui = RecUi { answer: None, ..Default::default() };
     let (mut c, mut brain, _h, _) = session_with(Mode::DryRun, false, |_| {}, Some(ui));
     let ask = |brain: &mut Brain, id: &str, countdown: f64| {
-        brain.say(
-            "confirm.request",
-            json!({"confirm_id": id, "summary": "press return (send)", "countdown_s": countdown}),
-        );
+        brain.say("confirm.request", json!({"confirm_id": id, "summary": "press return (send)", "countdown_s": countdown}));
     };
     ask(&mut brain, "k1", 60.0);
     c.pump(T).unwrap();
     assert!(brain.idle(), "waits for the user");
     c.reply_confirm("k1", true).unwrap();
-    assert_eq!(
-        brain.expect("confirm.reply"),
-        json!({"confirm_id": "k1", "approved": true})
-    );
+    assert_eq!(brain.expect("confirm.reply"), json!({"confirm_id": "k1", "approved": true}));
     c.reply_confirm("k1", true).unwrap();
     assert!(brain.idle(), "an answer counts once");
     ask(&mut brain, "k2", 0.05);
     c.pump(T).unwrap();
     std::thread::sleep(Duration::from_millis(80));
     c.pump(Duration::from_millis(1)).unwrap();
-    assert_eq!(
-        brain.expect("confirm.reply"),
-        json!({"confirm_id": "k2", "approved": false}),
-        "a timeout is a denial"
-    );
+    assert_eq!(brain.expect("confirm.reply"), json!({"confirm_id": "k2", "approved": false}), "a timeout is a denial");
     ask(&mut brain, "k3", 60.0);
     c.pump(T).unwrap();
     c.safety().stop();
     c.service().unwrap();
-    assert_eq!(
-        brain.expect("confirm.reply"),
-        json!({"confirm_id": "k3", "approved": false}),
-        "a stop denies what is pending"
-    );
-    assert_eq!(
-        brain.expect("computer.input.nack")["scope"],
-        json!("escape")
-    );
+    assert_eq!(brain.expect("confirm.reply"), json!({"confirm_id": "k3", "approved": false}), "a stop denies what is pending");
+    assert_eq!(brain.expect("computer.input.nack")["scope"], json!("escape"));
     ask(&mut brain, "k4", 60.0);
     c.pump(T).unwrap();
-    assert_eq!(
-        brain.expect("confirm.reply"),
-        json!({"confirm_id": "k4", "approved": false}),
-        "never approved after a stop"
-    );
+    assert_eq!(brain.expect("confirm.reply"), json!({"confirm_id": "k4", "approved": false}), "never approved after a stop");
 }
 
 #[test]
 fn session_create_names_the_capture_and_confirmations_off() {
-    let (_c, _b, _h, create) =
-        session_with(Mode::DryRun, false, |cfg| cfg.confirmations = false, None);
-    assert_eq!(
-        (create["capture"].clone(), create["confirmations"].clone()),
-        (json!("screen"), json!(false))
-    );
+    let (_c, _b, _h, create) = session_with(Mode::DryRun, false, |cfg| cfg.confirmations = false, None);
+    assert_eq!((create["capture"].clone(), create["confirmations"].clone()), (json!("screen"), json!(false)));
     assert_eq!(create["capabilities"], json!(["ax.query"]));
-    let ui = RecUi {
-        voice: true,
-        ..Default::default()
-    };
+    let ui = RecUi { voice: true, ..Default::default() };
     let (_c, _b, _h, create) = session_with(Mode::DryRun, true, |_| {}, Some(ui));
     assert_eq!(create["capture"], json!("app"));
     assert!(create.get("confirmations").is_none());
-    assert_eq!(
-        create["capabilities"],
-        json!(["ax.query", "ax.elements", "live", "voice.out"])
-    );
+    assert_eq!(create["capabilities"], json!(["ax.query", "ax.elements", "live", "voice.out"]));
 }
 
 // ------------------------------------------------------------ frames, queries, live
 
 #[test]
 fn unchanged_frames_are_skipped_until_the_heartbeat() {
-    let (mut c, mut brain, h, _) = session_with(
-        Mode::DryRun,
-        false,
-        |cfg| cfg.heartbeat = Duration::from_millis(60),
-        None,
-    );
+    let (mut c, mut brain, h, _) = session_with(Mode::DryRun, false, |cfg| cfg.heartbeat = Duration::from_millis(60), None);
     *h.change.borrow_mut() = Change::Changed([10, 20, 30, 40]);
     assert!(c.capture_once().unwrap());
     brain.expect("media");
-    assert_eq!(
-        brain.expect("media.frame.meta")["changed_rect"],
-        json!([10, 20, 30, 40])
-    );
+    assert_eq!(brain.expect("media.frame.meta")["changed_rect"], json!([10, 20, 30, 40]));
     *h.change.borrow_mut() = Change::Unchanged;
     assert!(!c.capture_once().unwrap(), "same picture: skipped");
     assert!(brain.idle());
     std::thread::sleep(Duration::from_millis(80));
     assert!(c.capture_once().unwrap(), "heartbeat");
-    assert_eq!(
-        brain.expect("media")["seq"],
-        json!(2),
-        "a skipped frame takes no seq"
-    );
+    assert_eq!(brain.expect("media")["seq"], json!(2), "a skipped frame takes no seq");
     assert_eq!(brain.expect("media.frame.meta")["changed_rect"], json!([]));
     *h.change.borrow_mut() = Change::Unknown;
     assert!(c.capture_once().unwrap());
     brain.expect("media");
-    assert!(
-        brain
-            .expect("media.frame.meta")
-            .get("changed_rect")
-            .is_none()
-    );
+    assert!(brain.expect("media.frame.meta").get("changed_rect").is_none());
 }
 
 #[test]
@@ -776,51 +557,28 @@ fn ax_result_carries_the_targets_windows_in_frame_pixels() {
     let res = brain.expect("ax.result");
     let w = res["windows"].as_array().unwrap();
     assert_eq!(w.len(), 1);
-    let r: Vec<i64> = w[0]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_i64().unwrap())
-        .collect();
+    let r: Vec<i64> = w[0].as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect();
     // The window [100, 100, 800, 500] in a frame of the 8 pt padded crop.
     assert_eq!(r, [13, 12, 1254, 776]);
 }
 
 #[test]
 fn live_events_and_agent_voice_reach_the_ui() {
-    let ui = RecUi {
-        voice: true,
-        ..Default::default()
-    };
+    let ui = RecUi { voice: true, ..Default::default() };
     let events = ui.events.clone();
     let (mut c, mut brain, _h, _) = session_with(Mode::DryRun, false, |_| {}, Some(ui));
     c.start_live(None).unwrap();
     assert_eq!(brain.expect("live.start"), json!({}));
-    brain.say(
-        "live.state",
-        json!({"on": true, "provider": "fake-live", "fps": 1, "audio_rate": 24000}),
-    );
+    brain.say("live.state", json!({"on": true, "provider": "fake-live", "fps": 1, "audio_rate": 24000}));
     c.pump(T).unwrap();
     assert!(c.live());
-    brain
-        .0
-        .send_binary(media::encode(MediaKind::VoiceOut, 0.1, 1, &[1, 2, 3, 4]))
-        .unwrap();
+    brain.0.send_binary(media::encode(MediaKind::VoiceOut, 0.1, 1, &[1, 2, 3, 4])).unwrap();
     c.pump(T).unwrap();
-    brain.say(
-        "live.activity",
-        json!({"who": "user", "active": true, "interrupted": true}),
-    );
+    brain.say("live.activity", json!({"who": "user", "active": true, "interrupted": true}));
     c.pump(T).unwrap();
-    brain.say(
-        "live.transcript",
-        json!({"role": "agent", "text": "Opening search", "final": false}),
-    );
+    brain.say("live.transcript", json!({"role": "agent", "text": "Opening search", "final": false}));
     c.pump(T).unwrap();
-    brain.say(
-        "ink.draw",
-        json!({"shape": "rect", "params": {"x": 1, "y": 2, "w": 3, "h": 4}}),
-    );
+    brain.say("ink.draw", json!({"shape": "rect", "params": {"x": 1, "y": 2, "w": 3, "h": 4}}));
     c.pump(T).unwrap();
     c.send_audio(&[9, 9]).unwrap();
     assert_eq!(brain.expect("media"), json!({"kind": 2, "seq": 1}));
@@ -831,16 +589,7 @@ fn live_events_and_agent_voice_reach_the_ui() {
     let e = events.borrow();
     assert!(e.iter().any(|e| matches!(e, UiEvent::Live(l) if l.on)));
     assert!(e.contains(&UiEvent::Voice(vec![1, 2, 3, 4])));
-    assert!(
-        e.iter().filter(|e| **e == UiEvent::VoiceFlush).count() >= 2,
-        "barge-in and live off flush the voice"
-    );
-    assert!(
-        e.iter()
-            .any(|e| matches!(e, UiEvent::Transcript(t) if t.text == "Opening search"))
-    );
-    assert!(
-        e.iter()
-            .any(|e| matches!(e, UiEvent::Ink { ink, .. } if ink.shape == "rect"))
-    );
+    assert!(e.iter().filter(|e| **e == UiEvent::VoiceFlush).count() >= 2, "barge-in and live off flush the voice");
+    assert!(e.iter().any(|e| matches!(e, UiEvent::Transcript(t) if t.text == "Opening search")));
+    assert!(e.iter().any(|e| matches!(e, UiEvent::Ink { ink, .. } if ink.shape == "rect")));
 }

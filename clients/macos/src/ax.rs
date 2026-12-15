@@ -13,9 +13,7 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 
 use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
-use objc2_core_foundation::{
-    CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CGPoint, CGSize,
-};
+use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CGPoint, CGSize};
 
 use rustfall_client_core::backend::{Accessibility, AxAction, ElementHandle};
 use rustfall_client_core::privacy::{ProcessProbe, TargetBinding};
@@ -65,9 +63,7 @@ impl AxNode {
             Err(v) => v,
         };
         let n = v.downcast::<CFNumber>().ok()?;
-        n.as_i64()
-            .map(|i| i.to_string())
-            .or_else(|| n.as_f64().map(|f| f.to_string()))
+        n.as_i64().map(|i| i.to_string()).or_else(|| n.as_f64().map(|f| f.to_string()))
     }
 
     pub fn string_or_empty(&self, name: &str) -> String {
@@ -75,10 +71,7 @@ impl AxNode {
     }
 
     pub fn boolean(&self, name: &str) -> Option<bool> {
-        self.attr(name)?
-            .downcast::<CFBoolean>()
-            .ok()
-            .map(|b| b.as_bool())
+        self.attr(name)?.downcast::<CFBoolean>().ok().map(|b| b.as_bool())
     }
 
     pub fn element(&self, name: &str) -> Option<AxNode> {
@@ -91,9 +84,7 @@ impl AxNode {
         };
         // SAFETY: element-valued attributes are arrays of AXUIElement; checked per item below.
         let arr: CFRetained<CFArray<CFType>> = unsafe { CFRetained::cast_unchecked(arr) };
-        arr.iter()
-            .filter_map(|v| v.downcast::<AXUIElement>().ok().map(AxNode))
-            .collect()
+        arr.iter().filter_map(|v| v.downcast::<AXUIElement>().ok().map(AxNode)).collect()
     }
 
     pub fn role(&self) -> String {
@@ -122,11 +113,7 @@ impl AxNode {
     }
     /// Value, never of a secure field.
     pub fn value(&self) -> Option<String> {
-        if self.is_secure() {
-            None
-        } else {
-            self.string("AXValue")
-        }
+        if self.is_secure() { None } else { self.string("AXValue") }
     }
 
     pub fn pid(&self) -> i32 {
@@ -141,10 +128,7 @@ impl AxNode {
         let pos = self.attr("AXPosition")?.downcast::<AXValue>().ok()?;
         let size = self.attr("AXSize")?.downcast::<AXValue>().ok()?;
         let mut p = CGPoint { x: 0.0, y: 0.0 };
-        let mut s = CGSize {
-            width: 0.0,
-            height: 0.0,
-        };
+        let mut s = CGSize { width: 0.0, height: 0.0 };
         // SAFETY: out pointers of the matching AXValue types.
         let ok = unsafe {
             pos.value(AXValueType::CGPoint, NonNull::from(&mut p).cast::<c_void>())
@@ -157,13 +141,11 @@ impl AxNode {
         let mut names: *const CFArray = std::ptr::null();
         // SAFETY: `names` is a valid out pointer; the copied array is owned.
         let err = unsafe { self.0.copy_action_names(NonNull::from(&mut names)) };
-        let Some(p) = NonNull::new(names as *mut CFArray).filter(|_| err == AXError::Success)
-        else {
+        let Some(p) = NonNull::new(names as *mut CFArray).filter(|_| err == AXError::Success) else {
             return Vec::new();
         };
         // SAFETY: +1 array of CFString.
-        let arr: CFRetained<CFArray<CFString>> =
-            unsafe { CFRetained::cast_unchecked(CFRetained::from_raw(p)) };
+        let arr: CFRetained<CFArray<CFString>> = unsafe { CFRetained::cast_unchecked(CFRetained::from_raw(p)) };
         arr.iter().map(|s| s.to_string()).collect()
     }
 
@@ -180,10 +162,7 @@ impl AxNode {
     pub fn is_settable(&self, name: &str) -> bool {
         let mut settable: u8 = 0;
         // SAFETY: `settable` is a valid out pointer.
-        let err = unsafe {
-            self.0
-                .is_attribute_settable(&CFString::from_str(name), NonNull::from(&mut settable))
-        };
+        let err = unsafe { self.0.is_attribute_settable(&CFString::from_str(name), NonNull::from(&mut settable)) };
         err == AXError::Success && settable != 0
     }
 
@@ -195,10 +174,7 @@ impl AxNode {
     pub fn element_at(&self, x: f64, y: f64) -> Option<AxNode> {
         let mut out: *const AXUIElement = std::ptr::null();
         // SAFETY: `out` is a valid out pointer; the element is owned (+1).
-        let err = unsafe {
-            self.0
-                .copy_element_at_position(x as f32, y as f32, NonNull::from(&mut out))
-        };
+        let err = unsafe { self.0.copy_element_at_position(x as f32, y as f32, NonNull::from(&mut out)) };
         NonNull::new(out as *mut AXUIElement)
             .filter(|_| err == AXError::Success)
             .map(|p| AxNode(unsafe { CFRetained::from_raw(p) }))
@@ -231,20 +207,9 @@ impl AxNode {
     /// Hit test with a fallback: when the app answers coarsely (a container,
     /// or nothing right after launch), the smallest element holding the point.
     pub fn element_or_deepest(&self, x: f64, y: f64) -> Option<AxNode> {
-        let holds = |f: Option<[f64; 4]>| {
-            f.is_some_and(|f| x >= f[0] && x < f[0] + f[2] && y >= f[1] && y < f[1] + f[3])
-        };
-        let hit = self
-            .element_at(x, y)
-            .filter(|h| h.role() == "AXApplication" || holds(h.frame()));
-        const CONTAINERS: [&str; 6] = [
-            "AXApplication",
-            "AXWindow",
-            "AXGroup",
-            "AXScrollArea",
-            "AXSplitGroup",
-            "AXLayoutArea",
-        ];
+        let holds = |f: Option<[f64; 4]>| f.is_some_and(|f| x >= f[0] && x < f[0] + f[2] && y >= f[1] && y < f[1] + f[3]);
+        let hit = self.element_at(x, y).filter(|h| h.role() == "AXApplication" || holds(h.frame()));
+        const CONTAINERS: [&str; 6] = ["AXApplication", "AXWindow", "AXGroup", "AXScrollArea", "AXSplitGroup", "AXLayoutArea"];
         if let Some(h) = &hit
             && !CONTAINERS.contains(&h.role().as_str())
         {
@@ -305,12 +270,7 @@ impl AxNode {
 pub fn read_tree(roots: &[AxNode], budget: usize) -> (Vec<AxRaw>, Vec<AxNode>) {
     // Some apps link back up the tree (a child listing an ancestor or the
     // menu bar); each element is read once.
-    fn walk(
-        n: &AxNode,
-        left: &mut usize,
-        handles: &mut Vec<AxNode>,
-        seen: &mut HashSet<AxNode>,
-    ) -> Option<AxRaw> {
+    fn walk(n: &AxNode, left: &mut usize, handles: &mut Vec<AxNode>, seen: &mut HashSet<AxNode>) -> Option<AxRaw> {
         if *left == 0 {
             return None;
         }
@@ -333,10 +293,7 @@ pub fn read_tree(roots: &[AxNode], budget: usize) -> (Vec<AxRaw>, Vec<AxNode>) {
     let mut left = budget;
     let mut handles = Vec::new();
     let mut seen: HashSet<AxNode> = roots.iter().cloned().collect();
-    let tree = roots
-        .iter()
-        .map_while(|r| walk(r, &mut left, &mut handles, &mut seen))
-        .collect();
+    let tree = roots.iter().map_while(|r| walk(r, &mut left, &mut handles, &mut seen)).collect();
     (tree, handles)
 }
 
@@ -432,38 +389,21 @@ impl MacAccessibility {
     }
 
     pub fn with_poster(mode: Mode, poster: Box<dyn Poster>) -> Self {
-        MacAccessibility {
-            mode,
-            probe: MacProbe,
-            poster,
-        }
+        MacAccessibility { mode, probe: MacProbe, poster }
     }
 
     fn check_alive(&self, t: TargetBinding) -> Result<(), String> {
-        if self.probe.start_time(t.pid) == Some(t.start_time) {
-            Ok(())
-        } else {
-            Err("no_target_app".into())
-        }
+        if self.probe.start_time(t.pid) == Some(t.start_time) { Ok(()) } else { Err("no_target_app".into()) }
     }
 
     /// Background fallback for an element without the AX action: a click at
     /// its centre posted to the target's pid (the real pointer stays put).
-    fn click_center(
-        &mut self,
-        pid: i32,
-        snap: &ElementSnapshot,
-        cancel: &Cancel,
-    ) -> Result<&'static str, String> {
+    fn click_center(&mut self, pid: i32, snap: &ElementSnapshot, cancel: &Cancel) -> Result<&'static str, String> {
         if self.mode != Mode::Background {
             return Err("bad_command: the element has no accessibility action; click it by its position instead".into());
         }
         let (x, y) = snap.center();
-        let mut evs = vec![
-            OsEvent::new(Kind::MouseMove),
-            OsEvent::new(Kind::MouseDown),
-            OsEvent::new(Kind::MouseUp),
-        ];
+        let mut evs = vec![OsEvent::new(Kind::MouseMove), OsEvent::new(Kind::MouseDown), OsEvent::new(Kind::MouseUp)];
         for e in &mut evs {
             e.x = Some(x);
             e.y = Some(y);
@@ -480,19 +420,11 @@ impl MacAccessibility {
 /// Put each raw node's AX handle on the mapped node. The raw tree and the
 /// mapped tree have the same shape (the reader never goes below secure or
 /// text elements), and the handles are in the raw tree's depth-first order.
-fn attach(
-    raw: &AxRaw,
-    node: &mut rustfall_client_core::privacy::AxNode,
-    handles: &[AxNode],
-    next: &mut usize,
-) {
+fn attach(raw: &AxRaw, node: &mut rustfall_client_core::privacy::AxNode, handles: &[AxNode], next: &mut usize) {
     let i = *next;
     *next += 1;
     if let (Some(h), Some(listed)) = (handles.get(i), ElementSnapshot::of(raw)) {
-        node.handle = Some(ElementHandle::new(MacElement {
-            node: h.clone(),
-            listed,
-        }));
+        node.handle = Some(ElementHandle::new(MacElement { node: h.clone(), listed }));
     }
     for (rc, nc) in raw.children.iter().zip(node.children.iter_mut()) {
         attach(rc, nc, handles, next);
@@ -510,9 +442,8 @@ impl Accessibility for MacAccessibility {
         let pid = target.pid as i32;
         let app = AxNode::application(pid);
         let (raw, handles) = read_tree(&app.all_windows(), MAX_NODES);
-        let display =
-            crate::sys::containing(region[0] + region[2] / 2.0, region[1] + region[3] / 2.0)
-                .unwrap_or_else(crate::sys::main_display);
+        let display = crate::sys::containing(region[0] + region[2] / 2.0, region[1] + region[3] / 2.0)
+            .unwrap_or_else(crate::sys::main_display);
         let m = ShotMapping::new(frame[0], frame[1], display.with_region(region));
         let mut starts: HashMap<i32, Option<TargetBinding>> = HashMap::new();
         let owner = |p: i32| {
@@ -522,10 +453,7 @@ impl Accessibility for MacAccessibility {
             *starts.entry(p).or_insert_with(|| binding_of(p))
         };
         let owner = std::cell::RefCell::new(owner);
-        let mut nodes: Vec<_> = raw
-            .iter()
-            .map(|r| ax_map::to_ax(r, &m, &|p| (owner.borrow_mut())(p)))
-            .collect();
+        let mut nodes: Vec<_> = raw.iter().map(|r| ax_map::to_ax(r, &m, &|p| (owner.borrow_mut())(p))).collect();
         let mut next = 0;
         for (r, n) in raw.iter().zip(nodes.iter_mut()) {
             attach(r, n, &handles, &mut next);
@@ -543,8 +471,7 @@ impl Accessibility for MacAccessibility {
     ) -> Result<&'static str, String> {
         self.check_alive(target)?;
         let pid = target.pid as i32;
-        let MacElement { node, listed } =
-            handle.get::<MacElement>().cloned().ok_or("stale_target")?;
+        let MacElement { node, listed } = handle.get::<MacElement>().cloned().ok_or("stale_target")?;
         if node.pid() != pid || listed.pid != pid {
             return Err("off_target_element".into());
         }
@@ -583,7 +510,9 @@ impl Accessibility for MacAccessibility {
                 let post_to = match self.mode {
                     Mode::Background => PostTarget::Process(pid),
                     Mode::Drive if crate::sys::frontmost_app().map(|a| a.pid) == Some(pid) => PostTarget::System,
-                    Mode::Drive => return Err("off_target_element: target app is not frontmost; keys would reach another app".into()),
+                    Mode::Drive => {
+                        return Err("off_target_element: target app is not frontmost; keys would reach another app".into());
+                    }
                     Mode::DryRun | Mode::Guide => return Err("dry-run and guide never act".into()),
                 };
                 let held = HeldState::default();
@@ -594,11 +523,7 @@ impl Accessibility for MacAccessibility {
                     e.flags = held.flags();
                     self.poster.post(&e, post_to)?;
                 }
-                Ok(if post_to == PostTarget::System {
-                    "hid-events"
-                } else {
-                    "pid-events"
-                })
+                Ok(if post_to == PostTarget::System { "hid-events" } else { "pid-events" })
             }
         }
     }
@@ -611,21 +536,11 @@ mod tests {
 
     #[test]
     fn flatten_is_depth_first() {
-        let leaf = |t: &str| AxRaw {
-            title: t.into(),
-            ..Default::default()
-        };
+        let leaf = |t: &str| AxRaw { title: t.into(), ..Default::default() };
         let tree = vec![
             AxRaw {
                 title: "a".into(),
-                children: vec![
-                    leaf("b"),
-                    AxRaw {
-                        title: "c".into(),
-                        children: vec![leaf("d")],
-                        ..Default::default()
-                    },
-                ],
+                children: vec![leaf("b"), AxRaw { title: "c".into(), children: vec![leaf("d")], ..Default::default() }],
                 ..Default::default()
             },
             leaf("e"),
@@ -638,31 +553,16 @@ mod tests {
     /// another process is never read in its place.
     #[test]
     fn a_target_that_is_gone_reads_nothing() {
-        let mut child = std::process::Command::new("/bin/sleep")
-            .arg("5")
-            .spawn()
-            .unwrap();
+        let mut child = std::process::Command::new("/bin/sleep").arg("5").spawn().unwrap();
         let pid = child.id() as i32;
         let bound = binding_of(pid).unwrap();
         child.kill().unwrap();
         child.wait().unwrap();
-        let mut ax =
-            MacAccessibility::with_poster(Mode::DryRun, Box::new(RecordingPoster::default()));
-        assert_eq!(
-            ax.tree(bound, [0.0, 0.0, 100.0, 100.0], [100, 100])
-                .unwrap_err(),
-            "no_target_app"
-        );
-        let el = AxElement {
-            role: "button".into(),
-            ..Default::default()
-        };
+        let mut ax = MacAccessibility::with_poster(Mode::DryRun, Box::new(RecordingPoster::default()));
+        assert_eq!(ax.tree(bound, [0.0, 0.0, 100.0, 100.0], [100, 100]).unwrap_err(), "no_target_app");
+        let el = AxElement { role: "button".into(), ..Default::default() };
         let handle = ElementHandle::new(());
-        assert_eq!(
-            ax.act(bound, &el, &handle, &AxAction::Press, &Cancel::never())
-                .unwrap_err(),
-            "no_target_app"
-        );
+        assert_eq!(ax.act(bound, &el, &handle, &AxAction::Press, &Cancel::never()).unwrap_err(), "no_target_app");
     }
 
     /// Our own process: alive, no windows; the read is empty, not an error,
@@ -670,22 +570,13 @@ mod tests {
     #[test]
     fn a_bound_process_without_windows_lists_nothing() {
         let me = binding_of(std::process::id() as i32).unwrap();
-        let mut ax =
-            MacAccessibility::with_poster(Mode::DryRun, Box::new(RecordingPoster::default()));
+        let mut ax = MacAccessibility::with_poster(Mode::DryRun, Box::new(RecordingPoster::default()));
         let tree = ax.tree(me, [0.0, 0.0, 800.0, 600.0], [800, 600]).unwrap();
         assert!(tree.is_empty());
-        let el = AxElement {
-            role: "button".into(),
-            title: Some("OK".into()),
-            ..Default::default()
-        };
+        let el = AxElement { role: "button".into(), title: Some("OK".into()), ..Default::default() };
         // A handle that is not one of ours (the core never makes one) is refused.
         let handle = ElementHandle::new(());
-        assert_eq!(
-            ax.act(me, &el, &handle, &AxAction::Press, &Cancel::never())
-                .unwrap_err(),
-            "stale_target"
-        );
+        assert_eq!(ax.act(me, &el, &handle, &AxAction::Press, &Cancel::never()).unwrap_err(), "stale_target");
     }
 
     /// Read-only, on a real app (Finder) when Accessibility is granted: every
@@ -703,21 +594,13 @@ mod tests {
         };
         let bound = binding_of(app.pid).unwrap();
         let d = crate::sys::main_display();
-        let (w, h) = crate::geometry::frame_size(
-            d.width_pt.max(1.0),
-            d.height_pt.max(1.0),
-            d.scale.max(1.0),
-            crate::geometry::MAX_EDGE,
-        );
-        let mut ax =
-            MacAccessibility::with_poster(Mode::DryRun, Box::new(RecordingPoster::default()));
+        let (w, h) =
+            crate::geometry::frame_size(d.width_pt.max(1.0), d.height_pt.max(1.0), d.scale.max(1.0), crate::geometry::MAX_EDGE);
+        let mut ax = MacAccessibility::with_poster(Mode::DryRun, Box::new(RecordingPoster::default()));
         let tree = ax.tree(bound, d.rect(), [w, h]).unwrap();
         let (rows, _) = rustfall_client_core::privacy::element_rows(&tree, bound, [w, h]);
-        let missing: Vec<_> = rows
-            .iter()
-            .filter(|(_, h)| h.as_ref().and_then(|h| h.get::<MacElement>()).is_none())
-            .map(|(e, _)| e)
-            .collect();
+        let missing: Vec<_> =
+            rows.iter().filter(|(_, h)| h.as_ref().and_then(|h| h.get::<MacElement>()).is_none()).map(|(e, _)| e).collect();
         assert!(missing.is_empty(), "rows without a handle: {missing:?}");
         eprintln!("{} rows, all with handles", rows.len());
     }

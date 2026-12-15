@@ -73,7 +73,11 @@ mod tests {
     fn protected_text_is_never_listed() {
         let app = TargetBinding { pid: 3, start_time: 4 };
         let acc = |role: &str, name: &str, rect| Accessible {
-            role_name: role.into(), name: name.into(), enabled: true, rect, ..Default::default()
+            role_name: role.into(),
+            name: name.into(),
+            enabled: true,
+            rect,
+            ..Default::default()
         };
         let mut pw = acc("password text", "Password", [0, 30, 100, 20]);
         pw.text = Some("secret".into());

@@ -5,6 +5,7 @@
 
 use std::sync::Once;
 
+use futures_util::StreamExt;
 use rustfall_brain::config::Config;
 use rustfall_brain::error::Error;
 use rustfall_brain::providers::base::{Provider, StreamRequest};
@@ -12,7 +13,6 @@ use rustfall_brain::providers::http::{MockTransport, safe_error_text};
 use rustfall_brain::providers::openai_compatible;
 use rustfall_brain::redact::MARK;
 use rustfall_brain::types::{Frame, Message};
-use futures_util::StreamExt;
 use serde_json::json;
 
 fn or_key() -> String {

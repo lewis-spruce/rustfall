@@ -86,7 +86,8 @@ pub fn cmd_replay(run: &Path, io: &mut Io) -> i32 {
                 );
             }
             "turn" => {
-                let _ = writeln!(io.out, "[{:7.3}] turn {} frame #{}", t_of(ev), py_str(ev.get("turn")), py_str(ev.get("frame_seq")));
+                let _ =
+                    writeln!(io.out, "[{:7.3}] turn {} frame #{}", t_of(ev), py_str(ev.get("turn")), py_str(ev.get("frame_seq")));
             }
             "turn_done" => {
                 let text = ev.get("text").and_then(Value::as_str).unwrap_or("");
@@ -126,9 +127,14 @@ mod tests {
     #[test]
     fn replay_selects_latest_app_session_by_modification_time() {
         let d = tmp();
-        for (name, summary, secs) in [("z-older.jsonl", "old run", 1_700_000_000u64), ("a-newer.jsonl", "new run", 1_700_000_001)] {
+        for (name, summary, secs) in [("z-older.jsonl", "old run", 1_700_000_000u64), ("a-newer.jsonl", "new run", 1_700_000_001)]
+        {
             let p = d.join(name);
-            std::fs::write(&p, format!("{{\"type\": \"run_done\", \"t\": 1.0, \"status\": \"done\", \"summary\": \"{summary}\"}}\n")).unwrap();
+            std::fs::write(
+                &p,
+                format!("{{\"type\": \"run_done\", \"t\": 1.0, \"status\": \"done\", \"summary\": \"{summary}\"}}\n"),
+            )
+            .unwrap();
             let f = std::fs::File::options().write(true).open(&p).unwrap();
             f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)).unwrap();
         }
@@ -161,9 +167,12 @@ mod tests {
 
     #[test]
     fn replay_shows_timings_before_an_incomplete_final_record() {
-        for tail in [&b"{\"type\": \"run_done\", \"summary\": \"truncated"[..], &b"{\"type\": \"run_done\", \"summary\": \"\xe2\x82"[..]] {
+        for tail in
+            [&b"{\"type\": \"run_done\", \"summary\": \"truncated"[..], &b"{\"type\": \"run_done\", \"summary\": \"\xe2\x82"[..]]
+        {
             let p = tmp().join("interrupted.jsonl");
-            let mut body = format!("{{\"t\": 0, \"type\": \"session\", \"provider\": \"fake:offline\"}}\n{}\n", timing_line()).into_bytes();
+            let mut body =
+                format!("{{\"t\": 0, \"type\": \"session\", \"provider\": \"fake:offline\"}}\n{}\n", timing_line()).into_bytes();
             body.extend_from_slice(tail);
             std::fs::write(&p, body).unwrap();
             let (code, out, err) = run(&["replay", p.to_str().unwrap()], None);

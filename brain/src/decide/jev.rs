@@ -72,9 +72,11 @@ impl Decider for JevDecider {
                 // OpenRouter takes inline image parts in a `state` array.
                 path = "decisions";
                 let mut state = vec![Value::String(evidence.to_string())];
-                state.extend(input.images.iter().map(|f| {
-                    json!({"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{}", b64(f))}})
-                }));
+                state.extend(
+                    input.images.iter().map(
+                        |f| json!({"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{}", b64(f))}}),
+                    ),
+                );
                 body["state"] = Value::Array(state);
             } else if !input.images.is_empty() {
                 let mut assets = Map::new();

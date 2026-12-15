@@ -49,9 +49,7 @@ impl Drop for FakeBrain {
 }
 
 fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
 
 fn brain() -> Option<FakeBrain> {
@@ -74,17 +72,9 @@ fn brain() -> Option<FakeBrain> {
         .spawn()
         .expect("start the fake brain");
     let mut line = String::new();
-    BufReader::new(child.stdout.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
-    let port = line
-        .trim()
-        .strip_prefix("PORT ")
-        .unwrap_or_else(|| panic!("fake brain said {line:?}"));
-    Some(FakeBrain {
-        child,
-        url: format!("ws://127.0.0.1:{port}/v1/session"),
-    })
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let port = line.trim().strip_prefix("PORT ").unwrap_or_else(|| panic!("fake brain said {line:?}"));
+    Some(FakeBrain { child, url: format!("ws://127.0.0.1:{port}/v1/session") })
 }
 
 #[derive(Default)]
@@ -143,38 +133,18 @@ fn validate(sent: &Sent, name: &str) {
 fn types(sent: &Sent) -> Vec<String> {
     sent.text
         .iter()
-        .map(|t| {
-            serde_json::from_str::<serde_json::Value>(t).unwrap()["type"]
-                .as_str()
-                .unwrap_or("")
-                .to_string()
-        })
+        .map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap()["type"].as_str().unwrap_or("").to_string())
         .collect()
 }
 
 /// Run a session to the end of the demo task and return its events and frames.
-fn run(
-    url: &str,
-    opts: SessionOptions,
-    target: bool,
-    stop_after_start: bool,
-) -> (Vec<SessionEvent>, Sent) {
+fn run(url: &str, opts: SessionOptions, target: bool, stop_after_start: bool) -> (Vec<SessionEvent>, Sent) {
     let sent = Arc::new(Mutex::new(Sent::default()));
     let rec = sent.clone();
     let h = session::start(
         rustfall_macos::CLIENT_NAME,
-        SessionOptions {
-            brain_url: url.into(),
-            listen: false,
-            frame_interval: Duration::from_millis(300),
-            ..opts
-        },
-        move |u| {
-            Ok(Recording {
-                inner: WsTransport::connect(u, Duration::from_secs(5))?,
-                sent: rec,
-            })
-        },
+        SessionOptions { brain_url: url.into(), listen: false, frame_interval: Duration::from_millis(300), ..opts },
+        move |u| Ok(Recording { inner: WsTransport::connect(u, Duration::from_secs(5))?, sent: rec }),
         move || Ok(rustfall_macos::fake_backends(target.then_some(FAKE_TARGET))),
     );
     let mut events = Vec::new();
@@ -184,8 +154,8 @@ fn run(
             continue;
         };
         let started = matches!(e, SessionEvent::Started { .. });
-        let done = matches!(&e, SessionEvent::Task(t) if t == "done")
-            || matches!(e, SessionEvent::Stopped { .. } | SessionEvent::Ended);
+        let done =
+            matches!(&e, SessionEvent::Task(t) if t == "done") || matches!(e, SessionEvent::Stopped { .. } | SessionEvent::Ended);
         events.push(e);
         if started && stop_after_start {
             h.stop();
@@ -202,51 +172,25 @@ fn run(
 #[test]
 fn dry_run_demo_through_the_session_fits_the_spec() {
     let Some(b) = brain() else { return };
-    let opts = SessionOptions {
-        text: Some("show me a dry run".into()),
-        ..Default::default()
-    };
+    let opts = SessionOptions { text: Some("show me a dry run".into()), ..Default::default() };
     let (events, sent) = run(&b.url, opts, false, false);
     assert!(
         matches!(&events[0], SessionEvent::Started { session, brain } if session.starts_with("s_") && brain == "rustfall/0.2"),
         "{events:?}"
     );
-    let results: Vec<_> = events
-        .iter()
-        .filter_map(|e| {
-            if let SessionEvent::Result(r) = e {
-                Some(r)
-            } else {
-                None
-            }
-        })
-        .collect();
+    let results: Vec<_> = events.iter().filter_map(|e| if let SessionEvent::Result(r) = e { Some(r) } else { None }).collect();
     assert!(results.len() >= 4, "{events:?}");
     assert!(results.iter().all(|r| r.ok), "{results:?}");
-    assert!(results.iter().all(|r| {
-        r.observed
-            .as_ref()
-            .is_some_and(|o| ["dry-run", "noop"].contains(&o["via"].as_str().unwrap_or("")))
-    }));
     assert!(
-        events
+        results
             .iter()
-            .any(|e| matches!(e, SessionEvent::Say(s) if s.contains("dry run"))),
-        "{events:?}"
+            .all(|r| { r.observed.as_ref().is_some_and(|o| ["dry-run", "noop"].contains(&o["via"].as_str().unwrap_or(""))) })
     );
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, SessionEvent::Task(t) if t == "done")),
-        "{events:?}"
-    );
+    assert!(events.iter().any(|e| matches!(e, SessionEvent::Say(s) if s.contains("dry run"))), "{events:?}");
+    assert!(events.iter().any(|e| matches!(e, SessionEvent::Task(t) if t == "done")), "{events:?}");
     let t = types(&sent);
     assert_eq!(t[0], "session.create");
-    assert!(
-        t.contains(&"computer.command.results".to_string())
-            && t.contains(&"input.text.append".to_string()),
-        "{t:?}"
-    );
+    assert!(t.contains(&"computer.command.results".to_string()) && t.contains(&"input.text.append".to_string()), "{t:?}");
     let create: serde_json::Value = serde_json::from_str(&sent.text[0]).unwrap();
     assert_eq!(create["data"]["client"], rustfall_macos::CLIENT_NAME);
     assert!(!sent.binary.is_empty());
@@ -258,20 +202,11 @@ fn private_mode_session_fits_the_spec() {
     let Some(b) = brain() else { return };
     let opts = SessionOptions {
         text: Some("show me a dry run".into()),
-        scope: CaptureScope::Private {
-            display: 1,
-            binding: FAKE_TARGET,
-            name: "FixtureApp".into(),
-        },
+        scope: CaptureScope::Private { display: 1, binding: FAKE_TARGET, name: "FixtureApp".into() },
         ..Default::default()
     };
     let (events, sent) = run(&b.url, opts, true, false);
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, SessionEvent::Task(t) if t == "done")),
-        "{events:?}"
-    );
+    assert!(events.iter().any(|e| matches!(e, SessionEvent::Task(t) if t == "done")), "{events:?}");
     let frames: Vec<serde_json::Value> = sent
         .text
         .iter()
@@ -279,12 +214,7 @@ fn private_mode_session_fits_the_spec() {
         .filter(|v| v["type"] == "media.frame.meta")
         .collect();
     assert!(!frames.is_empty());
-    assert!(
-        frames
-            .iter()
-            .all(|f| f["data"]["windows"].as_u64() == Some(1)),
-        "{frames:?}"
-    );
+    assert!(frames.iter().all(|f| f["data"]["windows"].as_u64() == Some(1)), "{frames:?}");
     validate(&sent, "private");
 }
 
@@ -293,17 +223,9 @@ fn private_mode_session_fits_the_spec() {
 #[test]
 fn stop_sends_an_escape_nack_that_fits_the_spec() {
     let Some(b) = brain() else { return };
-    let opts = SessionOptions {
-        mode: Mode::DryRun,
-        ..Default::default()
-    };
+    let opts = SessionOptions { mode: Mode::DryRun, ..Default::default() };
     let (events, sent) = run(&b.url, opts, false, true);
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, SessionEvent::Stopped { released } if released.is_empty())),
-        "{events:?}"
-    );
+    assert!(events.iter().any(|e| matches!(e, SessionEvent::Stopped { released } if released.is_empty())), "{events:?}");
     let nack = sent
         .text
         .iter()
@@ -319,37 +241,19 @@ fn stop_sends_an_escape_nack_that_fits_the_spec() {
 fn the_binary_finishes_the_demo_with_fake_backends() {
     let Some(b) = brain() else { return };
     let out = Command::new(env!("CARGO_BIN_EXE_rustfall-macos"))
-        .args([
-            "connect",
-            "--fake",
-            "--brain",
-            &b.url,
-            "--text",
-            "show me a dry run",
-            "--seconds",
-            "20",
-        ])
+        .args(["connect", "--fake", "--brain", &b.url, "--text", "show me a dry run", "--seconds", "20"])
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "{stdout}{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
     assert!(stdout.starts_with("session s_"), "{stdout}");
-    assert!(
-        stdout.contains("say:") && !stdout.contains("timed out"),
-        "{stdout}"
-    );
+    assert!(stdout.contains("say:") && !stdout.contains("timed out"), "{stdout}");
 }
 
 /// The validator is not a rubber stamp: a frame outside the spec fails.
 #[test]
 fn the_validator_rejects_a_frame_outside_the_spec() {
-    let bad =
-        r#"{"v":1,"type":"session.create","id":"m1","ts":0.1,"data":{"mode":"turbo","modes":[]}}"#
-            .to_string();
+    let bad = r#"{"v":1,"type":"session.create","id":"m1","ts":0.1,"data":{"mode":"turbo","modes":[]}}"#.to_string();
     let (ok, report) = check(&[bad], "negative");
     assert!(!ok && report.contains("1 invalid"), "{report}");
 }
@@ -358,16 +262,9 @@ fn the_validator_rejects_a_frame_outside_the_spec() {
 /// is one the spec lists.
 #[test]
 fn macos_observed_via_values_are_in_the_spec() {
-    let spec: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(repo().join("protocol/rustfall-protocol.v1.json")).unwrap(),
-    )
-    .unwrap();
-    let listed: Vec<&str> = spec["x-observed-via"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|v| v.as_str())
-        .collect();
+    let spec: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(repo().join("protocol/rustfall-protocol.v1.json")).unwrap()).unwrap();
+    let listed: Vec<&str> = spec["x-observed-via"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
     for via in [
         "ax-press",
         "ax-focus",

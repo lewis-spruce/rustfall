@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common_brain::{Opts, make};
+use futures_util::future::BoxFuture;
 use rustfall_brain::brain::{BrainConfig, timing_table};
 use rustfall_brain::capture::ring::FrameRing;
 use rustfall_brain::decide::base::{Answer, DecideInput, Decider, Kind, Question};
@@ -13,7 +14,6 @@ use rustfall_brain::decide::fake::FakeDecider;
 use rustfall_brain::error::{Error, Result};
 use rustfall_brain::pyfmt::J;
 use rustfall_brain::types::Frame;
-use futures_util::future::BoxFuture;
 use serde_json::json;
 
 fn cfg(f: impl FnOnce(&mut BrainConfig)) -> BrainConfig {
@@ -153,10 +153,8 @@ async fn note_and_task_commands_update_store() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn done_with_low_step_done_is_unverified_in_dry_run() {
-    let h = make(
-        &["done \"searched\"\n"],
-        Opts::default().fake(FakeDecider::with(&[("risk", json!(0)), ("step_done", json!(0.0))])),
-    );
+    let h =
+        make(&["done \"searched\"\n"], Opts::default().fake(FakeDecider::with(&[("risk", json!(0)), ("step_done", json!(0.0))])));
     let result = h.brain.run("t").await;
     assert!(result.status == "unverified" && result.verified_p == Some(0.0));
     let err = result.error.unwrap();

@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use common_safety::tmp_dir;
+use image::RgbImage;
 use rustfall_brain::act::executor::{DryRunBackend, Executor};
 use rustfall_brain::brain::{Brain, BrainConfig};
 use rustfall_brain::capture::gate::encode_jpeg;
@@ -20,7 +21,6 @@ use rustfall_brain::safety::gate::SafetyGate;
 use rustfall_brain::tasks::TaskStore;
 use rustfall_brain::telemetry::Telemetry;
 use rustfall_brain::types::Frame;
-use image::RgbImage;
 
 const OPENAI_KEY: &str = "sk-proj-invariant-SYNTHETIC-0123456789abcdef";
 const CUSTOM_KEY: &str = "custom-shape-free-SYNTHETIC-key-42";

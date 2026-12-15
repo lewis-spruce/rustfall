@@ -25,9 +25,7 @@ impl Mapping {
     }
 
     pub fn for_frame(frame: &Frame) -> Self {
-        let d = frame
-            .display
-            .unwrap_or_else(|| DisplayGeometry::new(0, 0.0, 0.0, frame.width as f64, frame.height as f64, 1.0));
+        let d = frame.display.unwrap_or_else(|| DisplayGeometry::new(0, 0.0, 0.0, frame.width as f64, frame.height as f64, 1.0));
         Mapping {
             shot_w: frame.width as i64,
             shot_h: frame.height as i64,
@@ -65,15 +63,8 @@ impl Mapping {
 mod tests {
     use super::*;
 
-    const RETINA: Mapping = Mapping {
-        shot_w: 1280,
-        shot_h: 831,
-        origin_x: 0.0,
-        origin_y: 0.0,
-        width_pt: 1512.0,
-        height_pt: 982.0,
-        display_id: 0,
-    };
+    const RETINA: Mapping =
+        Mapping { shot_w: 1280, shot_h: 831, origin_x: 0.0, origin_y: 0.0, width_pt: 1512.0, height_pt: 982.0, display_id: 0 };
 
     #[test]
     fn retina_mapping_to_points() {

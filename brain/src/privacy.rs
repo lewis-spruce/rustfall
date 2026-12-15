@@ -60,7 +60,8 @@ fn lit_outside_rects_gray(g: &GrayImage, rects: &[[i64; 4]], pad: i64) -> f64 {
     let (mut outside, mut lit) = (0u64, 0u64);
     for (x, y, p) in g.enumerate_pixels() {
         let (x, y) = (x as i64, y as i64);
-        let kept = rects.iter().any(|&[rx, ry, rw, rh]| rx - pad <= x && x <= rx + rw + pad && ry - pad <= y && y <= ry + rh + pad);
+        let kept =
+            rects.iter().any(|&[rx, ry, rw, rh]| rx - pad <= x && x <= rx + rw + pad && ry - pad <= y && y <= ry + rh + pad);
         if !kept {
             outside += 1;
             if p.0[0] > LIT {

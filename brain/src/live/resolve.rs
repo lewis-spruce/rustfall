@@ -12,9 +12,7 @@ use futures_util::future::BoxFuture;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use crate::commands::{
-    Args, GRID, LineOpts, NORM1000, POINTER, Parsed, coordinate_space, grid_to_frame, parse_line,
-};
+use crate::commands::{Args, GRID, LineOpts, NORM1000, POINTER, Parsed, coordinate_space, grid_to_frame, parse_line};
 use crate::config::Config;
 use crate::decide::base::{DecideInput, Decider, Kind, Question};
 use crate::error::Result;
@@ -24,16 +22,8 @@ use crate::pyfmt::py_repr;
 use crate::types::{Frame, Message};
 
 const TEXT_ROLES: &[&str] = &["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"];
-const BUTTON_ROLES: &[&str] = &[
-    "AXButton",
-    "AXMenuButton",
-    "AXPopUpButton",
-    "AXLink",
-    "AXCheckBox",
-    "AXRadioButton",
-    "AXTab",
-    "AXMenuItem",
-];
+const BUTTON_ROLES: &[&str] =
+    &["AXButton", "AXMenuButton", "AXPopUpButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXTab", "AXMenuItem"];
 const ORDINALS: &[(&str, i64)] = &[
     ("first", 1),
     ("1st", 1),
@@ -54,18 +44,10 @@ const ORDINALS: &[(&str, i64)] = &[
     ("last", -1),
 ];
 const STOP: &[&str] = &[
-    "the", "a", "an", "on", "in", "of", "to", "at", "for", "please", "that", "this", "it", "one",
-    "item", "element", "named", "called", "labeled", "with", "list", "page", "screen", "window",
-    "click", "open", "press", "tap",
+    "the", "a", "an", "on", "in", "of", "to", "at", "for", "please", "that", "this", "it", "one", "item", "element", "named",
+    "called", "labeled", "with", "list", "page", "screen", "window", "click", "open", "press", "tap",
 ];
-const EXTRA_INTERACTIVE: &[&str] = &[
-    "AXCell",
-    "AXRow",
-    "AXMenuBarItem",
-    "AXDisclosureTriangle",
-    "AXImage",
-    "AXStaticText",
-];
+const EXTRA_INTERACTIVE: &[&str] = &["AXCell", "AXRow", "AXMenuBarItem", "AXDisclosureTriangle", "AXImage", "AXStaticText"];
 
 fn role_words(word: &str) -> Option<Vec<&'static str>> {
     Some(match word {
@@ -74,12 +56,7 @@ fn role_words(word: &str) -> Option<Vec<&'static str>> {
         "link" => vec!["AXLink"],
         "checkbox" => vec!["AXCheckBox"],
         "tab" => vec!["AXTab", "AXRadioButton"],
-        "menu" => vec![
-            "AXMenuItem",
-            "AXMenuButton",
-            "AXPopUpButton",
-            "AXMenuBarItem",
-        ],
+        "menu" => vec!["AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXMenuBarItem"],
         _ => return None,
     })
 }
@@ -99,11 +76,7 @@ pub fn words(text: &str) -> Vec<String> {
     WORD.find_iter(&text.to_lowercase())
         .map(|m| {
             let w = m.as_str();
-            if w.len() > 3 && w.ends_with('s') && !w.ends_with("ss") {
-                w[..w.len() - 1].to_string()
-            } else {
-                w.to_string()
-            }
+            if w.len() > 3 && w.ends_with('s') && !w.ends_with("ss") { w[..w.len() - 1].to_string() } else { w.to_string() }
         })
         .collect()
 }
@@ -142,27 +115,15 @@ impl Found {
 }
 
 pub fn candidate_text(c: &Candidate) -> String {
-    ["title", "label", "placeholder", "id", "value"]
-        .iter()
-        .map(|k| field(c, k))
-        .collect::<Vec<_>>()
-        .join(" ")
+    ["title", "label", "placeholder", "id", "value"].iter().map(|k| field(c, k)).collect::<Vec<_>>().join(" ")
 }
 
 pub fn describe(c: &Candidate) -> String {
-    let name = ["title", "label", "placeholder", "id"]
-        .iter()
-        .map(|k| field(c, k))
-        .find(|s| !s.is_empty())
-        .unwrap_or_default();
+    let name = ["title", "label", "placeholder", "id"].iter().map(|k| field(c, k)).find(|s| !s.is_empty()).unwrap_or_default();
     format!("{} '{name}'", field(c, "role")).trim().to_string()
 }
 
-pub fn score_candidate(
-    target_words: &[String],
-    roles: Option<&BTreeSet<&str>>,
-    c: &Candidate,
-) -> f64 {
+pub fn score_candidate(target_words: &[String], roles: Option<&BTreeSet<&str>>, c: &Candidate) -> f64 {
     let cw: BTreeSet<String> = words(&candidate_text(c)).into_iter().collect();
     let mut s = if target_words.is_empty() {
         if roles.is_some() { 0.6 } else { 0.0 }
@@ -171,21 +132,14 @@ pub fn score_candidate(
             .iter()
             .filter(|w| {
                 cw.contains(*w)
-                    || cw.iter().any(|x| {
-                        x.chars().count() > 2
-                            && (x.starts_with(w.as_str()) || w.starts_with(x.as_str()))
-                    })
+                    || cw.iter().any(|x| x.chars().count() > 2 && (x.starts_with(w.as_str()) || w.starts_with(x.as_str())))
             })
             .count();
         hit as f64 / target_words.len() as f64
     };
     let role = field(c, "role");
     if let Some(r) = roles {
-        s = if r.contains(role.as_str()) {
-            s + 0.3
-        } else {
-            s * 0.5
-        };
+        s = if r.contains(role.as_str()) { s + 0.3 } else { s * 0.5 };
     }
     if role == "AXStaticText" {
         s *= 0.8;
@@ -199,11 +153,7 @@ pub fn score_candidate(
 }
 
 /// Best AX candidate for a description, with ordinals ("second result").
-pub fn match_ax(
-    target: &str,
-    candidates: &[Candidate],
-    threshold: f64,
-) -> Option<(Candidate, f64)> {
+pub fn match_ax(target: &str, candidates: &[Candidate], threshold: f64) -> Option<(Candidate, f64)> {
     let toks = words(target);
     let ord = toks.iter().find_map(|t| ordinal(t));
     let mut roles: Option<BTreeSet<&str>> = None;
@@ -212,16 +162,10 @@ pub fn match_ax(
             roles.get_or_insert_with(BTreeSet::new).extend(r);
         }
     }
-    let content: Vec<String> = toks
-        .iter()
-        .filter(|t| !STOP.contains(&t.as_str()) && ordinal(t).is_none() && role_words(t).is_none())
-        .cloned()
-        .collect();
-    let scored: Vec<(f64, &Candidate)> = candidates
-        .iter()
-        .map(|c| (score_candidate(&content, roles.as_ref(), c), c))
-        .filter(|(s, _)| *s > 0.0)
-        .collect();
+    let content: Vec<String> =
+        toks.iter().filter(|t| !STOP.contains(&t.as_str()) && ordinal(t).is_none() && role_words(t).is_none()).cloned().collect();
+    let scored: Vec<(f64, &Candidate)> =
+        candidates.iter().map(|c| (score_candidate(&content, roles.as_ref(), c), c)).filter(|(s, _)| *s > 0.0).collect();
     if scored.is_empty() {
         return None;
     }
@@ -243,11 +187,7 @@ pub fn match_ax(
     // Ordinals: among good matches keep the most common role (rows of results
     // rather than the heading that also says "results"), then count in
     // reading order.
-    let group: Vec<&Candidate> = scored
-        .iter()
-        .filter(|(s, _)| *s >= best - 0.15)
-        .map(|(_, c)| *c)
-        .collect();
+    let group: Vec<&Candidate> = scored.iter().filter(|(s, _)| *s >= best - 0.15).map(|(_, c)| *c).collect();
     let mut order: Vec<String> = vec![];
     let mut counts: HashMap<String, usize> = HashMap::new();
     for c in &group {
@@ -264,29 +204,16 @@ pub fn match_ax(
             role = r.clone();
         }
     }
-    let mut rows: Vec<&Candidate> = group
-        .into_iter()
-        .filter(|c| field(c, "role") == role)
-        .collect();
+    let mut rows: Vec<&Candidate> = group.into_iter().filter(|c| field(c, "role") == role).collect();
     rows.sort_by(|a, b| {
-        let ka = (
-            (num(a, "y", 0.0) / 8.0).round_ties_even() as i64,
-            num(a, "x", 0.0),
-        );
-        let kb = (
-            (num(b, "y", 0.0) / 8.0).round_ties_even() as i64,
-            num(b, "x", 0.0),
-        );
+        let ka = ((num(a, "y", 0.0) / 8.0).round_ties_even() as i64, num(a, "x", 0.0));
+        let kb = ((num(b, "y", 0.0) / 8.0).round_ties_even() as i64, num(b, "x", 0.0));
         ka.partial_cmp(&kb).unwrap_or(std::cmp::Ordering::Equal)
     });
     if rows.is_empty() {
         return None;
     }
-    let i = if ord == -1 {
-        rows.len() as i64 - 1
-    } else {
-        ord - 1
-    };
+    let i = if ord == -1 { rows.len() as i64 - 1 } else { ord - 1 };
     rows.get(i as usize).map(|c| ((*c).clone(), best))
 }
 
@@ -304,12 +231,7 @@ impl ProviderGrounder {
     }
 
     pub fn with_provider(name: &str, provider: Arc<dyn Provider>) -> Self {
-        ProviderGrounder {
-            name: name.into(),
-            provider,
-            calls: Mutex::new(0),
-            tokens: Mutex::new((0, 0)),
-        }
+        ProviderGrounder { name: name.into(), provider, calls: Mutex::new(0), tokens: Mutex::new((0, 0)) }
     }
 
     pub async fn locate(&self, target: &str, frame: &Frame) -> Result<Option<(i64, i64)>> {
@@ -317,24 +239,14 @@ impl ProviderGrounder {
         let units = if grid {
             format!("on a 0-{GRID} grid (0 0 top-left, {GRID} {GRID} bottom-right)")
         } else {
-            format!(
-                "in screenshot pixels (the screenshot is {}x{})",
-                frame.width, frame.height
-            )
+            format!("in screenshot pixels (the screenshot is {}x{})", frame.width, frame.height)
         };
         let prompt = format!(
             "Click the center of: {target}.\nReply with exactly one line `click X Y` {units}, or `say \"not found\"` if it is not visible."
         );
-        let msgs = vec![
-            Message::system("You are a GUI grounding model. Output one command line only."),
-            Message::user(prompt),
-        ];
+        let msgs = vec![Message::system("You are a GUI grounding model. Output one command line only."), Message::user(prompt)];
         *self.calls.lock().unwrap() += 1;
-        let mut s = self.provider.stream(
-            StreamRequest::new(msgs)
-                .images(vec![frame.clone()])
-                .max_tokens(60),
-        );
+        let mut s = self.provider.stream(StreamRequest::new(msgs).images(vec![frame.clone()]).max_tokens(60));
         let mut text = String::new();
         while let Some(chunk) = s.next().await {
             text.push_str(&chunk?);
@@ -396,12 +308,7 @@ impl Resolver {
             frame,
             chooser,
             max_choices: 40,
-            stats: Mutex::new(vec![
-                ("ax", 0),
-                ("ax_choice", 0),
-                ("grounder", 0),
-                ("miss", 0),
-            ]),
+            stats: Mutex::new(vec![("ax", 0), ("ax_choice", 0), ("grounder", 0), ("miss", 0)]),
         }
     }
 
@@ -412,14 +319,7 @@ impl Resolver {
     }
 
     pub fn stats_json(&self) -> Value {
-        Value::Object(
-            self.stats
-                .lock()
-                .unwrap()
-                .iter()
-                .map(|(k, v)| (k.to_string(), json!(v)))
-                .collect(),
-        )
+        Value::Object(self.stats.lock().unwrap().iter().map(|(k, v)| (k.to_string(), json!(v))).collect())
     }
 
     fn found(c: &Candidate, via: &str, t0: Instant, score: f64) -> Found {
@@ -436,11 +336,8 @@ impl Resolver {
 
     async fn choose(&self, target: &str, cands: &[Candidate]) -> Option<Candidate> {
         let chooser = self.chooser.as_ref()?;
-        let mut usable: Vec<&Candidate> = cands
-            .iter()
-            .filter(|c| num(c, "w", 0.0) > 0.0 && num(c, "h", 0.0) > 0.0)
-            .take(self.max_choices)
-            .collect();
+        let mut usable: Vec<&Candidate> =
+            cands.iter().filter(|c| num(c, "w", 0.0) > 0.0 && num(c, "h", 0.0) > 0.0).take(self.max_choices).collect();
         if usable.is_empty() {
             return None;
         }
@@ -455,11 +352,8 @@ impl Resolver {
             .enumerate()
             .map(|(i, c)| {
                 let v = field(c, "value");
-                let tail = if v.is_empty() {
-                    String::new()
-                } else {
-                    format!(" = {}", py_repr(&v.chars().take(40).collect::<String>()))
-                };
+                let tail =
+                    if v.is_empty() { String::new() } else { format!(" = {}", py_repr(&v.chars().take(40).collect::<String>())) };
                 format!("{}. {}{tail}", i + 1, describe(c))
             })
             .collect();
@@ -474,18 +368,13 @@ impl Resolver {
             options: Some(options.clone()),
             levels: None,
         };
-        let answers = tokio::time::timeout(
-            Duration::from_secs(6),
-            chooser.decide(std::slice::from_ref(&q), DecideInput::default()),
-        )
-        .await
-        .ok()?
-        .ok()?;
+        let answers =
+            tokio::time::timeout(Duration::from_secs(6), chooser.decide(std::slice::from_ref(&q), DecideInput::default()))
+                .await
+                .ok()?
+                .ok()?;
         let a = answers.first()?;
-        let choice = a
-            .choice
-            .as_ref()
-            .filter(|c| !c.is_empty() && c.as_str() != "none of these")?;
+        let choice = a.choice.as_ref().filter(|c| !c.is_empty() && c.as_str() != "none of these")?;
         let p = a
             .probabilities
             .as_ref()
@@ -494,11 +383,7 @@ impl Resolver {
         if p < 0.4 {
             return None;
         }
-        options
-            .iter()
-            .position(|o| o == choice)
-            .and_then(|i| usable.get(i))
-            .map(|c| (*c).clone())
+        options.iter().position(|o| o == choice).and_then(|i| usable.get(i)).map(|c| (*c).clone())
     }
 
     /// AX first (retrying briefly: the element may be about to appear), then
@@ -528,9 +413,7 @@ impl Resolver {
             }
         }
         if let (Some(g), Some(frame)) = (&self.grounder, (self.frame)()) {
-            if let Ok(Ok(Some((x, y)))) =
-                tokio::time::timeout(Duration::from_secs(15), g.locate(target, &frame)).await
-            {
+            if let Ok(Ok(Some((x, y)))) = tokio::time::timeout(Duration::from_secs(15), g.locate(target, &frame)).await {
                 self.bump("grounder");
                 return Some(Found {
                     x,

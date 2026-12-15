@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use image::RgbImage;
+use objc2::msg_send;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
-use objc2::msg_send;
 
 use super::ffi::*;
 use crate::error::{Error, Result};

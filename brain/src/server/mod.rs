@@ -152,12 +152,10 @@ impl Hub {
         let s = Session::with_factories(self.cfg.clone(), Some(tx.clone()), self.factories.clone());
         let created = match tokio::time::timeout(Duration::from_secs(10), source.next()).await {
             Ok(Some(Ok(Message::Text(t)))) => match serde_json::from_str::<Value>(t.as_str()) {
-                Ok(first) if first.get("type").and_then(Value::as_str) == Some("session.create") => {
-                    match first.get("data") {
-                        Some(Value::Object(d)) => s.create(d).is_ok(),
-                        _ => false,
-                    }
-                }
+                Ok(first) if first.get("type").and_then(Value::as_str) == Some("session.create") => match first.get("data") {
+                    Some(Value::Object(d)) => s.create(d).is_ok(),
+                    _ => false,
+                },
                 _ => false,
             },
             Ok(None) | Ok(Some(Err(_))) => {
@@ -225,10 +223,7 @@ impl Hub {
         };
         if let Some(token) = token {
             let presented = req.remove("token");
-            let ok = presented
-                .as_ref()
-                .and_then(Value::as_str)
-                .is_some_and(|p| constant_time(p.as_bytes(), token.as_bytes()));
+            let ok = presented.as_ref().and_then(Value::as_str).is_some_and(|p| constant_time(p.as_bytes(), token.as_bytes()));
             if !ok {
                 return json!({"error": "unauthorized"});
             }
@@ -291,12 +286,10 @@ async fn serve_control(hub: Arc<Hub>, path: PathBuf) -> Result<()> {
     let mut raw = [0u8; 32];
     getrandom::fill(&mut raw).map_err(|e| Error::new("OSError", e.to_string()))?;
     let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
-    let listener =
-        tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| Error::new("OSError", e.to_string()))?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| Error::new("OSError", e.to_string()))?;
     let port = listener.local_addr().map_err(|e| Error::new("OSError", e.to_string()))?.port();
     let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, json!({"port": port, "token": token}).to_string())
-        .map_err(|e| Error::new("OSError", e.to_string()))?;
+    std::fs::write(&tmp, json!({"port": port, "token": token}).to_string()).map_err(|e| Error::new("OSError", e.to_string()))?;
     if let Err(e) = std::fs::rename(&tmp, &path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(Error::new("OSError", e.to_string()));

@@ -68,11 +68,7 @@ pub struct RunResult {
 
 impl RunResult {
     pub fn new(mode: &str, run: u32) -> Self {
-        RunResult {
-            mode: mode.into(),
-            run,
-            ..Default::default()
-        }
+        RunResult { mode: mode.into(), run, ..Default::default() }
     }
 }
 
@@ -82,37 +78,18 @@ impl RunResult {
 pub fn make_wav(text: &str, out: &Path) -> Result<PathBuf> {
     let aiff = out.with_extension("aiff");
     let run = |argv: &[&str]| -> Result<()> {
-        let ok = std::process::Command::new(argv[0])
-            .args(&argv[1..])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if ok {
-            Ok(())
-        } else {
-            Err(Error::runtime(format!("{} failed", argv[0])))
-        }
+        let ok = std::process::Command::new(argv[0]).args(&argv[1..]).status().map(|s| s.success()).unwrap_or(false);
+        if ok { Ok(()) } else { Err(Error::runtime(format!("{} failed", argv[0]))) }
     };
     run(&["say", "-o", &aiff.to_string_lossy(), text])?;
-    run(&[
-        "afconvert",
-        "-f",
-        "WAVE",
-        "-d",
-        "LEI16@24000",
-        "-c",
-        "1",
-        &aiff.to_string_lossy(),
-        &out.to_string_lossy(),
-    ])?;
+    run(&["afconvert", "-f", "WAVE", "-d", "LEI16@24000", "-c", "1", &aiff.to_string_lossy(), &out.to_string_lossy()])?;
     let _ = std::fs::remove_file(&aiff);
     Ok(out.to_path_buf())
 }
 
 /// (PCM16LE frames, sample rate) of a 16-bit mono PCM WAV.
 pub fn read_wav(path: &Path) -> Result<(Vec<u8>, u32)> {
-    let data = std::fs::read(path)
-        .map_err(|e| Error::new("OSError", format!("{}: {e}", path.display())))?;
+    let data = std::fs::read(path).map_err(|e| Error::new("OSError", format!("{}: {e}", path.display())))?;
     parse_wav(&data)
 }
 
@@ -128,12 +105,7 @@ pub fn parse_wav(data: &[u8]) -> Result<(Vec<u8>, u32)> {
         let body = &data[pos + 8..(pos + 8 + size).min(data.len())];
         if id == b"fmt " && body.len() >= 16 {
             let u16at = |i: usize| u16::from_le_bytes([body[i], body[i + 1]]);
-            fmt = Some((
-                u16at(0),
-                u16at(2),
-                u32::from_le_bytes(body[4..8].try_into().unwrap()),
-                u16at(14),
-            ));
+            fmt = Some((u16at(0), u16at(2), u32::from_le_bytes(body[4..8].try_into().unwrap()), u16at(14)));
         } else if id == b"data" {
             let (tag, channels, rate, bits) = fmt.ok_or_else(bad)?;
             if tag != 1 || bits != 16 || channels != 1 {
@@ -148,16 +120,12 @@ pub fn parse_wav(data: &[u8]) -> Result<(Vec<u8>, u32)> {
 
 /// (first, last) voiced second, from 20 ms RMS frames.
 pub fn voiced_span(pcm: &[u8], rate: u32, threshold_db: f64) -> (f64, f64) {
-    let a: Vec<i16> = pcm
-        .chunks_exact(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]))
-        .collect();
+    let a: Vec<i16> = pcm.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
     let step = (rate / 50).max(1) as usize;
     let mut voiced = vec![];
     for i in (0..a.len()).step_by(step) {
         let seg = &a[i..(i + step).min(a.len())];
-        let rms = (seg.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / seg.len() as f64).sqrt()
-            / 32768.0;
+        let rms = (seg.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / seg.len() as f64).sqrt() / 32768.0;
         if rms > 0.0 && 20.0 * rms.log10() > threshold_db {
             voiced.push(i as f64 / rate as f64);
         }
@@ -183,11 +151,7 @@ pub fn median(xs: impl IntoIterator<Item = Option<f64>>) -> Option<f64> {
     }
     v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let n = v.len();
-    Some(if n % 2 == 1 {
-        v[n / 2]
-    } else {
-        (v[n / 2 - 1] + v[n / 2]) / 2.0
-    })
+    Some(if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 })
 }
 
 pub fn fmt(v: Option<f64>, nd: usize) -> String {
@@ -202,62 +166,31 @@ type Row = (&'static str, fn(&[&RunResult]) -> String);
 /// The median-over-runs Markdown table, live first.
 pub fn table(results: &[RunResult]) -> String {
     let rows: Vec<Row> = vec![
-        ("Runs verified", |rs| {
-            format!("{}/{}", rs.iter().filter(|r| r.ok).count(), rs.len())
-        }),
-        ("Speech end -> first action (ms)", |rs| {
-            fmt(median(rs.iter().map(|r| r.end_to_first_ms)), 0)
-        }),
-        ("Speech start -> first action (ms)", |rs| {
-            fmt(median(rs.iter().map(|r| r.start_to_first_ms)), 0)
-        }),
-        ("First action -> verified (ms)", |rs| {
-            fmt(median(rs.iter().map(|r| r.action_to_verified_ms)), 0)
-        }),
-        ("Speech end -> verified (ms)", |rs| {
-            fmt(median(rs.iter().map(|r| r.end_to_verified_ms)), 0)
-        }),
-        ("Frames to the model per minute", |rs| {
-            fmt(median(rs.iter().map(|r| Some(r.frames_per_min))), 1)
-        }),
-        ("Model calls (tool calls / planner turns)", |rs| {
-            fmt(median(rs.iter().map(|r| Some(r.model_calls as f64))), 1)
-        }),
-        ("Decisions calls", |rs| {
-            fmt(median(rs.iter().map(|r| Some(r.decisions as f64))), 1)
-        }),
-        ("Cost per run (USD, paid-tier prices)", |rs| {
-            fmt(median(rs.iter().map(|r| Some(r.cost_usd))), 4)
-        }),
-        ("Cost per active minute (USD)", |rs| {
-            fmt(median(rs.iter().map(|r| Some(r.cost_per_min))), 4)
-        }),
+        ("Runs verified", |rs| format!("{}/{}", rs.iter().filter(|r| r.ok).count(), rs.len())),
+        ("Speech end -> first action (ms)", |rs| fmt(median(rs.iter().map(|r| r.end_to_first_ms)), 0)),
+        ("Speech start -> first action (ms)", |rs| fmt(median(rs.iter().map(|r| r.start_to_first_ms)), 0)),
+        ("First action -> verified (ms)", |rs| fmt(median(rs.iter().map(|r| r.action_to_verified_ms)), 0)),
+        ("Speech end -> verified (ms)", |rs| fmt(median(rs.iter().map(|r| r.end_to_verified_ms)), 0)),
+        ("Frames to the model per minute", |rs| fmt(median(rs.iter().map(|r| Some(r.frames_per_min))), 1)),
+        ("Model calls (tool calls / planner turns)", |rs| fmt(median(rs.iter().map(|r| Some(r.model_calls as f64))), 1)),
+        ("Decisions calls", |rs| fmt(median(rs.iter().map(|r| Some(r.decisions as f64))), 1)),
+        ("Cost per run (USD, paid-tier prices)", |rs| fmt(median(rs.iter().map(|r| Some(r.cost_usd))), 4)),
+        ("Cost per active minute (USD)", |rs| fmt(median(rs.iter().map(|r| Some(r.cost_per_min))), 4)),
         ("Frames checked by the guard (total)", |rs| {
-            rs.iter()
-                .map(|r| r.guard_passed + r.guard_blocked)
-                .sum::<u64>()
-                .to_string()
+            rs.iter().map(|r| r.guard_passed + r.guard_blocked).sum::<u64>().to_string()
         }),
-        ("Frames held by the guard, new size (total)", |rs| {
-            rs.iter().map(|r| r.guard_held).sum::<u64>().to_string()
-        }),
-        ("Frames blocked by the guard (total)", |rs| {
-            rs.iter().map(|r| r.guard_blocked).sum::<u64>().to_string()
-        }),
+        ("Frames held by the guard, new size (total)", |rs| rs.iter().map(|r| r.guard_held).sum::<u64>().to_string()),
+        ("Frames blocked by the guard (total)", |rs| rs.iter().map(|r| r.guard_blocked).sum::<u64>().to_string()),
     ];
     let mut modes: Vec<&str> = results.iter().map(|r| r.mode.as_str()).collect();
     modes.sort();
     modes.dedup();
     modes.sort_by_key(|m| *m != "live");
-    let mut lines = vec![
-        format!("| Median over runs | {} |", modes.join(" | ")),
-        format!("|---|{}", "---:|".repeat(modes.len())),
-    ];
+    let mut lines =
+        vec![format!("| Median over runs | {} |", modes.join(" | ")), format!("|---|{}", "---:|".repeat(modes.len()))];
     for (name, func) in rows {
-        let cells: Vec<String> = modes
-            .iter()
-            .map(|m| func(&results.iter().filter(|r| r.mode == *m).collect::<Vec<_>>()))
-            .collect();
+        let cells: Vec<String> =
+            modes.iter().map(|m| func(&results.iter().filter(|r| r.mode == *m).collect::<Vec<_>>())).collect();
         lines.push(format!("| {name} | {} |", cells.join(" | ")));
     }
     lines.join("\n")
@@ -273,15 +206,8 @@ pub fn process_runner() -> Runner {
     Arc::new(|argv: Vec<String>| {
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {
-                match std::process::Command::new(&argv[0])
-                    .args(&argv[1..])
-                    .stderr(std::process::Stdio::null())
-                    .output()
-                {
-                    Ok(o) => (
-                        o.status.code().unwrap_or(-1),
-                        String::from_utf8_lossy(&o.stdout).into_owned(),
-                    ),
+                match std::process::Command::new(&argv[0]).args(&argv[1..]).stderr(std::process::Stdio::null()).output() {
+                    Ok(o) => (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned()),
                     Err(_) => (-1, String::new()),
                 }
             })
@@ -304,14 +230,7 @@ pub struct Bench {
 
 impl Bench {
     pub fn new(rustfall: PathBuf, fixture: PathBuf, out_dir: PathBuf) -> Self {
-        Bench {
-            rustfall,
-            fixture,
-            out_dir,
-            runner: process_runner(),
-            skip_fixture_up: false,
-            poll_s: 1.0,
-        }
+        Bench { rustfall, fixture, out_dir, runner: process_runner(), skip_fixture_up: false, poll_s: 1.0 }
     }
 
     async fn sleep(&self, s: f64) {
@@ -327,11 +246,7 @@ impl Bench {
     }
 
     pub async fn read_label(&self, ident: &str) -> String {
-        self.client(&["read", "--app", "FixtureApp", "--id", ident])
-            .await
-            .1
-            .trim()
-            .to_string()
+        self.client(&["read", "--app", "FixtureApp", "--id", ident]).await.1.trim().to_string()
     }
 
     async fn locate(&self, ident: &str, in_app_frame: bool) -> Result<String> {
@@ -341,15 +256,8 @@ impl Bench {
         }
         let (code, out) = self.client(&args).await;
         let xy: Vec<&str> = out.split_whitespace().collect();
-        if code != 0
-            || xy.len() != 2
-            || !xy
-                .iter()
-                .all(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
-        {
-            return Err(Error::runtime(format!(
-                "calibration failed: no FixtureApp coordinates for {ident}"
-            )));
+        if code != 0 || xy.len() != 2 || !xy.iter().all(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())) {
+            return Err(Error::runtime(format!("calibration failed: no FixtureApp coordinates for {ident}")));
         }
         Ok(xy.join(" "))
     }
@@ -362,29 +270,15 @@ impl Bench {
         // Local act uses display pixels. The brain receives a crop of FixtureApp.
         let display_field = self.locate("search-field", false).await?;
         let click = format!("click {display_field}");
-        let (code, _) = self
-            .client(&[
-                "act",
-                "--mode",
-                "background",
-                "--app",
-                "FixtureApp",
-                &click,
-                "type \"Jev\"",
-                "press enter",
-            ])
-            .await;
+        let (code, _) =
+            self.client(&["act", "--mode", "background", "--app", "FixtureApp", &click, "type \"Jev\"", "press enter"]).await;
         if code != 0 {
-            return Err(Error::runtime(
-                "calibration failed: the native client could not prepare FixtureApp",
-            ));
+            return Err(Error::runtime("calibration failed: the native client could not prepare FixtureApp"));
         }
         self.sleep(0.5).await;
         // act can print command failures without exiting nonzero.
         if self.read_label("result-label").await != EXPECT_SEARCH {
-            return Err(Error::runtime(
-                "calibration failed: FixtureApp did not show the expected search result",
-            ));
+            return Err(Error::runtime("calibration failed: FixtureApp did not show the expected search result"));
         }
         let field = self.locate("search-field", true).await?;
         let second = self.locate("result-2", true).await?;
@@ -398,9 +292,7 @@ impl Bench {
         if self.skip_fixture_up {
             return Ok(());
         }
-        let _ = std::process::Command::new("pkill")
-            .args(["-x", "FixtureApp"])
-            .status();
+        let _ = std::process::Command::new("pkill").args(["-x", "FixtureApp"]).status();
         self.sleep(0.5).await;
         let ok = std::process::Command::new("open")
             .arg("-g")
@@ -418,9 +310,7 @@ impl Bench {
                 return Ok(());
             }
         }
-        Err(Error::runtime(
-            "FixtureApp did not come up (Accessibility permission for this terminal?)",
-        ))
+        Err(Error::runtime("FixtureApp did not come up (Accessibility permission for this terminal?)"))
     }
 
     /// Start the headless client against `brain_url` and wait until
@@ -432,33 +322,15 @@ impl Bench {
         log_path: &Path,
         mut connected: impl FnMut() -> bool,
     ) -> Result<std::process::Child> {
-        let fh =
-            std::fs::File::create(log_path).map_err(|e| Error::new("OSError", e.to_string()))?;
-        let err = fh
-            .try_clone()
-            .map_err(|e| Error::new("OSError", e.to_string()))?;
+        let fh = std::fs::File::create(log_path).map_err(|e| Error::new("OSError", e.to_string()))?;
+        let err = fh.try_clone().map_err(|e| Error::new("OSError", e.to_string()))?;
         let mut child = std::process::Command::new(&self.rustfall)
-            .args([
-                "connect",
-                "--brain",
-                brain_url,
-                "--mode",
-                "background",
-                "--target-app",
-                "FixtureApp",
-                "--capture",
-                "app",
-            ])
+            .args(["connect", "--brain", brain_url, "--mode", "background", "--target-app", "FixtureApp", "--capture", "app"])
             .args(["--confirm", "yes", "--fps", "4"])
             .stdout(fh)
             .stderr(err)
             .spawn()
-            .map_err(|e| {
-                Error::new(
-                    "OSError",
-                    format!("cannot start {}: {e}", self.rustfall.display()),
-                )
-            })?;
+            .map_err(|e| Error::new("OSError", format!("cannot start {}: {e}", self.rustfall.display())))?;
         for _ in 0..100 {
             self.sleep(0.1).await;
             if connected() {
@@ -473,34 +345,20 @@ impl Bench {
                 "FixtureApp is not on screen (another Space?): the client captures nothing, so the bench cannot run",
             ));
         }
-        Err(Error::runtime(format!(
-            "rustfall did not connect or send frames (see {})",
-            log_path.display()
-        )))
+        Err(Error::runtime(format!("rustfall did not connect or send frames (see {})", log_path.display())))
     }
 }
 
 /// (native client, FixtureApp) paths: overrides or the bundle build output
 /// under `root`.
-pub fn default_paths(
-    root: &Path,
-    rustfall: Option<&str>,
-    fixture: Option<&str>,
-) -> (PathBuf, PathBuf) {
+pub fn default_paths(root: &Path, rustfall: Option<&str>, fixture: Option<&str>) -> (PathBuf, PathBuf) {
     (
-        rustfall
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("clients/macos-app/build/rustfall-macos")),
-        fixture
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("clients/macos-app/build/FixtureApp.app")),
+        rustfall.map(PathBuf::from).unwrap_or_else(|| root.join("clients/macos-app/build/rustfall-macos")),
+        fixture.map(PathBuf::from).unwrap_or_else(|| root.join("clients/macos-app/build/FixtureApp.app")),
     )
 }
 
 /// The repository root this binary was built from (bundle builds live there).
 pub fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default()
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().map(Path::to_path_buf).unwrap_or_default()
 }

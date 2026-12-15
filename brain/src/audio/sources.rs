@@ -29,18 +29,8 @@ fn io_error(path: &Path, e: &std::io::Error) -> Error {
         std::io::ErrorKind::PermissionDenied => "PermissionError",
         _ => "OSError",
     };
-    let errno = e
-        .raw_os_error()
-        .map(|n| format!("[Errno {n}] "))
-        .unwrap_or_default();
-    Error::new(
-        kind,
-        format!(
-            "{errno}{}: {}",
-            crate::env::strerror(e),
-            py_repr(&path.to_string_lossy())
-        ),
-    )
+    let errno = e.raw_os_error().map(|n| format!("[Errno {n}] ")).unwrap_or_default();
+    Error::new(kind, format!("{errno}{}: {}", crate::env::strerror(e), py_repr(&path.to_string_lossy())))
 }
 
 fn u16_at(b: &[u8], i: usize) -> u16 {
@@ -86,8 +76,7 @@ fn parse_wav(bytes: &[u8]) -> Result<Wav<'_>> {
                 let rate = u32_at(bytes, body + 4);
                 let bits = u16_at(bytes, body + 14);
                 // WAVE_FORMAT_PCM, or WAVE_FORMAT_EXTENSIBLE with the PCM sub-format.
-                let pcm = tag == 1
-                    || (tag == 0xFFFE && body + 26 <= bytes.len() && u16_at(bytes, body + 24) == 1);
+                let pcm = tag == 1 || (tag == 0xFFFE && body + 26 <= bytes.len() && u16_at(bytes, body + 24) == 1);
                 if !pcm {
                     return Err(wave_error(&format!("unknown format: {tag}")));
                 }
@@ -105,13 +94,7 @@ fn parse_wav(bytes: &[u8]) -> Result<Wav<'_>> {
                 };
                 let frame = channels as usize * sampwidth as usize;
                 let end = (body + size).min(bytes.len());
-                return Ok(Wav {
-                    channels,
-                    sampwidth,
-                    rate,
-                    nframes: size / frame,
-                    data: &bytes[body..end],
-                });
+                return Ok(Wav { channels, sampwidth, rate, nframes: size / frame, data: &bytes[body..end] });
             }
             _ => {}
         }
@@ -132,9 +115,7 @@ pub fn read_wav(path: impl AsRef<Path>) -> Result<(Vec<u8>, u32)> {
     let ch = w.channels as usize;
     let want = w.nframes * ch * 2;
     if w.data.len() < want {
-        return Err(Error::value(
-            "truncated PCM WAV: audio ends before the declared frame count",
-        ));
+        return Err(Error::value("truncated PCM WAV: audio ends before the declared frame count"));
     }
     let data = &w.data[..want];
     if ch == 1 {
@@ -142,10 +123,7 @@ pub fn read_wav(path: impl AsRef<Path>) -> Result<(Vec<u8>, u32)> {
     }
     let mut mono = Vec::with_capacity(w.nframes * 2);
     for frame in data.chunks_exact(ch * 2) {
-        let sum: i64 = frame
-            .chunks_exact(2)
-            .map(|s| i16::from_le_bytes([s[0], s[1]]) as i64)
-            .sum();
+        let sum: i64 = frame.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]) as i64).sum();
         // Python floor division
         mono.extend_from_slice(&(sum.div_euclid(ch as i64) as i16).to_le_bytes());
     }
@@ -185,10 +163,7 @@ pub fn resample(pcm: &[u8], src: u32, dst: u32) -> Vec<u8> {
     if src == dst {
         return pcm.to_vec();
     }
-    let s: Vec<i16> = pcm
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]))
-        .collect();
+    let s: Vec<i16> = pcm.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
     let n = (s.len() as f64 * dst as f64 / src as f64) as usize;
     let mut out = Vec::with_capacity(n * 2);
     for i in 0..n {
@@ -218,12 +193,11 @@ pub fn wav_chunks(path: impl AsRef<Path>, realtime: bool, chunk_ms: u32) -> Chun
     })
 }
 
-pub const MIC_UNAVAILABLE: &str = "the live microphone is not available in this build yet; use --voice-file with a 16-bit WAV file";
+pub const MIC_UNAVAILABLE: &str =
+    "the live microphone is not available in this build yet; use --voice-file with a 16-bit WAV file";
 
 /// The live microphone. This build has no audio input backend, so the
 /// stream fails on its first poll with a clear message.
 pub fn mic_chunks(_rate: u32, _chunk_ms: u32) -> ChunkStream {
-    Box::pin(futures_util::stream::once(async {
-        Err(Error::runtime(MIC_UNAVAILABLE))
-    }))
+    Box::pin(futures_util::stream::once(async { Err(Error::runtime(MIC_UNAVAILABLE)) }))
 }

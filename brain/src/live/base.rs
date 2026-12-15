@@ -20,10 +20,7 @@ pub const PRICES: &[(&str, [f64; 5])] = &[
     ("gemini-4-live", [0.75, 3.00, 1.00, 4.50, 12.00]),
     ("gpt-realtime-2.1", [4.00, 32.00, 5.00, 24.00, 64.00]),
     ("gpt-realtime-2.1-mini", [0.60, 10.00, 0.80, 2.40, 20.00]),
-    (
-        "qwen3.8-omni-flash-realtime",
-        [0.23, 0.93, 0.23, 0.70, 1.87],
-    ),
+    ("qwen3.8-omni-flash-realtime", [0.23, 0.93, 0.23, 0.70, 1.87]),
     // planner and helper models
     ("gemini-3.5-flash-lite", [0.30, 0.30, 0.30, 2.50, 2.50]),
     ("gemini-3.1-flash-lite", [0.25, 0.50, 0.25, 1.50, 1.50]),
@@ -31,10 +28,7 @@ pub const PRICES: &[(&str, [f64; 5])] = &[
 ];
 /// OpenAI Decisions API, output free.
 pub const DECISIONS_PER_M_INPUT: f64 = 0.10;
-pub const STT_PER_MIN: &[(&str, f64)] = &[
-    ("gpt-4o-mini-transcribe", 0.003),
-    ("gpt-4o-transcribe", 0.006),
-];
+pub const STT_PER_MIN: &[(&str, f64)] = &[("gpt-4o-mini-transcribe", 0.003), ("gpt-4o-transcribe", 0.006)];
 
 pub fn prices(model: &str) -> Option<[f64; 5]> {
     PRICES.iter().find(|(m, _)| *m == model).map(|(_, p)| *p)
@@ -52,13 +46,7 @@ pub struct Usage {
 
 impl Usage {
     fn arr(&self) -> [i64; 5] {
-        [
-            self.in_text,
-            self.in_audio,
-            self.in_image,
-            self.out_text,
-            self.out_audio,
-        ]
+        [self.in_text, self.in_audio, self.in_image, self.out_text, self.out_audio]
     }
     pub fn add(&mut self, o: &Usage) {
         self.in_text += o.in_text;
@@ -69,12 +57,7 @@ impl Usage {
     }
     pub fn cost(&self, model: &str) -> f64 {
         let Some(p) = prices(model) else { return 0.0 };
-        self.arr()
-            .iter()
-            .zip(p)
-            .map(|(n, price)| *n as f64 * price)
-            .sum::<f64>()
-            / 1e6
+        self.arr().iter().zip(p).map(|(n, price)| *n as f64 * price).sum::<f64>() / 1e6
     }
     pub fn total(&self) -> i64 {
         self.arr().iter().sum()
@@ -106,44 +89,19 @@ pub struct LiveEvent {
 
 impl LiveEvent {
     pub fn new(kind: &str) -> Self {
-        LiveEvent {
-            kind: kind.into(),
-            ..Default::default()
-        }
+        LiveEvent { kind: kind.into(), ..Default::default() }
     }
     pub fn text(kind: &str, text: impl Into<String>) -> Self {
-        LiveEvent {
-            kind: kind.into(),
-            text: text.into(),
-            ..Default::default()
-        }
+        LiveEvent { kind: kind.into(), text: text.into(), ..Default::default() }
     }
-    pub fn tool_call(
-        call_id: impl Into<String>,
-        name: impl Into<String>,
-        args: Map<String, Value>,
-    ) -> Self {
-        LiveEvent {
-            kind: "tool_call".into(),
-            call_id: call_id.into(),
-            name: name.into(),
-            args,
-            ..Default::default()
-        }
+    pub fn tool_call(call_id: impl Into<String>, name: impl Into<String>, args: Map<String, Value>) -> Self {
+        LiveEvent { kind: "tool_call".into(), call_id: call_id.into(), name: name.into(), args, ..Default::default() }
     }
     pub fn activity(active: bool) -> Self {
-        LiveEvent {
-            kind: "activity".into(),
-            active,
-            ..Default::default()
-        }
+        LiveEvent { kind: "activity".into(), active, ..Default::default() }
     }
     pub fn usage(u: Usage) -> Self {
-        LiveEvent {
-            kind: "usage".into(),
-            usage: Some(u),
-            ..Default::default()
-        }
+        LiveEvent { kind: "usage".into(), usage: Some(u), ..Default::default() }
     }
 }
 
@@ -173,12 +131,7 @@ pub trait LiveBackend: Send + Sync {
     fn send_audio<'a>(&'a self, pcm: &'a [u8], rate: u32) -> BoxFuture<'a, Result<()>>;
     fn send_frame<'a>(&'a self, frame: &'a Frame, note: &'a str) -> BoxFuture<'a, Result<bool>>;
     fn send_text<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<()>>;
-    fn send_tool_result<'a>(
-        &'a self,
-        call_id: &'a str,
-        name: &'a str,
-        result: Value,
-    ) -> BoxFuture<'a, Result<()>>;
+    fn send_tool_result<'a>(&'a self, call_id: &'a str, name: &'a str, result: Value) -> BoxFuture<'a, Result<()>>;
     fn events(&self) -> EventStream<'_>;
     fn close(&self) -> BoxFuture<'_, ()>;
 }
@@ -188,10 +141,7 @@ pub fn resample_pcm16(pcm: &[u8], src: u32, dst: u32) -> Vec<u8> {
     if src == dst || pcm.is_empty() {
         return pcm.to_vec();
     }
-    let a: Vec<i16> = pcm
-        .chunks_exact(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]))
-        .collect();
+    let a: Vec<i16> = pcm.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
     let n = a.len();
     let m = ((n as f64 * dst as f64 / src as f64) as usize).max(1);
     let ratio = src as f64 / dst as f64;
@@ -200,11 +150,7 @@ pub fn resample_pcm16(pcm: &[u8], src: u32, dst: u32) -> Vec<u8> {
         let x = i as f64 * ratio;
         let j = x as usize;
         let f = x - j as f64;
-        let s0 = if j < n {
-            a[j]
-        } else {
-            a.last().copied().unwrap_or(0)
-        } as f64;
+        let s0 = if j < n { a[j] } else { a.last().copied().unwrap_or(0) } as f64;
         let s1 = if j + 1 < n { a[j + 1] as f64 } else { s0 };
         out.extend_from_slice(&((s0 + (s1 - s0) * f) as i16).to_le_bytes());
     }

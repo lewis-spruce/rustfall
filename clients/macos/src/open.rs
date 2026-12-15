@@ -30,14 +30,10 @@ pub const FOLDERS: [(&str, &str); 10] = [
 ];
 
 pub fn app_directories(home: &str) -> Vec<String> {
-    let mut dirs: Vec<String> = [
-        "/Applications",
-        "/Applications/Utilities",
-        "/System/Applications",
-        "/System/Applications/Utilities",
-    ]
-    .map(String::from)
-    .into();
+    let mut dirs: Vec<String> =
+        ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"]
+            .map(String::from)
+            .into();
     dirs.push(format!("{home}/Applications"));
     dirs
 }
@@ -93,11 +89,7 @@ pub fn resolve(
     if n.contains('/') {
         return None;
     }
-    let want = if low.ends_with(".app") {
-        low
-    } else {
-        format!("{low}.app")
-    };
+    let want = if low.ends_with(".app") { low } else { format!("{low}.app") };
     app_directories(home).into_iter().find_map(|dir| {
         let hit = list(&dir).into_iter().find(|e| e.to_lowercase() == want)?;
         Some(OpenTarget::App(format!("{dir}/{hit}")))
@@ -145,21 +137,11 @@ mod mac {
     }
 
     fn list(dir: &str) -> Vec<String> {
-        std::fs::read_dir(dir)
-            .map(|rd| {
-                rd.filter_map(|e| e.ok()?.file_name().into_string().ok())
-                    .collect()
-            })
-            .unwrap_or_default()
+        std::fs::read_dir(dir).map(|rd| rd.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect()).unwrap_or_default()
     }
 
     impl Opener for MacOpener {
-        fn open(
-            &mut self,
-            name: &str,
-            target: Option<TargetBinding>,
-            how: OpenHow,
-        ) -> Result<OpenKind, String> {
+        fn open(&mut self, name: &str, target: Option<TargetBinding>, how: OpenHow) -> Result<OpenKind, String> {
             let found = resolve(name, &home(), &is_folder, &list).or_else(|| {
                 // A running app by name or bundle id (not a path).
                 (!name.starts_with('/') && !name.starts_with('~'))
@@ -194,12 +176,8 @@ mod mac {
                 // A folder only ever shows in Finder, never in its default handler.
                 OpenTarget::Folder(path) => cmd.args(["-a", "Finder"]).arg(path),
             };
-            let mut child = cmd
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|_| "open_failed")?;
+            let mut child =
+                cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|_| "open_failed")?;
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
                 match child.try_wait() {
@@ -223,13 +201,7 @@ mod tests {
     const HOME: &str = "/home/tester";
 
     fn fs(path: &str) -> bool {
-        [
-            "/home/tester",
-            "/home/tester/Downloads",
-            "/Applications",
-            "/tmp/work",
-        ]
-        .contains(&path)
+        ["/home/tester", "/home/tester/Downloads", "/Applications", "/tmp/work"].contains(&path)
     }
 
     fn list(dir: &str) -> Vec<String> {
@@ -243,29 +215,12 @@ mod tests {
     #[test]
     fn names_resolve_to_folders_and_apps_only() {
         let r = |n: &str| resolve(n, HOME, &fs, &list);
-        assert_eq!(
-            r("Downloads"),
-            Some(OpenTarget::Folder("/home/tester/Downloads".into()))
-        );
+        assert_eq!(r("Downloads"), Some(OpenTarget::Folder("/home/tester/Downloads".into())));
         assert_eq!(r("home"), Some(OpenTarget::Folder(HOME.into())));
-        assert_eq!(
-            r("~/Downloads/../Downloads"),
-            Some(OpenTarget::Folder("/home/tester/Downloads".into()))
-        );
-        assert_eq!(
-            r("/tmp//work/"),
-            Some(OpenTarget::Folder("/tmp/work".into()))
-        );
-        assert_eq!(
-            r("safari"),
-            Some(OpenTarget::App("/Applications/Safari.app".into()))
-        );
-        assert_eq!(
-            r("Terminal.app"),
-            Some(OpenTarget::App(
-                "/System/Applications/Utilities/Terminal.app".into()
-            ))
-        );
+        assert_eq!(r("~/Downloads/../Downloads"), Some(OpenTarget::Folder("/home/tester/Downloads".into())));
+        assert_eq!(r("/tmp//work/"), Some(OpenTarget::Folder("/tmp/work".into())));
+        assert_eq!(r("safari"), Some(OpenTarget::App("/Applications/Safari.app".into())));
+        assert_eq!(r("Terminal.app"), Some(OpenTarget::App("/System/Applications/Utilities/Terminal.app".into())));
         for none in ["", "Notes", "Music", "/etc/passwd", "a/b", "nothing"] {
             assert_eq!(r(none), None, "{none}");
         }
@@ -273,21 +228,9 @@ mod tests {
 
     #[test]
     fn only_the_target_app_counts_as_the_target() {
-        assert!(is_target_app(
-            "/Applications/FixtureApp.app",
-            "fixtureapp",
-            None
-        ));
-        assert!(is_target_app(
-            "/Applications/Other.app",
-            "Fixture",
-            Some("/Applications/Other.app")
-        ));
-        assert!(!is_target_app(
-            "/Applications/Safari.app",
-            "FixtureApp",
-            Some("/Applications/FixtureApp.app")
-        ));
+        assert!(is_target_app("/Applications/FixtureApp.app", "fixtureapp", None));
+        assert!(is_target_app("/Applications/Other.app", "Fixture", Some("/Applications/Other.app")));
+        assert!(!is_target_app("/Applications/Safari.app", "FixtureApp", Some("/Applications/FixtureApp.app")));
         assert!(!is_target_app("/Applications/.app", "", None));
     }
 }

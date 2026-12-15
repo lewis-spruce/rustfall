@@ -19,9 +19,8 @@ static RISKY: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
-static MILD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(save|download|install|accept|allow|share|invite|reply|forward|close|quit)\b").unwrap()
-});
+static MILD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(save|download|install|accept|allow|share|invite|reply|forward|close|quit)\b").unwrap());
 static IMPERATIVE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(open|search|click|go to|find|show|type|scroll|close|play|send|write|move|start|stop|can you|could you|please|help me|let'?s|rustfall)\b").unwrap()
 });
@@ -56,7 +55,11 @@ impl LocalDecider {
                 Kind::Predicate => {
                     a.probability = Some(match q.name.as_str() {
                         "addressed_to_agent" => {
-                            if IMPERATIVE.is_match(text) { 0.85 } else { 0.3 }
+                            if IMPERATIVE.is_match(text) {
+                                0.85
+                            } else {
+                                0.3
+                            }
                         }
                         "needs_replan" => 0.1,
                         _ => 0.5,
@@ -65,8 +68,7 @@ impl LocalDecider {
                 Kind::Choice => {
                     let opts = q.options.clone().unwrap_or_default();
                     let w = words(text);
-                    let scores: Vec<f64> =
-                        opts.iter().map(|o| words(o).intersection(&w).count() as f64 + 0.01).collect();
+                    let scores: Vec<f64> = opts.iter().map(|o| words(o).intersection(&w).count() as f64 + 0.01).collect();
                     let total: f64 = scores.iter().sum();
                     let total = if total == 0.0 { 1.0 } else { total };
                     let mut probs: Vec<(String, f64)> = Vec::new();

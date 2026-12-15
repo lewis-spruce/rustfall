@@ -170,10 +170,7 @@ pub fn code(key: &str) -> Option<u16> {
 }
 
 pub fn modifier_flag(key: &str) -> Option<u64> {
-    MODIFIER_FLAGS
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, f)| *f)
+    MODIFIER_FLAGS.iter().find(|(k, _)| *k == key).map(|(_, f)| *f)
 }
 
 pub fn is_modifier(key: &str) -> bool {
@@ -189,11 +186,7 @@ pub fn normalize(name: &str) -> Option<String> {
     if k.chars().count() == 1 && code(&k).is_some() {
         return Some(k);
     }
-    let a = ALIASES
-        .iter()
-        .find(|(from, _)| *from == k)
-        .map(|(_, to)| to.to_string())
-        .unwrap_or(k);
+    let a = ALIASES.iter().find(|(from, _)| *from == k).map(|(_, to)| to.to_string()).unwrap_or(k);
     code(&a).map(|_| a)
 }
 
@@ -220,8 +213,7 @@ pub fn parse_combo(combo: &str) -> Option<Vec<String>> {
 }
 
 pub fn flags<'a>(keys: impl IntoIterator<Item = &'a str>) -> u64 {
-    keys.into_iter()
-        .fold(0, |acc, k| acc | modifier_flag(k).unwrap_or(0))
+    keys.into_iter().fold(0, |acc, k| acc | modifier_flag(k).unwrap_or(0))
 }
 
 #[cfg(test)]

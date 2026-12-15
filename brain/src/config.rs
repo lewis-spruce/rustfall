@@ -54,8 +54,17 @@ const RUSTFALL_ENVS: &[(&str, &str)] = &[
 /// vars are read as keys, weaken the safety check, or choose a program to
 /// run (codex_bin).
 pub const CWD_CONFIG_UNTRUSTED: &[&str] = &[
-    "base_urls", "keys", "key_envs", "decider", "risk_check", "risk_threshold", "risk_timeout_s", "pointer",
-    "dexter_url", "dexter_allow_cleartext", "codex_bin",
+    "base_urls",
+    "keys",
+    "key_envs",
+    "decider",
+    "risk_check",
+    "risk_threshold",
+    "risk_timeout_s",
+    "pointer",
+    "dexter_url",
+    "dexter_allow_cleartext",
+    "codex_bin",
 ];
 
 fn is_loopback_host(host: &str) -> bool {
@@ -126,9 +135,7 @@ pub fn check_base_url(vendor: &str, url: &str, env: &EnvRef) -> Result<()> {
     let Some(host) = parts.host.filter(|_| parts.scheme == "http" || parts.scheme == "https") else {
         return Err(Error::value(format!("base URL for {v} must be an http:// or https:// URL")));
     };
-    if parts.scheme == "http"
-        && !is_loopback_host(&host)
-        && env.var("RUSTFALL_ALLOW_CLEARTEXT_BASE_URL").as_deref() != Some("1")
+    if parts.scheme == "http" && !is_loopback_host(&host) && env.var("RUSTFALL_ALLOW_CLEARTEXT_BASE_URL").as_deref() != Some("1")
     {
         return Err(Error::value(format!(
             "base URL for {v} uses cleartext http:// to {}, which would send keys and screenshots unencrypted; \
@@ -313,10 +320,7 @@ impl Config {
             runs_dir: "runs".into(),
             log_sessions: false,
             data_dir,
-            key_envs: DEFAULT_KEY_ENVS
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.iter().map(|s| s.to_string()).collect()))
-                .collect(),
+            key_envs: DEFAULT_KEY_ENVS.iter().map(|(k, v)| (k.to_string(), v.iter().map(|s| s.to_string()).collect())).collect(),
             base_urls: DEFAULT_BASE_URLS.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
             env,
         }
@@ -355,14 +359,12 @@ impl Config {
         let mut j = J::obj();
         for name in FIELD_NAMES {
             match *name {
-                "key_envs" => j.set(
-                    "key_envs",
-                    J::Obj(self.key_envs.iter().map(|(k, v)| (k.clone(), J::from(v.clone()))).collect()),
-                ),
-                "base_urls" => j.set(
-                    "base_urls",
-                    J::Obj(self.base_urls.iter().map(|(k, v)| (k.clone(), J::Str(v.clone()))).collect()),
-                ),
+                "key_envs" => {
+                    j.set("key_envs", J::Obj(self.key_envs.iter().map(|(k, v)| (k.clone(), J::from(v.clone()))).collect()))
+                }
+                "base_urls" => {
+                    j.set("base_urls", J::Obj(self.base_urls.iter().map(|(k, v)| (k.clone(), J::Str(v.clone()))).collect()))
+                }
                 n => j.set(n, self.get_field(n).map(|v| v.to_json()).unwrap_or(J::Null)),
             }
         }
@@ -379,10 +381,9 @@ pub fn toml_repr(v: &toml::Value) -> String {
         toml::Value::Boolean(b) => if *b { "True" } else { "False" }.into(),
         toml::Value::Datetime(d) => d.to_string(),
         toml::Value::Array(a) => format!("[{}]", a.iter().map(toml_repr).collect::<Vec<_>>().join(", ")),
-        toml::Value::Table(t) => format!(
-            "{{{}}}",
-            t.iter().map(|(k, v)| format!("{}: {}", py_repr(k), toml_repr(v))).collect::<Vec<_>>().join(", ")
-        ),
+        toml::Value::Table(t) => {
+            format!("{{{}}}", t.iter().map(|(k, v)| format!("{}: {}", py_repr(k), toml_repr(v))).collect::<Vec<_>>().join(", "))
+        }
     }
 }
 
@@ -403,9 +404,9 @@ fn checked(key: &str, current: &CVal, value: &toml::Value) -> Result<CVal> {
         CVal::Str(_) => ("a string", value.as_str().map(|s| CVal::Str(s.to_string()))),
         CVal::List(_) => (
             "a list of strings",
-            value.as_array().and_then(|a| {
-                a.iter().map(|i| i.as_str().map(str::to_string)).collect::<Option<Vec<_>>>().map(CVal::List)
-            }),
+            value
+                .as_array()
+                .and_then(|a| a.iter().map(|i| i.as_str().map(str::to_string)).collect::<Option<Vec<_>>>().map(CVal::List)),
         ),
     };
     out.ok_or_else(|| Error::value(format!("config {} must be {expected}, got {}", py_repr(key), toml_repr(value))))
@@ -442,7 +443,9 @@ pub fn apply(cfg: &mut Config, data: &toml::Table) -> Result<()> {
                         .map(|(k, v)| {
                             let names = v
                                 .as_array()
-                                .map(|a| a.iter().map(|i| i.as_str().map(str::to_string).unwrap_or_else(|| toml_repr(i))).collect())
+                                .map(|a| {
+                                    a.iter().map(|i| i.as_str().map(str::to_string).unwrap_or_else(|| toml_repr(i))).collect()
+                                })
                                 .unwrap_or_default();
                             (k.clone(), names)
                         })
@@ -554,9 +557,7 @@ pub fn load_config_env(
             continue;
         }
         let fail = |detail: String| ConfigError(format!("cannot read config {}: {detail}", p.display()));
-        let bytes = std::fs::read(&p).map_err(|e| {
-            if p.is_dir() { fail("Is a directory".into()) } else { fail(strerror(&e)) }
-        })?;
+        let bytes = std::fs::read(&p).map_err(|e| if p.is_dir() { fail("Is a directory".into()) } else { fail(strerror(&e)) })?;
         let text = String::from_utf8(bytes).map_err(|_| fail("file is not valid UTF-8".into()))?;
         let mut data: toml::Table = text.parse().map_err(|e: toml::de::Error| fail(e.message().to_string()))?;
         if is_cwd && !explicit {
@@ -570,7 +571,8 @@ pub fn load_config_env(
         }
         if let Some(raw) = env.var(&format!("RUSTFALL_{}", name.to_uppercase())) {
             let current = cfg.get_field(name).expect("field");
-            let v = coerce(&current, &raw).map_err(|e| ConfigError(format!("RUSTFALL_{}: {}", name.to_uppercase(), e.message)))?;
+            let v =
+                coerce(&current, &raw).map_err(|e| ConfigError(format!("RUSTFALL_{}: {}", name.to_uppercase(), e.message)))?;
             cfg.set_field(name, v);
         }
     }
@@ -681,7 +683,8 @@ mod tests {
     #[test]
     fn optional_default_config_files_may_be_absent() {
         let d = tmpdir("a");
-        let cfg = load_config_env(None, &Overrides::default(), MapEnv::new(&[]).arc(), Some(vec![(d.join("absent.toml"), false)]));
+        let cfg =
+            load_config_env(None, &Overrides::default(), MapEnv::new(&[]).arc(), Some(vec![(d.join("absent.toml"), false)]));
         assert!(cfg.is_ok());
     }
 

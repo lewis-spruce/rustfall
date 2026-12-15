@@ -90,11 +90,7 @@ pub const PROVIDERS: [Provider; 7] = [
 
 /// The provider by name (any case); the first one when unknown.
 pub fn provider(name: &str) -> Provider {
-    PROVIDERS
-        .iter()
-        .copied()
-        .find(|p| p.name.eq_ignore_ascii_case(name))
-        .unwrap_or(PROVIDERS[0])
+    PROVIDERS.iter().copied().find(|p| p.name.eq_ignore_ascii_case(name)).unwrap_or(PROVIDERS[0])
 }
 
 /// Every Keychain account the app can store.
@@ -126,14 +122,7 @@ pub fn brain_key_accounts(provider_name: &str, live_provider: &str) -> Vec<&'sta
         _ => None,
     };
     let mut out = Vec::new();
-    for a in [
-        provider(provider_name).key_account,
-        live_key,
-        Some("OPENAI_API_KEY"),
-    ]
-    .into_iter()
-    .flatten()
-    {
+    for a in [provider(provider_name).key_account, live_key, Some("OPENAI_API_KEY")].into_iter().flatten() {
         if !out.contains(&a) {
             out.push(a);
         }
@@ -145,28 +134,14 @@ pub fn brain_key_accounts(provider_name: &str, live_provider: &str) -> Vec<&'sta
 /// Keychain keys (child only; never arguments, files or the WebSocket), plus
 /// the key names so the brain can say where a key came from, plus the
 /// exit-with-app switch (the brain quits when its stdin closes).
-pub fn child_environment(
-    base: &HashMap<String, String>,
-    keys: &HashMap<String, String>,
-) -> HashMap<String, String> {
+pub fn child_environment(base: &HashMap<String, String>, keys: &HashMap<String, String>) -> HashMap<String, String> {
     let mut env = base.clone();
-    let mut names: Vec<&String> = keys
-        .iter()
-        .filter(|(_, v)| !v.is_empty())
-        .map(|(k, _)| k)
-        .collect();
+    let mut names: Vec<&String> = keys.iter().filter(|(_, v)| !v.is_empty()).map(|(k, _)| k).collect();
     names.sort();
     for k in &names {
         env.insert((*k).clone(), keys[*k].clone());
     }
-    env.insert(
-        "RUSTFALL_APP_KEYS".into(),
-        names
-            .iter()
-            .map(|s| s.as_str())
-            .collect::<Vec<_>>()
-            .join(","),
-    );
+    env.insert("RUSTFALL_APP_KEYS".into(), names.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","));
     env.insert("RUSTFALL_EXIT_WITH_APP".into(), "1".into());
     env
 }
@@ -206,10 +181,7 @@ fn key_char(c: char) -> bool {
 }
 
 fn word_start(s: &str, i: usize) -> bool {
-    s[..i]
-        .chars()
-        .next_back()
-        .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+    s[..i].chars().next_back().is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
 }
 
 /// Scrub key values and common token shapes from text shown in the UI:
@@ -228,18 +200,10 @@ pub fn redact(text: &str, secrets: &[&str]) -> String {
         let lrest = &lower[i..];
         let at_word = word_start(&t, i);
         // Bearer / Basic <token of 6+>
-        if at_word
-            && let Some(scheme) = ["bearer", "basic"]
-                .into_iter()
-                .find(|w| lrest.starts_with(w))
-        {
+        if at_word && let Some(scheme) = ["bearer", "basic"].into_iter().find(|w| lrest.starts_with(w)) {
             let after = &rest[scheme.len()..];
             let ws = after.len() - after.trim_start().len();
-            let tok = after[ws..]
-                .chars()
-                .take_while(|c| token_char(*c))
-                .map(char::len_utf8)
-                .sum::<usize>();
+            let tok = after[ws..].chars().take_while(|c| token_char(*c)).map(char::len_utf8).sum::<usize>();
             if ws > 0 && tok >= 6 {
                 out.push_str(&rest[..scheme.len()]);
                 out.push_str(" [redacted]");
@@ -249,14 +213,10 @@ pub fn redact(text: &str, secrets: &[&str]) -> String {
         }
         // sk-<8+>, AIza<30+>
         if at_word {
-            let hit = [("sk-", 8usize), ("aiza", 30)]
-                .into_iter()
-                .find_map(|(prefix, min)| {
-                    let n = lrest
-                        .strip_prefix(prefix)
-                        .map(|r| r.chars().take_while(|c| key_char(*c)).count())?;
-                    (n >= min).then_some(prefix.len() + n)
-                });
+            let hit = [("sk-", 8usize), ("aiza", 30)].into_iter().find_map(|(prefix, min)| {
+                let n = lrest.strip_prefix(prefix).map(|r| r.chars().take_while(|c| key_char(*c)).count())?;
+                (n >= min).then_some(prefix.len() + n)
+            });
             if let Some(len) = hit {
                 out.push_str("[redacted]");
                 i += len;
@@ -265,15 +225,7 @@ pub fn redact(text: &str, secrets: &[&str]) -> String {
         }
         // ?key= &api_key= &access-token= &token=
         if rest.starts_with('?') || rest.starts_with('&') {
-            let names = [
-                "key=",
-                "apikey=",
-                "api_key=",
-                "api-key=",
-                "access_token=",
-                "access-token=",
-                "token=",
-            ];
+            let names = ["key=", "apikey=", "api_key=", "api-key=", "access_token=", "access-token=", "token="];
             if let Some(name) = names.into_iter().find(|n| lrest[1..].starts_with(n)) {
                 let head = 1 + name.len();
                 let n = rest[head..]
@@ -300,11 +252,7 @@ pub fn redact(text: &str, secrets: &[&str]) -> String {
 pub fn spec(provider_name: &str, model: &str) -> String {
     let p = provider(provider_name);
     let m = model.trim();
-    format!(
-        "{}:{}",
-        p.vendor,
-        if m.is_empty() { p.default_model } else { m }
-    )
+    format!("{}:{}", p.vendor, if m.is_empty() { p.default_model } else { m })
 }
 
 struct UrlParts<'a> {
@@ -328,22 +276,14 @@ fn split_url(s: &str) -> Option<UrlParts<'_>> {
             None => (authority, None),
         }
     };
-    Some(UrlParts {
-        scheme,
-        host,
-        port,
-        fragment,
-    })
+    Some(UrlParts { scheme, host, port, fragment })
 }
 
 /// The brain URL from settings when it is an absolute ws:// or wss:// URL.
 pub fn session_url(value: &str) -> Option<String> {
     let t = value.trim();
     let u = split_url(t)?;
-    if !["ws", "wss"].contains(&u.scheme.to_ascii_lowercase().as_str())
-        || u.host.is_empty()
-        || u.fragment
-    {
+    if !["ws", "wss"].contains(&u.scheme.to_ascii_lowercase().as_str()) || u.host.is_empty() || u.fragment {
         return None;
     }
     if let Some(p) = u.port
@@ -365,14 +305,7 @@ pub fn local_endpoint(url: &str) -> Option<(String, u16)> {
         Some(p) => p.parse().ok()?,
         None => 8765,
     };
-    Some((
-        if host == "localhost" {
-            "127.0.0.1".into()
-        } else {
-            host
-        },
-        port,
-    ))
+    Some((if host == "localhost" { "127.0.0.1".into() } else { host }, port))
 }
 
 /// Where `make app` / `scripts/install.sh` recorded the brain (`brain.json`).
@@ -390,15 +323,12 @@ pub struct Command {
     pub arguments: Vec<String>,
 }
 
-pub const NOT_INSTALLED_MESSAGE: &str =
-    "rustfall could not find its brain. In the rustfall folder, run: make app";
+pub const NOT_INSTALLED_MESSAGE: &str = "rustfall could not find its brain. In the rustfall folder, run: make app";
 
 /// The brain binary next to the app bundle (`<dir>/rustfall.app` ->
 /// `<dir>/rustfall`), where `clients/macos-app/scripts/bundle.sh` puts it.
 pub fn brain_next_to(bundle_path: &str) -> Option<String> {
-    Path::new(bundle_path)
-        .parent()
-        .map(|d| d.join("rustfall").to_string_lossy().into_owned())
+    Path::new(bundle_path).parent().map(|d| d.join("rustfall").to_string_lossy().into_owned())
 }
 
 /// Pick the command: the native brain `brain.json` names, else the one next
@@ -412,9 +342,8 @@ pub fn command(
     provider_spec: &str,
     exists: &dyn Fn(&str) -> bool,
 ) -> Result<Command, String> {
-    let arguments: Vec<String> = ["serve", "--host", host, "--port", &port.to_string(), "--provider", provider_spec]
-        .map(String::from)
-        .into();
+    let arguments: Vec<String> =
+        ["serve", "--host", host, "--port", &port.to_string(), "--provider", provider_spec].map(String::from).into();
     install
         .and_then(|i| i.brain.clone())
         .into_iter()
@@ -444,31 +373,17 @@ mod tests {
     use super::*;
 
     fn map(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect()
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
     }
 
     #[test]
     fn provider_spec_uses_model_or_default() {
-        assert_eq!(
-            spec("OpenRouter", "google/gemini-3.1-flash-lite"),
-            "openrouter:google/gemini-3.1-flash-lite"
-        );
+        assert_eq!(spec("OpenRouter", "google/gemini-3.1-flash-lite"), "openrouter:google/gemini-3.1-flash-lite");
         assert_eq!(spec("Anthropic", "  "), "anthropic:claude-haiku-5-5");
         assert_eq!(spec("Local", "llava"), "ollama:llava");
         assert_eq!(spec("Demo", ""), "fake:demo");
         assert_eq!(spec("openai", "gpt-6-luna"), "openai:gpt-6-luna");
-        assert_eq!(
-            key_accounts(),
-            [
-                "OPENROUTER_API_KEY",
-                "OPENAI_API_KEY",
-                "ANTHROPIC_API_KEY",
-                "GEMINI_API_KEY"
-            ]
-        );
+        assert_eq!(key_accounts(), ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"]);
         assert_eq!(provider("Demo").key_account, None);
     }
 
@@ -478,14 +393,8 @@ mod tests {
             brain_key_accounts("OpenRouter", "gemini-live:gemini-4-live"),
             ["OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"]
         );
-        assert_eq!(
-            brain_key_accounts("Anthropic", "openai-realtime:gpt-realtime"),
-            ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
-        );
-        assert_eq!(
-            brain_key_accounts("Demo", "gemini-live:x"),
-            ["GEMINI_API_KEY", "OPENAI_API_KEY"]
-        );
+        assert_eq!(brain_key_accounts("Anthropic", "openai-realtime:gpt-realtime"), ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]);
+        assert_eq!(brain_key_accounts("Demo", "gemini-live:x"), ["GEMINI_API_KEY", "OPENAI_API_KEY"]);
         assert!(!brain_key_accounts("OpenAI", "openai:x").contains(&"OPENROUTER_API_KEY"));
     }
 
@@ -497,32 +406,16 @@ mod tests {
             &map(&[("OPENROUTER_API_KEY", &fake), ("OPENAI_API_KEY", "")]),
         );
         assert_eq!(env["OPENROUTER_API_KEY"], fake);
-        assert_eq!(
-            env["OPENAI_API_KEY"], "inherited",
-            "an empty Keychain value never blanks the environment"
-        );
+        assert_eq!(env["OPENAI_API_KEY"], "inherited", "an empty Keychain value never blanks the environment");
         assert_eq!(env["RUSTFALL_APP_KEYS"], "OPENROUTER_API_KEY");
-        assert_eq!(
-            (
-                env["RUSTFALL_EXIT_WITH_APP"].as_str(), env["PATH"].as_str()),
-            ("1", "/usr/bin")
-        );
-        assert_eq!(
-            child_environment(&HashMap::new(), &HashMap::new())["RUSTFALL_APP_KEYS"],
-            ""
-        );
+        assert_eq!((env["RUSTFALL_EXIT_WITH_APP"].as_str(), env["PATH"].as_str()), ("1", "/usr/bin"));
+        assert_eq!(child_environment(&HashMap::new(), &HashMap::new())["RUSTFALL_APP_KEYS"], "");
     }
 
     #[test]
     fn key_fingerprint_changes_with_the_key() {
         let a = fingerprint(&map(&[("OPENROUTER_API_KEY", "one")]));
-        assert_eq!(
-            a,
-            fingerprint(&map(&[
-                ("OPENROUTER_API_KEY", "one"),
-                ("OPENAI_API_KEY", "")
-            ]))
-        );
+        assert_eq!(a, fingerprint(&map(&[("OPENROUTER_API_KEY", "one"), ("OPENAI_API_KEY", "")])));
         assert_ne!(a, fingerprint(&map(&[("OPENROUTER_API_KEY", "two")])));
         assert_ne!(a, fingerprint(&HashMap::new()));
     }
@@ -530,11 +423,7 @@ mod tests {
     #[test]
     fn external_brain_note_says_keys_stay_in_the_app() {
         let n = external_brain_note("ws://127.0.0.1:8765/v1/session", "OpenRouter", true);
-        assert!(
-            n.contains("already running")
-                && n.contains("started outside the app")
-                && n.contains("OPENROUTER_API_KEY")
-        );
+        assert!(n.contains("already running") && n.contains("started outside the app") && n.contains("OPENROUTER_API_KEY"));
         assert!(!external_brain_note("u", "OpenRouter", false).contains("outside the app"));
         assert!(!external_brain_note("u", "Demo", true).contains("key"));
     }
@@ -542,27 +431,12 @@ mod tests {
     #[test]
     fn redact_scrubs_keys_and_token_shapes() {
         let key = "plain-synthetic-value-42";
-        let t = redact(
-            &format!("bad {key} Bearer abcdef123456 sk-or-v1-abcdef123 ?key=AIzaXYZ&alt=sse"),
-            &[key, "short"],
-        );
-        assert!(
-            !t.contains(key)
-                && !t.contains("abcdef123456")
-                && !t.contains("sk-or")
-                && !t.contains("AIzaXYZ"),
-            "{t}"
-        );
-        assert!(
-            t.contains("Bearer [redacted]") && t.contains("alt=sse") && t.starts_with("bad "),
-            "{t}"
-        );
+        let t = redact(&format!("bad {key} Bearer abcdef123456 sk-or-v1-abcdef123 ?key=AIzaXYZ&alt=sse"), &[key, "short"]);
+        assert!(!t.contains(key) && !t.contains("abcdef123456") && !t.contains("sk-or") && !t.contains("AIzaXYZ"), "{t}");
+        assert!(t.contains("Bearer [redacted]") && t.contains("alt=sse") && t.starts_with("bad "), "{t}");
         let g = format!("x AIza{} y", "A".repeat(32));
         assert_eq!(redact(&g, &[]), "x [redacted] y");
-        assert_eq!(
-            redact("task-sk-1 and sk-short", &[]),
-            "task-sk-1 and sk-short"
-        );
+        assert_eq!(redact("task-sk-1 and sk-short", &[]), "task-sk-1 and sk-short");
         assert_eq!(redact("basic idea", &[]), "basic idea");
     }
 
@@ -574,56 +448,25 @@ mod tests {
             }
         }
         assert!(provider("Demo").scripted());
-        assert_eq!(
-            PROVIDERS
-                .iter()
-                .filter(|p| p.scripted())
-                .map(|p| p.name)
-                .collect::<Vec<_>>(),
-            ["Demo"]
-        );
+        assert_eq!(PROVIDERS.iter().filter(|p| p.scripted()).map(|p| p.name).collect::<Vec<_>>(), ["Demo"]);
         assert_eq!(effective_mode(Mode::Drive, "OpenAI", true), Mode::Drive);
-        assert_eq!(
-            effective_mode(Mode::Drive, "OpenAI", false),
-            Mode::Background
-        );
-        assert_eq!(
-            effective_mode(Mode::Background, "Local", false),
-            Mode::Background
-        );
+        assert_eq!(effective_mode(Mode::Drive, "OpenAI", false), Mode::Background);
+        assert_eq!(effective_mode(Mode::Background, "Local", false), Mode::Background);
         assert_eq!(effective_mode(Mode::DryRun, "Gemini", true), Mode::DryRun);
     }
 
     #[test]
     fn only_local_urls_are_started_and_brain_urls_are_checked() {
-        assert_eq!(
-            local_endpoint("ws://127.0.0.1:8765/v1/session"),
-            Some(("127.0.0.1".into(), 8765))
-        );
-        assert_eq!(
-            local_endpoint("ws://localhost:9000/v1/session"),
-            Some(("127.0.0.1".into(), 9000))
-        );
+        assert_eq!(local_endpoint("ws://127.0.0.1:8765/v1/session"), Some(("127.0.0.1".into(), 8765)));
+        assert_eq!(local_endpoint("ws://localhost:9000/v1/session"), Some(("127.0.0.1".into(), 9000)));
         assert_eq!(local_endpoint("ws://localhost/v1/session").unwrap().1, 8765);
-        assert_eq!(
-            local_endpoint("ws://[::1]:8800/v1/session"),
-            Some(("::1".into(), 8800))
-        );
+        assert_eq!(local_endpoint("ws://[::1]:8800/v1/session"), Some(("::1".into(), 8800)));
         assert_eq!(local_endpoint("wss://brain.example.com/v1/session"), None);
         assert_eq!(local_endpoint("not a url"), None);
-        for bad in [
-            "",
-            "local-brain",
-            "http://localhost:8765/v1/session",
-            "ws:/v1/session",
-            "ws://localhost:99999",
-        ] {
+        for bad in ["", "local-brain", "http://localhost:8765/v1/session", "ws:/v1/session", "ws://localhost:99999"] {
             assert_eq!(session_url(bad), None, "{bad}");
         }
-        for good in [
-            "ws://127.0.0.1:8765/v1/session",
-            "wss://brain.example/v1/session",
-        ] {
+        for good in ["ws://127.0.0.1:8765/v1/session", "wss://brain.example/v1/session"] {
             assert_eq!(session_url(&format!(" {good} \n")).as_deref(), Some(good));
         }
     }

@@ -17,12 +17,7 @@ pub struct Pixels {
 
 impl Pixels {
     pub fn new(width: usize, height: usize) -> Self {
-        Pixels {
-            width,
-            height,
-            bytes_per_row: width * 4,
-            data: vec![0; width * height * 4],
-        }
+        Pixels { width, height, bytes_per_row: width * 4, data: vec![0; width * height * 4] }
     }
 
     /// Black out everything outside `rects` (frame pixels `[x, y, w, h]`).
@@ -42,19 +37,12 @@ impl Pixels {
             let row = &mut self.data[y as usize * self.bytes_per_row..][..self.width * 4];
             let mut x = 0;
             while x < w {
-                let keep = clipped
-                    .iter()
-                    .find(|r| y >= r[1] && y < r[3] && x >= r[0] && x < r[2]);
+                let keep = clipped.iter().find(|r| y >= r[1] && y < r[3] && x >= r[0] && x < r[2]);
                 match keep {
                     Some(r) => x = r[2],
                     None => {
                         // Black up to the next kept span on this row (or the end).
-                        let next = clipped
-                            .iter()
-                            .filter(|r| y >= r[1] && y < r[3] && r[0] > x)
-                            .map(|r| r[0])
-                            .min()
-                            .unwrap_or(w);
+                        let next = clipped.iter().filter(|r| y >= r[1] && y < r[3] && r[0] > x).map(|r| r[0]).min().unwrap_or(w);
                         for px in x..next {
                             let o = px as usize * 4;
                             row[o] = 0;
@@ -73,8 +61,7 @@ impl Pixels {
     /// Luma of one pixel (BGRA weights, as the gate uses).
     pub fn luma(&self, x: usize, y: usize) -> u8 {
         let o = y * self.bytes_per_row + x * 4;
-        ((self.data[o] as u32 * 29 + self.data[o + 1] as u32 * 150 + self.data[o + 2] as u32 * 77)
-            >> 8) as u8
+        ((self.data[o] as u32 * 29 + self.data[o + 1] as u32 * 150 + self.data[o + 2] as u32 * 77) >> 8) as u8
     }
 }
 
@@ -98,19 +85,14 @@ impl FrameGate {
     pub const ROWS: usize = 160;
 
     pub fn new(threshold: i32) -> Self {
-        FrameGate {
-            threshold,
-            last: None,
-        }
+        FrameGate { threshold, last: None }
     }
 
     /// Sample the luma grid at cell centres.
     pub fn grid(p: &Pixels) -> Vec<u8> {
         let (w, h) = (p.width.max(1), p.height.max(1));
         let mut out = vec![0u8; Self::COLS * Self::ROWS];
-        let xs: Vec<usize> = (0..Self::COLS)
-            .map(|c| (w - 1).min((c * w + w / 2) / Self::COLS))
-            .collect();
+        let xs: Vec<usize> = (0..Self::COLS).map(|c| (w - 1).min((c * w + w / 2) / Self::COLS)).collect();
         for r in 0..Self::ROWS {
             let y = (h - 1).min((r * h + h / 2) / Self::ROWS);
             for (c, x) in xs.iter().enumerate() {
@@ -127,8 +109,7 @@ impl FrameGate {
             self.last = Some(grid.to_vec());
             return Some([0, 0, width as i64, height as i64]);
         };
-        let (mut min_c, mut min_r, mut max_c, mut max_r) =
-            (usize::MAX, usize::MAX, None::<usize>, 0usize);
+        let (mut min_c, mut min_r, mut max_c, mut max_r) = (usize::MAX, usize::MAX, None::<usize>, 0usize);
         for (i, (a, b)) in grid.iter().zip(prev).enumerate() {
             if (*a as i32 - *b as i32).abs() > self.threshold {
                 let (r, c) = (i / Self::COLS, i % Self::COLS);
@@ -144,12 +125,7 @@ impl FrameGate {
         let rh = height as f64 / Self::ROWS as f64;
         let x = (min_c as f64 * cw) as i64;
         let y = (min_r as f64 * rh) as i64;
-        Some([
-            x,
-            y,
-            ((max_c + 1) as f64 * cw) as i64 - x,
-            ((max_r + 1) as f64 * rh) as i64 - y,
-        ])
+        Some([x, y, ((max_c + 1) as f64 * cw) as i64 - x, ((max_r + 1) as f64 * rh) as i64 - y])
     }
 
     pub fn reset(&mut self) {
@@ -191,22 +167,11 @@ mod tests {
     #[test]
     fn grid_sees_a_small_change() {
         let a = gray(1280, 800, |_, _| 200);
-        let b = gray(1280, 800, |x, y| {
-            if (640..648).contains(&x) && (400..408).contains(&y) {
-                20
-            } else {
-                200
-            }
-        });
+        let b = gray(1280, 800, |x, y| if (640..648).contains(&x) && (400..408).contains(&y) { 20 } else { 200 });
         let mut gate = FrameGate::default();
         gate.feed(&FrameGate::grid(&a), 1280, 800);
-        let r = gate
-            .feed(&FrameGate::grid(&b), 1280, 800)
-            .expect("an 8 px change is seen");
-        assert!(
-            r[0] <= 640 && r[0] + r[2] >= 645 && r[1] <= 400 && r[1] + r[3] >= 405,
-            "{r:?}"
-        );
+        let r = gate.feed(&FrameGate::grid(&b), 1280, 800).expect("an 8 px change is seen");
+        assert!(r[0] <= 640 && r[0] + r[2] >= 645 && r[1] <= 400 && r[1] + r[3] >= 405, "{r:?}");
     }
 
     /// The Private-mode mask on a worst-case capture: a bright shadow, the
@@ -218,11 +183,7 @@ mod tests {
         let mut p = gray(w, h, |x, y| {
             let inside = x >= b.0 && x < b.2 && y >= b.1 && y < b.3;
             if inside {
-                if y > b.1 + 40 && y < b.1 + 60 && x > b.0 + 40 && x < b.0 + 200 {
-                    235
-                } else {
-                    35
-                }
+                if y > b.1 + 40 && y < b.1 + 60 && x > b.0 + 40 && x < b.0 + 200 { 235 } else { 35 }
             } else if x >= b.2 && x < b.2 + 20 && y >= b.3 - 40 {
                 250
             } else {
@@ -241,10 +202,7 @@ mod tests {
         assert!(p.luma(100, 66) > 200, "the window's text survives");
         // Two windows, and one off the frame: only the kept spans stay.
         let mut q = gray(100, 10, |_, _| 200);
-        assert_eq!(
-            q.mask(&[[10, 0, 10, 10], [50, 0, 10, 10], [500, 0, 10, 10]]),
-            2
-        );
+        assert_eq!(q.mask(&[[10, 0, 10, 10], [50, 0, 10, 10], [500, 0, 10, 10]]), 2);
         let lit: Vec<usize> = (0..100).filter(|x| q.luma(*x, 5) > 0).collect();
         assert_eq!(lit, (10..20).chain(50..60).collect::<Vec<_>>());
         // No window in the frame: nothing kept, everything black.

@@ -35,8 +35,7 @@ fn tone(seconds: f64) -> Vec<u8> {
     let n = (RATE as f64 * seconds) as usize;
     (0..n)
         .flat_map(|i| {
-            let v = (8000.0 * (2.0 * std::f64::consts::PI * 220.0 * i as f64 / RATE as f64).sin())
-                as i16;
+            let v = (8000.0 * (2.0 * std::f64::consts::PI * 220.0 * i as f64 / RATE as f64).sin()) as i16;
             v.to_le_bytes()
         })
         .collect()
@@ -51,28 +50,17 @@ fn cat(parts: &[Vec<u8>]) -> Vec<u8> {
 }
 
 fn rt() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
 }
 
 fn fake(pairs: &[(&str, f64)]) -> Arc<dyn Decider> {
-    Arc::new(FakeDecider::with(
-        &pairs
-            .iter()
-            .map(|(k, v)| (*k, json!(v)))
-            .collect::<Vec<_>>(),
-    ))
+    Arc::new(FakeDecider::with(&pairs.iter().map(|(k, v)| (*k, json!(v))).collect::<Vec<_>>()))
 }
 
 fn collector() -> (Arc<Mutex<Vec<String>>>, voice::TextCallback) {
     let v = Arc::new(Mutex::new(Vec::new()));
     let v2 = v.clone();
-    (
-        v,
-        sync_callback(move |t| v2.lock().unwrap().push(t.to_string())),
-    )
+    (v, sync_callback(move |t| v2.lock().unwrap().push(t.to_string())))
 }
 
 fn kinds(events: &[VoiceEvent]) -> Vec<&'static str> {
@@ -87,11 +75,7 @@ fn vad_finds_one_utterance() {
     let pcm = cat(&[silence(0.5), tone(1.0), silence(1.0)]);
     let step = (RATE * 30 / 1000 * 2) as usize;
     let events: Vec<_> = pcm.chunks(step).flat_map(|c| vad.feed(c)).collect();
-    let k: Vec<_> = events
-        .iter()
-        .filter(|e| e.kind != VadKind::Speech)
-        .map(|e| e.kind.as_str())
-        .collect();
+    let k: Vec<_> = events.iter().filter(|e| e.kind != VadKind::Speech).map(|e| e.kind.as_str()).collect();
     assert_eq!(k, ["start", "end"]);
     let end = events.iter().find(|e| e.kind == VadKind::End).unwrap();
     let secs = end.pcm.len() as f64 / 2.0 / RATE as f64;
@@ -113,23 +97,12 @@ fn vad_wav_hangover_uses_actual_samples() {
         let mut s = wav_chunks(&path, false, 30);
         while let Some(c) = s.next().await {
             let (pcm, _) = c.unwrap();
-            out.extend(
-                vad.feed(&pcm)
-                    .into_iter()
-                    .filter(|e| e.kind != VadKind::Speech)
-                    .map(|e| (e.kind.as_str(), e.t)),
-            );
+            out.extend(vad.feed(&pcm).into_iter().filter(|e| e.kind != VadKind::Speech).map(|e| (e.kind.as_str(), e.t)));
         }
         out
     });
     // Three chunks fall short of 90 ms, but 17 silent chunks exceed 500 ms.
-    assert_eq!(
-        events,
-        [
-            ("start", (4 * chunk) as f64 / rate as f64),
-            ("end", (21 * chunk) as f64 / rate as f64)
-        ]
-    );
+    assert_eq!(events, [("start", (4 * chunk) as f64 / rate as f64), ("end", (21 * chunk) as f64 / rate as f64)]);
 }
 
 #[test]
@@ -143,11 +116,7 @@ fn vad_counts_partial_milliseconds_at_thresholds() {
     let speech = vad.feed(&vec![0; 2 * 22049]); // one sample short of 500 ms
     assert_eq!(speech.len(), 1);
     assert_eq!(speech[0].kind, VadKind::Speech);
-    let last: Vec<_> = vad
-        .feed(&[0, 0])
-        .into_iter()
-        .map(|e| (e.kind, e.t))
-        .collect();
+    let last: Vec<_> = vad.feed(&[0, 0]).into_iter().map(|e| (e.kind, e.t)).collect();
     assert_eq!(last, [(VadKind::Speech, 0.59), (VadKind::End, 0.59)]);
 }
 
@@ -180,31 +149,17 @@ fn voice_pipeline_acts_before_utterance_ends() {
     let (finals, on_final) = collector();
     let mut pipe = VoicePipeline::new(
         Arc::new(FakeStt::new("search for jev in the browser please")),
-        Some(fake(&[
-            ("addressed_to_agent", 0.95),
-            ("intent_complete", 0.9),
-        ])),
+        Some(fake(&[("addressed_to_agent", 0.95), ("intent_complete", 0.9)])),
     );
     pipe.partial_every_s = 0.3;
     pipe.on_intent = Some(on_intent);
     pipe.on_final = Some(on_final);
-    let events = rt()
-        .block_on(pipe.run(wav_chunks(&path, true, 30)))
-        .unwrap();
-    let intent: Vec<_> = events
-        .iter()
-        .filter(|e| e.kind == VoiceKind::Intent)
-        .collect();
-    let fin: Vec<_> = events
-        .iter()
-        .filter(|e| e.kind == VoiceKind::Final)
-        .collect();
+    let events = rt().block_on(pipe.run(wav_chunks(&path, true, 30))).unwrap();
+    let intent: Vec<_> = events.iter().filter(|e| e.kind == VoiceKind::Intent).collect();
+    let fin: Vec<_> = events.iter().filter(|e| e.kind == VoiceKind::Final).collect();
     assert!(!intent.is_empty() && !fin.is_empty(), "{events:?}");
     assert!(intent[0].t < fin[0].t); // started acting before the final transcript
-    let (intents, finals) = (
-        intents.lock().unwrap().clone(),
-        finals.lock().unwrap().clone(),
-    );
+    let (intents, finals) = (intents.lock().unwrap().clone(), finals.lock().unwrap().clone());
     assert_ne!(intents[0], finals[0]); // the intent came from a partial
     assert_eq!(finals, ["search for jev in the browser please"]);
 }
@@ -214,14 +169,10 @@ fn voice_pipeline_ignores_background_talk() {
     let path = tmpdir().join("talk.wav");
     write_wav(&path, &cat(&[tone(0.8), silence(0.8)]), RATE).unwrap();
     let (intents, on_intent) = collector();
-    let mut pipe = VoicePipeline::new(
-        Arc::new(FakeStt::new("yeah see you tomorrow")),
-        Some(fake(&[("addressed_to_agent", 0.1)])),
-    );
+    let mut pipe =
+        VoicePipeline::new(Arc::new(FakeStt::new("yeah see you tomorrow")), Some(fake(&[("addressed_to_agent", 0.1)])));
     pipe.on_intent = Some(on_intent);
-    let events = rt()
-        .block_on(pipe.run(wav_chunks(&path, false, 30)))
-        .unwrap();
+    let events = rt().block_on(pipe.run(wav_chunks(&path, false, 30))).unwrap();
     assert!(intents.lock().unwrap().is_empty());
     assert_eq!(kinds(&events).last(), Some(&"ignored"));
 }
@@ -232,11 +183,7 @@ impl Decider for Broken {
     fn name(&self) -> String {
         "broken".into()
     }
-    fn decide<'a>(
-        &'a self,
-        _q: &'a [Question],
-        _i: DecideInput,
-    ) -> BoxFuture<'a, Result<Vec<Answer>>> {
+    fn decide<'a>(&'a self, _q: &'a [Question], _i: DecideInput) -> BoxFuture<'a, Result<Vec<Answer>>> {
         Box::pin(async { Err(Error::runtime("offline")) })
     }
 }
@@ -247,52 +194,29 @@ fn voice_pipeline_ignores_speech_when_the_decider_fails() {
     write_wav(&path, &cat(&[tone(0.8), silence(0.8)]), RATE).unwrap();
     let (intents, on_intent) = collector();
     let (finals, on_final) = collector();
-    let mut pipe = VoicePipeline::new(
-        Arc::new(FakeStt::new("delete the folder")),
-        Some(Arc::new(Broken)),
-    );
+    let mut pipe = VoicePipeline::new(Arc::new(FakeStt::new("delete the folder")), Some(Arc::new(Broken)));
     pipe.on_intent = Some(on_intent);
     pipe.on_final = Some(on_final);
-    let events = rt()
-        .block_on(pipe.run(wav_chunks(&path, false, 30)))
-        .unwrap();
+    let events = rt().block_on(pipe.run(wav_chunks(&path, false, 30))).unwrap();
     assert!(intents.lock().unwrap().is_empty() && finals.lock().unwrap().is_empty());
     assert_eq!(kinds(&events).last(), Some(&"ignored"));
     // No decider configured still means every utterance is for the agent.
     let (finals, on_final) = collector();
     let mut pipe = VoicePipeline::new(Arc::new(FakeStt::new("open mail")), None);
     pipe.on_final = Some(on_final);
-    rt().block_on(pipe.run(wav_chunks(&path, false, 30)))
-        .unwrap();
+    rt().block_on(pipe.run(wav_chunks(&path, false, 30))).unwrap();
     assert_eq!(*finals.lock().unwrap(), ["open mail"]);
 }
 
 #[test]
 fn cli_parser_accepts_voice_flags() {
     use clap::Parser;
-    let cli =
-        crate::cli::Cli::try_parse_from(["rustfall", "run", "--text", "x", "--provider", "fake:s"])
-            .unwrap();
-    let Some(crate::cli::Cmd::Run(a)) = cli.cmd else {
-        panic!()
-    };
+    let cli = crate::cli::Cli::try_parse_from(["rustfall", "run", "--text", "x", "--provider", "fake:s"]).unwrap();
+    let Some(crate::cli::Cmd::Run(a)) = cli.cmd else { panic!() };
     assert!(!a.live && a.text.as_deref() == Some("x"));
-    let cli = crate::cli::Cli::try_parse_from([
-        "rustfall",
-        "run",
-        "--voice-file",
-        "a.wav",
-        "--stt",
-        "fake:hi",
-    ])
-    .unwrap();
-    let Some(crate::cli::Cmd::Run(a)) = cli.cmd else {
-        panic!()
-    };
-    assert_eq!(
-        (a.voice_file.as_deref(), a.stt.as_deref(), a.voice),
-        (Some("a.wav"), Some("fake:hi"), false)
-    );
+    let cli = crate::cli::Cli::try_parse_from(["rustfall", "run", "--voice-file", "a.wav", "--stt", "fake:hi"]).unwrap();
+    let Some(crate::cli::Cmd::Run(a)) = cli.cmd else { panic!() };
+    assert_eq!((a.voice_file.as_deref(), a.stt.as_deref(), a.voice), (Some("a.wav"), Some("fake:hi"), false));
 }
 
 #[derive(Default)]
@@ -328,18 +252,9 @@ fn voice_source_failure_is_reported_not_hung() {
     let cfg = fake_cfg("fake:hi");
     let decider: Arc<dyn Decider> = Arc::new(FakeDecider::default());
     let res = rt().block_on(async {
-        tokio::time::timeout(
-            Duration::from_secs(2),
-            start_voice(
-                None,
-                &cfg,
-                Some(decider),
-                Arc::new(Sink::default()),
-                quiet(),
-            ),
-        )
-        .await
-        .expect("hung")
+        tokio::time::timeout(Duration::from_secs(2), start_voice(None, &cfg, Some(decider), Arc::new(Sink::default()), quiet()))
+            .await
+            .expect("hung")
     });
     let err = res.expect_err("an error");
     assert!(err.message.contains(MIC_UNAVAILABLE), "{err:?}");
@@ -355,10 +270,7 @@ fn voice_file_delivers_the_first_utterance_and_the_final() {
     let l2 = lines.clone();
     let out: PrintFn = Arc::new(move |s: &str| l2.lock().unwrap().push(s.to_string()));
     let text = rt().block_on(async {
-        let (text, worker) =
-            start_voice(Some(path.to_str().unwrap()), &cfg, None, sink.clone(), out)
-                .await
-                .unwrap();
+        let (text, worker) = start_voice(Some(path.to_str().unwrap()), &cfg, None, sink.clone(), out).await.unwrap();
         while !worker.is_finished() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -369,81 +281,41 @@ fn voice_file_delivers_the_first_utterance_and_the_final() {
     assert!(sink.partial.load(Ordering::SeqCst));
     assert_eq!(*sink.utterances.lock().unwrap(), ["open mail"]);
     let lines = lines.lock().unwrap();
-    assert!(
-        lines[0].starts_with("voice: file ") && lines[0].ends_with(" -> VAD -> fake"),
-        "{lines:?}"
-    );
-    assert_eq!(
-        lines[1..],
-        ["voice intent: 'open mail'", "voice final: 'open mail'"]
-    );
+    assert!(lines[0].starts_with("voice: file ") && lines[0].ends_with(" -> VAD -> fake"), "{lines:?}");
+    assert_eq!(lines[1..], ["voice intent: 'open mail'", "voice final: 'open mail'"]);
 }
 
 #[test]
 fn gemini_stt_mocked() {
     let cfg = Config::with_env(MapEnv::new(&[("GEMINI_API_KEY", "test-key")]).arc());
-    let mock = MockTransport::new(|_| {
-        (
-            200,
-            br#"{"candidates": [{"content": {"parts": [{"text": "open settings"}]}}]}"#.to_vec(),
-        )
-    });
+    let mock =
+        MockTransport::new(|_| (200, br#"{"candidates": [{"content": {"parts": [{"text": "open settings"}]}}]}"#.to_vec()));
     let rec = make_stt_with("gemini:gemini-3.5-flash-lite", &cfg, Some(mock.clone())).unwrap();
     let text = rt().block_on(rec.transcribe(&tone(0.1), RATE)).unwrap();
     assert_eq!(text, "open settings");
     let seen = mock.seen();
-    assert!(
-        seen[0]
-            .url
-            .ends_with("/models/gemini-3.5-flash-lite:generateContent"),
-        "{}",
-        seen[0].url
-    );
+    assert!(seen[0].url.ends_with("/models/gemini-3.5-flash-lite:generateContent"), "{}", seen[0].url);
     assert_eq!(seen[0].header("x-goog-api-key"), Some("test-key"));
-    assert_eq!(
-        seen[0].json()["contents"][0]["parts"][0]["inline_data"]["mime_type"],
-        "audio/wav"
-    );
+    assert_eq!(seen[0].json()["contents"][0]["parts"][0]["inline_data"]["mime_type"], "audio/wav");
 }
 
 #[test]
 fn openai_stt_sends_a_multipart_wav_and_scrubs_errors() {
-    let cfg =
-        Config::with_env(MapEnv::new(&[("OPENAI_API_KEY", "sk-test-0123456789abcdef0123")]).arc());
+    let cfg = Config::with_env(MapEnv::new(&[("OPENAI_API_KEY", "sk-test-0123456789abcdef0123")]).arc());
     let mock = MockTransport::new(|_| (200, br#"{"text": " hello there "}"#.to_vec()));
     let rec = make_stt_with("openai:gpt-4o-mini-transcribe", &cfg, Some(mock.clone())).unwrap();
     assert_eq!(rec.name(), "openai:gpt-4o-mini-transcribe");
-    assert_eq!(
-        rt().block_on(rec.transcribe(&tone(0.1), RATE)).unwrap(),
-        "hello there"
-    );
+    assert_eq!(rt().block_on(rec.transcribe(&tone(0.1), RATE)).unwrap(), "hello there");
     let req = &mock.seen()[0];
     assert!(req.url.ends_with("/audio/transcriptions"));
-    assert!(
-        req.header("content-type")
-            .unwrap()
-            .starts_with("multipart/form-data; boundary=")
-    );
+    assert!(req.header("content-type").unwrap().starts_with("multipart/form-data; boundary="));
     let body = String::from_utf8_lossy(&req.body);
-    assert!(
-        body.contains("name=\"model\"\r\n\r\ngpt-4o-mini-transcribe\r\n")
-            && body.contains("filename=\"audio.wav\"")
-    );
+    assert!(body.contains("name=\"model\"\r\n\r\ngpt-4o-mini-transcribe\r\n") && body.contains("filename=\"audio.wav\""));
     assert!(body.contains("RIFF") && body.contains("WAVEfmt "));
-    let no_key = make_stt_with(
-        "groq:whisper",
-        &Config::with_env(MapEnv::new(&[]).arc()),
-        Some(mock),
-    )
-    .unwrap();
-    let err = rt()
-        .block_on(no_key.transcribe(&tone(0.1), RATE))
-        .unwrap_err();
+    let no_key = make_stt_with("groq:whisper", &Config::with_env(MapEnv::new(&[]).arc()), Some(mock)).unwrap();
+    let err = rt().block_on(no_key.transcribe(&tone(0.1), RATE)).unwrap_err();
     assert_eq!(err.message, "no API key for STT groq:whisper");
-    assert_eq!(
-        make_stt("nope:x", &cfg).err().unwrap().message,
-        "unknown STT 'nope:x'"
-    );
+    assert_eq!(make_stt("nope:x", &cfg).err().unwrap().message, "unknown STT 'nope:x'");
 }
 
 // ---- test_voice_startup.py
@@ -455,13 +327,7 @@ fn voice_startup_propagates_missing_audio_file() {
     let res = rt().block_on(async {
         tokio::time::timeout(
             Duration::from_millis(500),
-            start_voice(
-                Some(missing.to_str().unwrap()),
-                &cfg,
-                None,
-                Arc::new(Sink::default()),
-                quiet(),
-            ),
+            start_voice(Some(missing.to_str().unwrap()), &cfg, None, Arc::new(Sink::default()), quiet()),
         )
         .await
         .expect("hung")
@@ -541,10 +407,7 @@ fn read_wav_rejects_missing_pcm_bytes() {
         let path = tmpdir().join("truncated.wav");
         std::fs::write(&path, b).unwrap();
         let err = read_wav(&path).unwrap_err();
-        assert!(
-            err.message.contains("truncated PCM WAV"),
-            "{channels}: {err:?}"
-        );
+        assert!(err.message.contains("truncated PCM WAV"), "{channels}: {err:?}");
     }
 }
 
@@ -558,10 +421,7 @@ fn read_wav_averages_stereo_with_floor_division() {
     let path = tmpdir().join("st.wav");
     std::fs::write(&path, std::mem::take(&mut wav)).unwrap();
     let (mono, _) = read_wav(&path).unwrap();
-    let got: Vec<i16> = mono
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]))
-        .collect();
+    let got: Vec<i16> = mono.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
     assert_eq!(got, [-1, 100]); // (3 - 4) // 2 == -1, as in Python
 }
 
@@ -662,12 +522,7 @@ fn late_partial_cannot_emit_an_intent_after_final() {
     pipe.partial_every_s = 0.0;
     pipe.on_intent = Some(on_intent);
     pipe.on_final = Some(on_final);
-    let events = rt().block_on(async {
-        tokio::time::timeout(Duration::from_secs(3), pipe.run(chunks))
-            .await
-            .unwrap()
-            .unwrap()
-    });
+    let events = rt().block_on(async { tokio::time::timeout(Duration::from_secs(3), pipe.run(chunks)).await.unwrap().unwrap() });
     assert_eq!(*finals.lock().unwrap(), ["the final verified transcript"]);
     assert_eq!(*intents.lock().unwrap(), ["the final verified transcript"]);
     assert_eq!(kinds(&events), ["final"]);
@@ -685,11 +540,7 @@ fn input_failure_cancels_pending_partial() {
     });
     let mut pipe = VoicePipeline::new(stt.clone(), None);
     pipe.partial_every_s = 0.0;
-    let res = rt().block_on(async {
-        tokio::time::timeout(Duration::from_secs(3), pipe.run(chunks))
-            .await
-            .unwrap()
-    });
+    let res = rt().block_on(async { tokio::time::timeout(Duration::from_secs(3), pipe.run(chunks)).await.unwrap() });
     assert!(res.unwrap_err().message.contains("synthetic input failure"));
     assert!(stt.cancelled.is_set());
 }
@@ -701,11 +552,7 @@ fn running_intent_callback_can_receive_final_before_finishing() {
     let intent_started = Arc::new(Event::default());
     let final_seen = Arc::new(Event::default());
     let intent_done = Arc::new(Event::default());
-    let (is, fs, id) = (
-        intent_started.clone(),
-        final_seen.clone(),
-        intent_done.clone(),
-    );
+    let (is, fs, id) = (intent_started.clone(), final_seen.clone(), intent_done.clone());
     let on_intent: voice::TextCallback = Arc::new(move |_t: String| {
         let (is, fs, id) = (is.clone(), fs.clone(), id.clone());
         Box::pin(async move {
@@ -726,11 +573,6 @@ fn running_intent_callback_can_receive_final_before_finishing() {
     pipe.partial_every_s = 0.0;
     pipe.on_intent = Some(on_intent);
     pipe.on_final = Some(sync_callback(move |_| fs2.set()));
-    rt().block_on(async {
-        tokio::time::timeout(Duration::from_secs(3), pipe.run(chunks))
-            .await
-            .unwrap()
-            .unwrap()
-    });
+    rt().block_on(async { tokio::time::timeout(Duration::from_secs(3), pipe.run(chunks)).await.unwrap().unwrap() });
     assert!(intent_done.is_set());
 }

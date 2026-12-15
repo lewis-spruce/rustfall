@@ -372,7 +372,8 @@ fn trim_zeros(s: &str) -> &str {
 /// Python `str.split()` on whitespace.
 /// Python `str.splitlines()` (no keepends).
 pub fn py_splitlines(s: &str) -> Vec<&str> {
-    let is_break = |c: char| matches!(c, '\n' | '\r' | '\x0b' | '\x0c' | '\x1c' | '\x1d' | '\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}');
+    let is_break =
+        |c: char| matches!(c, '\n' | '\r' | '\x0b' | '\x0c' | '\x1c' | '\x1d' | '\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}');
     let mut out = Vec::new();
     let mut start = 0;
     let mut it = s.char_indices().peekable();

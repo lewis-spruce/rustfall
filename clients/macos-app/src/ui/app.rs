@@ -418,7 +418,8 @@ impl App {
         let attempt = self.attempt;
         let service = self.launch.demo;
         std::thread::spawn(move || {
-            let keys = if service { KeychainStore::new("io.github.lewis-spruce.rustfall.demo") } else { KeychainStore::default() };
+            let keys =
+                if service { KeychainStore::new("io.github.lewis-spruce.rustfall.demo") } else { KeychainStore::default() };
             let outcome = match brain.lock() {
                 Ok(mut b) => b.ensure(&url, &spec, || keys.keys(&accounts)),
                 Err(_) => Outcome::Failed("The brain process is unavailable.".into()),

@@ -441,8 +441,7 @@ impl BrainEvent {
     pub fn parse(text: &str) -> Result<BrainEvent, String> {
         let env: Envelope = serde_json::from_str(text).map_err(|e| format!("bad envelope: {e}"))?;
         fn data<T: serde::de::DeserializeOwned>(env: &Envelope) -> Result<T, String> {
-            serde_json::from_value(env.data.clone())
-                .map_err(|e| format!("bad {} data: {e}", env.kind))
+            serde_json::from_value(env.data.clone()).map_err(|e| format!("bad {} data: {e}", env.kind))
         }
         Ok(match env.kind.as_str() {
             ev::SESSION_CREATED => BrainEvent::SessionCreated(data(&env)?),
@@ -464,13 +463,7 @@ impl BrainEvent {
 }
 
 /// One client envelope as JSON text.
-pub fn encode(
-    kind: &str,
-    session: Option<&str>,
-    ts: f64,
-    id: u64,
-    data: &impl Serialize,
-) -> String {
+pub fn encode(kind: &str, session: Option<&str>, ts: f64, id: u64, data: &impl Serialize) -> String {
     let env = Envelope {
         kind: kind.to_string(),
         id: Some(format!("evt_{id:016x}")),

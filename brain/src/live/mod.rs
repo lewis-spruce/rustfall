@@ -38,11 +38,7 @@ pub fn make_backend(spec: Option<&str>, config: &Config) -> Result<Arc<dyn LiveB
     let Some((_, module)) = LIVE_VENDORS.iter().find(|(v, _)| *v == vendor) else {
         let mut known: Vec<&str> = LIVE_VENDORS.iter().map(|(v, _)| *v).collect();
         known.sort();
-        return Err(Error::value(format!(
-            "unknown live provider {}; known: {}",
-            py_repr(&vendor),
-            known.join(", ")
-        )));
+        return Err(Error::value(format!("unknown live provider {}; known: {}", py_repr(&vendor), known.join(", "))));
     };
     Ok(match *module {
         "gemini" => Arc::new(gemini::create(&model, config)?),

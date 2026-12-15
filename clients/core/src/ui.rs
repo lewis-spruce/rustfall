@@ -35,51 +35,26 @@ impl GuideMark {
     /// is built by the session from the element's rect instead.
     pub fn of(line: &Line, m: &Mapping) -> Result<GuideMark, String> {
         let g = |x: i64, y: i64| m.to_global(x, y);
-        let mark = |kind, point, rect, label| GuideMark {
-            kind,
-            point,
-            rect,
-            label,
-        };
+        let mark = |kind, point, rect, label| GuideMark { kind, point, rect, label };
         Ok(match line {
             Line::PointAt { x, y, label } => {
                 let p = g(*x, *y)?;
-                mark(
-                    GuideKind::Point,
-                    Some(p),
-                    Some([p.0, p.1, 0.0, 0.0]),
-                    Some(label.clone()).filter(|l| !l.is_empty()),
-                )
+                mark(GuideKind::Point, Some(p), Some([p.0, p.1, 0.0, 0.0]), Some(label.clone()).filter(|l| !l.is_empty()))
             }
             Line::Circle { x, y, r } => {
                 let p = g(*x, *y)?;
                 let rad = *r as f64 * m.points_per_pixel();
-                mark(
-                    GuideKind::Circle,
-                    Some(p),
-                    Some([p.0 - rad, p.1 - rad, 2.0 * rad, 2.0 * rad]),
-                    None,
-                )
+                mark(GuideKind::Circle, Some(p), Some([p.0 - rad, p.1 - rad, 2.0 * rad, 2.0 * rad]), None)
             }
             Line::Arrow { x1, y1, x2, y2 } => {
                 let (a, b) = (g(*x1, *y1)?, g(*x2, *y2)?);
-                mark(
-                    GuideKind::Arrow,
-                    Some(b),
-                    Some([a.0, a.1, b.0 - a.0, b.1 - a.1]),
-                    None,
-                )
+                mark(GuideKind::Arrow, Some(b), Some([a.0, a.1, b.0 - a.0, b.1 - a.1]), None)
             }
             Line::Highlight { x, y, w, h } => {
                 // The far corner may lie off the frame: outline what is on it.
                 let (fx, fy) = m.clamp(x + w - 1, y + h - 1);
                 let (a, b) = (g(*x, *y)?, g(fx, fy)?);
-                mark(
-                    GuideKind::Highlight,
-                    None,
-                    Some([a.0, a.1, b.0 - a.0, b.1 - a.1]),
-                    None,
-                )
+                mark(GuideKind::Highlight, None, Some([a.0, a.1, b.0 - a.0, b.1 - a.1]), None)
             }
             Line::ClearInk => mark(GuideKind::Clear, None, None, None),
             _ => return Err("bad_command: not a point or ink line".into()),
@@ -153,27 +128,18 @@ mod tests {
     use super::*;
     use crate::lines::parse;
 
-    const MAP: Mapping = Mapping {
-        region: [100.0, 50.0, 640.0, 400.0],
-        frame: [1280, 800],
-    };
+    const MAP: Mapping = Mapping { region: [100.0, 50.0, 640.0, 400.0], frame: [1280, 800] };
 
     #[test]
     fn marks_are_in_global_points_and_clipped_to_the_frame() {
         let p = GuideMark::of(&parse(r#"point 0 0 "here""#).unwrap(), &MAP).unwrap();
-        assert_eq!(
-            (p.point, p.label.as_deref()),
-            (Some((100.25, 50.25)), Some("here"))
-        );
+        assert_eq!((p.point, p.label.as_deref()), (Some((100.25, 50.25)), Some("here")));
         let c = GuideMark::of(&parse("circle 640 400 20").unwrap(), &MAP).unwrap();
         assert_eq!(c.rect, Some([410.25, 240.25, 20.0, 20.0]));
         // A highlight reaching past the frame outlines the part on it.
         let h = GuideMark::of(&parse("highlight 1270 790 50 50").unwrap(), &MAP).unwrap();
         assert_eq!(h.rect, Some([735.25, 445.25, 4.5, 4.5]));
-        assert!(
-            GuideMark::of(&parse("arrow 0 0 5000 5").unwrap(), &MAP).is_err(),
-            "an arrow head off the frame"
-        );
+        assert!(GuideMark::of(&parse("arrow 0 0 5000 5").unwrap(), &MAP).is_err(), "an arrow head off the frame");
         assert!(GuideMark::of(&parse("click 1 1").unwrap(), &MAP).is_err());
     }
 }

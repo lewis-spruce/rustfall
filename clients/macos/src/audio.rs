@@ -26,10 +26,7 @@ impl PcmChunker {
     /// Panics outside 20-40 ms, like the Swift precondition.
     pub fn new(chunk_ms: u32, sample_rate: u32) -> Self {
         assert!((20..=40).contains(&chunk_ms), "chunks are 20-40 ms");
-        PcmChunker {
-            samples_per_chunk: (sample_rate * chunk_ms / 1000) as usize,
-            pending: Vec::new(),
-        }
+        PcmChunker { samples_per_chunk: (sample_rate * chunk_ms / 1000) as usize, pending: Vec::new() }
     }
 
     pub fn push(&mut self, samples: &[i16]) -> Vec<Vec<u8>> {
@@ -84,11 +81,7 @@ pub struct Resampler {
 
 impl Resampler {
     pub fn new(from_rate: f64) -> Self {
-        Resampler {
-            from_rate,
-            pos: 0.0,
-            last: 0.0,
-        }
+        Resampler { from_rate, pos: 0.0, last: 0.0 }
     }
 
     pub fn convert(&mut self, input: &[f32]) -> Vec<i16> {
@@ -115,9 +108,7 @@ impl Resampler {
 
 /// Little-endian PCM16 to float samples in -1...1 (an odd trailing byte is dropped).
 pub fn pcm16_to_f32(pcm: &[u8]) -> Vec<f32> {
-    pcm.chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
-        .collect()
+    pcm.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect()
 }
 
 #[cfg(target_os = "macos")]
@@ -127,9 +118,7 @@ mod mac {
     use block2::RcBlock;
     use objc2::AllocAnyThread;
     use objc2::rc::Retained;
-    use objc2_avf_audio::{
-        AVAudioEngine, AVAudioFormat, AVAudioPCMBuffer, AVAudioPlayerNode, AVAudioTime,
-    };
+    use objc2_avf_audio::{AVAudioEngine, AVAudioFormat, AVAudioPCMBuffer, AVAudioPlayerNode, AVAudioTime};
 
     use super::*;
 
@@ -152,17 +141,11 @@ mod mac {
     }
 
     impl MicStreamer {
-        pub fn new(
-            on_chunk: impl Fn(Vec<u8>) + Send + Sync + 'static,
-            on_level: impl Fn(f64) + Send + Sync + 'static,
-        ) -> Self {
+        pub fn new(on_chunk: impl Fn(Vec<u8>) + Send + Sync + 'static, on_level: impl Fn(f64) + Send + Sync + 'static) -> Self {
             MicStreamer {
                 // SAFETY: plain constructor.
                 engine: unsafe { AVAudioEngine::new() },
-                state: Arc::new(Mutex::new(State {
-                    resampler: None,
-                    chunker: PcmChunker::default(),
-                })),
+                state: Arc::new(Mutex::new(State { resampler: None, chunker: PcmChunker::default() })),
                 on_chunk: Arc::new(on_chunk),
                 on_level: Arc::new(on_level),
                 running: false,
@@ -178,49 +161,32 @@ mod mac {
             if self.running {
                 return Ok(());
             }
-            let (state, on_chunk, on_level) = (
-                self.state.clone(),
-                self.on_chunk.clone(),
-                self.on_level.clone(),
-            );
+            let (state, on_chunk, on_level) = (self.state.clone(), self.on_chunk.clone(), self.on_level.clone());
             // SAFETY: AVAudioEngine calls on a live engine; the block is copied by the callee.
             unsafe {
                 let input = self.engine.inputNode();
                 let fmt = input.outputFormatForBus(0);
                 let rate = fmt.sampleRate();
-                let block = RcBlock::new(
-                    move |buf: std::ptr::NonNull<AVAudioPCMBuffer>,
-                          _t: std::ptr::NonNull<AVAudioTime>| {
-                        let buf = buf.as_ref();
-                        let n = buf.frameLength() as usize;
-                        let data = buf.floatChannelData();
-                        if data.is_null() || n == 0 {
-                            return;
-                        }
-                        let first = std::slice::from_raw_parts((*data).as_ptr(), n);
-                        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-                        let samples = s
-                            .resampler
-                            .get_or_insert_with(|| Resampler::new(rate))
-                            .convert(first);
-                        if samples.is_empty() {
-                            return;
-                        }
-                        on_level(level(&samples));
-                        for c in s.chunker.push(&samples) {
-                            on_chunk(c);
-                        }
-                    },
-                );
-                input.installTapOnBus_bufferSize_format_block(
-                    0,
-                    1024,
-                    Some(&fmt),
-                    RcBlock::as_ptr(&block),
-                );
-                self.engine
-                    .startAndReturnError()
-                    .map_err(|e| e.localizedDescription().to_string())?;
+                let block = RcBlock::new(move |buf: std::ptr::NonNull<AVAudioPCMBuffer>, _t: std::ptr::NonNull<AVAudioTime>| {
+                    let buf = buf.as_ref();
+                    let n = buf.frameLength() as usize;
+                    let data = buf.floatChannelData();
+                    if data.is_null() || n == 0 {
+                        return;
+                    }
+                    let first = std::slice::from_raw_parts((*data).as_ptr(), n);
+                    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+                    let samples = s.resampler.get_or_insert_with(|| Resampler::new(rate)).convert(first);
+                    if samples.is_empty() {
+                        return;
+                    }
+                    on_level(level(&samples));
+                    for c in s.chunker.push(&samples) {
+                        on_chunk(c);
+                    }
+                });
+                input.installTapOnBus_bufferSize_format_block(0, 1024, Some(&fmt), RcBlock::as_ptr(&block));
+                self.engine.startAndReturnError().map_err(|e| e.localizedDescription().to_string())?;
             }
             self.running = true;
             Ok(())
@@ -236,12 +202,7 @@ mod mac {
                 self.engine.stop();
             }
             self.running = false;
-            let tail = self
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .chunker
-                .flush();
+            let tail = self.state.lock().unwrap_or_else(|e| e.into_inner()).chunker.flush();
             if let Some(t) = tail {
                 (self.on_chunk)(t);
             }
@@ -267,17 +228,9 @@ mod mac {
         pub fn new() -> Option<Self> {
             // SAFETY: plain constructors; a standard float format of one channel.
             unsafe {
-                let format = AVAudioFormat::initStandardFormatWithSampleRate_channels(
-                    AVAudioFormat::alloc(),
-                    SAMPLE_RATE as f64,
-                    1,
-                )?;
-                Some(VoicePlayer {
-                    engine: AVAudioEngine::new(),
-                    node: AVAudioPlayerNode::new(),
-                    format,
-                    started: false,
-                })
+                let format =
+                    AVAudioFormat::initStandardFormatWithSampleRate_channels(AVAudioFormat::alloc(), SAMPLE_RATE as f64, 1)?;
+                Some(VoicePlayer { engine: AVAudioEngine::new(), node: AVAudioPlayerNode::new(), format, started: false })
             }
         }
 
@@ -304,19 +257,12 @@ mod mac {
                 std::ptr::copy_nonoverlapping(samples.as_ptr(), (*data).as_ptr(), samples.len());
                 if !self.started {
                     self.engine.attachNode(&self.node);
-                    self.engine.connect_to_format(
-                        &self.node,
-                        &self.engine.mainMixerNode(),
-                        Some(&self.format),
-                    );
-                    self.engine
-                        .startAndReturnError()
-                        .map_err(|e| e.localizedDescription().to_string())?;
+                    self.engine.connect_to_format(&self.node, &self.engine.mainMixerNode(), Some(&self.format));
+                    self.engine.startAndReturnError().map_err(|e| e.localizedDescription().to_string())?;
                     self.node.play();
                     self.started = true;
                 }
-                self.node
-                    .scheduleBuffer_completionHandler(&buf, std::ptr::null_mut());
+                self.node.scheduleBuffer_completionHandler(&buf, std::ptr::null_mut());
             }
             Ok(())
         }
@@ -401,20 +347,14 @@ mod tests {
     #[test]
     fn resampler_halves_48k_and_keeps_shape() {
         let mut r = Resampler::new(48_000.0);
-        let sine: Vec<f32> = (0..4800)
-            .map(|i| (i as f32 * 2.0 * std::f32::consts::PI * 440.0 / 48_000.0).sin() * 0.5)
-            .collect();
+        let sine: Vec<f32> = (0..4800).map(|i| (i as f32 * 2.0 * std::f32::consts::PI * 440.0 / 48_000.0).sin() * 0.5).collect();
         let mut out = r.convert(&sine[..2400]);
         out.extend(r.convert(&sine[2400..]));
         assert!((2398..=2401).contains(&out.len()), "{}", out.len());
         // Sample k of the output is sample 2k of the input.
         for k in [0usize, 7, 1300, 2300] {
             let want = (sine[2 * k] * 32767.0).round() as i32;
-            assert!(
-                (out[k] as i32 - want).abs() <= 2,
-                "{k}: {} vs {want}",
-                out[k]
-            );
+            assert!((out[k] as i32 - want).abs() <= 2, "{k}: {} vs {want}", out[k]);
         }
         let mut same = Resampler::new(24_000.0);
         assert_eq!(same.convert(&[0.0, 1.0, -1.0, 2.0]), vec![0, 32767, -32767]);

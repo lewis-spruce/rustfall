@@ -202,7 +202,10 @@ impl ActionTiming {
         ActionTiming {
             turn: i("turn"),
             index: i("index"),
-            command: ev.get("command").map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).unwrap_or_default(),
+            command: ev
+                .get("command")
+                .map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))
+                .unwrap_or_default(),
             frame_t: f("frame_t"),
             request_t: f("request_t"),
             headers_t: f("headers_t"),

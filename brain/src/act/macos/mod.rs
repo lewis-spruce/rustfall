@@ -43,9 +43,7 @@ pub fn list_displays() -> Vec<DisplayGeometry> {
             }
         })
         .collect();
-    out.sort_by(|a, b| {
-        (!a.is_main, a.x, a.y).partial_cmp(&(!b.is_main, b.x, b.y)).unwrap_or(std::cmp::Ordering::Equal)
-    });
+    out.sort_by(|a, b| (!a.is_main, a.x, a.y).partial_cmp(&(!b.is_main, b.x, b.y)).unwrap_or(std::cmp::Ordering::Equal));
     out
 }
 

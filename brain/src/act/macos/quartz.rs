@@ -119,7 +119,11 @@ impl InputBackend for QuartzBackend {
                 let (down_t, up_t, drag_t, btn) = mouse_types(&e.button);
                 let etype = match e.kind {
                     "mouse_move" => {
-                        if self.buttons_down.is_empty() { kCGEventMouseMoved } else { drag_t }
+                        if self.buttons_down.is_empty() {
+                            kCGEventMouseMoved
+                        } else {
+                            drag_t
+                        }
                     }
                     "mouse_down" => {
                         if !self.buttons_down.contains(&e.button) {

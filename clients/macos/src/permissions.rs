@@ -48,18 +48,12 @@ impl Permission {
     /// The System Settings pane for it.
     pub fn settings_url(self) -> &'static str {
         match self {
-            Permission::ScreenRecording => {
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
-            }
+            Permission::ScreenRecording => "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
             Permission::Accessibility | Permission::PostEvents => {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
             }
-            Permission::ListenEvents => {
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
-            }
-            Permission::Microphone => {
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
-            }
+            Permission::ListenEvents => "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent",
+            Permission::Microphone => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
         }
     }
 }
@@ -104,10 +98,7 @@ impl PermissionStatus {
         }
     }
     pub fn missing(&self) -> Vec<Permission> {
-        Permission::ALL
-            .into_iter()
-            .filter(|p| !self.granted(*p))
-            .collect()
+        Permission::ALL.into_iter().filter(|p| !self.granted(*p)).collect()
     }
     /// The `doctor` lines: `ok  Screen Recording` / `MISS Accessibility  (...)`.
     pub fn report(&self) -> Vec<String> {
@@ -116,17 +107,11 @@ impl PermissionStatus {
             .map(|p| {
                 let note = match p {
                     Permission::ListenEvents => p.note().to_string(),
-                    Permission::Microphone if self.microphone == MicStatus::NotDetermined => {
-                        "not asked yet".into()
-                    }
+                    Permission::Microphone if self.microphone == MicStatus::NotDetermined => "not asked yet".into(),
                     _ => String::new(),
                 };
                 let mark = if self.granted(p) { "ok  " } else { "MISS" };
-                if note.is_empty() {
-                    format!("{mark} {}", p.title())
-                } else {
-                    format!("{mark} {}  ({note})", p.title())
-                }
+                if note.is_empty() { format!("{mark} {}", p.title()) } else { format!("{mark} {}  ({note})", p.title()) }
             })
             .collect()
     }
@@ -151,17 +136,15 @@ mod mac {
     use objc2_application_services::AXIsProcessTrusted;
     use objc2_av_foundation::{AVCaptureDevice, AVMediaTypeAudio};
     use objc2_core_graphics::{
-        CGPreflightListenEventAccess, CGPreflightPostEventAccess, CGPreflightScreenCaptureAccess,
-        CGRequestListenEventAccess, CGRequestPostEventAccess, CGRequestScreenCaptureAccess,
+        CGPreflightListenEventAccess, CGPreflightPostEventAccess, CGPreflightScreenCaptureAccess, CGRequestListenEventAccess,
+        CGRequestPostEventAccess, CGRequestScreenCaptureAccess,
     };
 
     pub fn microphone() -> MicStatus {
         // SAFETY: AVMediaTypeAudio is a framework constant; the call only reads the status.
         unsafe {
             match AVMediaTypeAudio {
-                Some(t) => {
-                    MicStatus::from_raw(AVCaptureDevice::authorizationStatusForMediaType(t).0)
-                }
+                Some(t) => MicStatus::from_raw(AVCaptureDevice::authorizationStatusForMediaType(t).0),
                 None => MicStatus::NotDetermined,
             }
         }
@@ -232,12 +215,7 @@ mod tests {
         };
         assert_eq!(
             s.missing(),
-            [
-                Permission::Accessibility,
-                Permission::PostEvents,
-                Permission::ListenEvents,
-                Permission::Microphone
-            ]
+            [Permission::Accessibility, Permission::PostEvents, Permission::ListenEvents, Permission::Microphone]
         );
         let r = s.report();
         assert_eq!(r[0], "ok   Screen Recording");

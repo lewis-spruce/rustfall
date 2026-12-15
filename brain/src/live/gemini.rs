@@ -15,16 +15,13 @@ use serde_json::{Map, Value, json};
 use super::base::{EventStream, LiveBackend, LiveEvent, Usage};
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::providers::gemini_live::{
-    DEFAULT_BASE_URL, GeminiLiveSession, LiveSessionConfig, SessionOpts,
-};
+use crate::providers::gemini_live::{DEFAULT_BASE_URL, GeminiLiveSession, LiveSessionConfig, SessionOpts};
 use crate::providers::http::value_str;
 use crate::providers::ws::WsConnector;
 use crate::types::{Frame, ToolSpec};
 
 fn int(v: Option<&Value>) -> i64 {
-    v.and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
-        .unwrap_or(0)
+    v.and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))).unwrap_or(0)
 }
 
 fn nonempty_array(v: Option<&Value>) -> Option<&Vec<Value>> {
@@ -108,28 +105,13 @@ impl Default for GeminiLiveOpts {
 }
 
 impl GeminiLiveBackend {
-    pub fn new(
-        model: &str,
-        api_key: Option<String>,
-        base_url: &str,
-        o: GeminiLiveOpts,
-    ) -> Result<Self> {
-        let key = api_key
-            .filter(|k| !k.is_empty())
-            .ok_or_else(|| Error::provider("no Gemini API key (set GEMINI_API_KEY)"))?;
-        let model = if model.is_empty() {
-            "gemini-4-live"
-        } else {
-            model
-        };
+    pub fn new(model: &str, api_key: Option<String>, base_url: &str, o: GeminiLiveOpts) -> Result<Self> {
+        let key = api_key.filter(|k| !k.is_empty()).ok_or_else(|| Error::provider("no Gemini API key (set GEMINI_API_KEY)"))?;
+        let model = if model.is_empty() { "gemini-4-live" } else { model };
         Ok(GeminiLiveBackend {
             model: model.strip_prefix("models/").unwrap_or(model).to_string(),
             key,
-            base_url: if base_url.is_empty() {
-                DEFAULT_BASE_URL.into()
-            } else {
-                base_url.into()
-            },
+            base_url: if base_url.is_empty() { DEFAULT_BASE_URL.into() } else { base_url.into() },
             config: LiveSessionConfig {
                 input_audio_transcription: true,
                 silence_duration_ms: o.silence_ms,
@@ -147,11 +129,7 @@ impl GeminiLiveBackend {
     }
 
     fn session(&self) -> Result<Arc<GeminiLiveSession>> {
-        self.session
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or_else(|| Error::provider("Gemini Live WebSocket is not connected"))
+        self.session.lock().unwrap().clone().ok_or_else(|| Error::provider("Gemini Live WebSocket is not connected"))
     }
 }
 
@@ -169,98 +147,51 @@ pub fn events_from(msg: &Map<String, Value>) -> Vec<LiveEvent> {
         return out;
     }
     if let Some(Value::Object(call)) = msg.get("toolCall") {
-        for fc in call
-            .get("functionCalls")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-        {
+        for fc in call.get("functionCalls").and_then(Value::as_array).cloned().unwrap_or_default() {
             let id = fc.get("id").map(value_str).unwrap_or_default();
-            let name = fc
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let args = fc
-                .get("args")
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default();
+            let name = fc.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+            let args = fc.get("args").and_then(Value::as_object).cloned().unwrap_or_default();
             out.push(LiveEvent::tool_call(id, name, args));
         }
     }
     if let Some(Value::Object(va)) = msg.get("voiceActivity") {
-        out.push(LiveEvent::activity(
-            va.get("type").and_then(Value::as_str) == Some("ACTIVITY_START"),
-        ));
+        out.push(LiveEvent::activity(va.get("type").and_then(Value::as_str) == Some("ACTIVITY_START")));
     }
     if let Some(Value::Object(sc)) = msg.get("serverContent") {
         if let Some(Value::Object(tx)) = sc.get("inputTranscription") {
-            if let Some(t) = tx
-                .get("text")
-                .and_then(Value::as_str)
-                .filter(|t| !t.is_empty())
-            {
+            if let Some(t) = tx.get("text").and_then(Value::as_str).filter(|t| !t.is_empty()) {
                 let mut e = LiveEvent::text("transcript_in", t);
                 e.is_final = tx.get("finished").and_then(Value::as_bool).unwrap_or(false);
                 out.push(e);
             }
         }
-        if sc
-            .get("interrupted")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
+        if sc.get("interrupted").and_then(Value::as_bool).unwrap_or(false) {
             out.push(LiveEvent::new("interrupted"));
         }
         if let Some(Value::Object(turn)) = sc.get("modelTurn") {
-            for part in turn
-                .get("parts")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-            {
+            for part in turn.get("parts").and_then(Value::as_array).cloned().unwrap_or_default() {
                 let Value::Object(part) = part else { continue };
-                if part
-                    .get("thought")
-                    .is_some_and(|t| t.as_bool().unwrap_or(!t.is_null()))
-                {
+                if part.get("thought").is_some_and(|t| t.as_bool().unwrap_or(!t.is_null())) {
                     continue;
                 }
-                if let Some(data) = part
-                    .get("inlineData")
-                    .and_then(|i| i.get("data"))
-                    .and_then(Value::as_str)
-                    .filter(|d| !d.is_empty())
+                if let Some(data) =
+                    part.get("inlineData").and_then(|i| i.get("data")).and_then(Value::as_str).filter(|d| !d.is_empty())
                 {
                     let mut e = LiveEvent::new("audio_out");
-                    e.audio = base64::engine::general_purpose::STANDARD
-                        .decode(data)
-                        .unwrap_or_default();
+                    e.audio = base64::engine::general_purpose::STANDARD.decode(data).unwrap_or_default();
                     out.push(e);
                 }
-                if let Some(t) = part
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .filter(|t| !t.is_empty())
-                {
+                if let Some(t) = part.get("text").and_then(Value::as_str).filter(|t| !t.is_empty()) {
                     out.push(LiveEvent::text("transcript_out", t));
                 }
             }
         }
-        if let Some(t) = sc
-            .get("outputTranscription")
-            .and_then(|o| o.get("text"))
-            .and_then(Value::as_str)
-            .filter(|t| !t.is_empty())
+        if let Some(t) =
+            sc.get("outputTranscription").and_then(|o| o.get("text")).and_then(Value::as_str).filter(|t| !t.is_empty())
         {
             out.push(LiveEvent::text("transcript_out", t));
         }
-        if sc
-            .get("turnComplete")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
+        if sc.get("turnComplete").and_then(Value::as_bool).unwrap_or(false) {
             out.push(LiveEvent::new("turn_complete"));
         }
     }
@@ -297,9 +228,7 @@ impl LiveBackend for GeminiLiveBackend {
         self.frames.load(Ordering::SeqCst)
     }
     fn reconnects(&self) -> u64 {
-        self.session()
-            .map(|s| s.state.lock().unwrap().reconnect_count)
-            .unwrap_or(0)
+        self.session().map(|s| s.state.lock().unwrap().reconnect_count).unwrap_or(0)
     }
     fn connect<'a>(&'a self, system: &'a str, tools: &'a [ToolSpec]) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
@@ -329,18 +258,9 @@ impl LiveBackend for GeminiLiveBackend {
     fn send_text<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move { self.session()?.send_text(text).await })
     }
-    fn send_tool_result<'a>(
-        &'a self,
-        call_id: &'a str,
-        name: &'a str,
-        result: Value,
-    ) -> BoxFuture<'a, Result<()>> {
+    fn send_tool_result<'a>(&'a self, call_id: &'a str, name: &'a str, result: Value) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            self.session()?
-                .send_tool_response(vec![
-                    json!({"id": call_id, "name": name, "response": result}),
-                ])
-                .await
+            self.session()?.send_tool_response(vec![json!({"id": call_id, "name": name, "response": result})]).await
         })
     }
     fn events(&self) -> EventStream<'_> {
@@ -381,10 +301,5 @@ impl LiveBackend for GeminiLiveBackend {
 }
 
 pub fn create(model: &str, config: &Config) -> Result<GeminiLiveBackend> {
-    GeminiLiveBackend::new(
-        model,
-        config.api_key("gemini"),
-        &config.base_url("gemini")?,
-        GeminiLiveOpts::default(),
-    )
+    GeminiLiveBackend::new(model, config.api_key("gemini"), &config.base_url("gemini")?, GeminiLiveOpts::default())
 }

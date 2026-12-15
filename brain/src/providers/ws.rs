@@ -47,12 +47,7 @@ pub struct WsPair {
 
 pub trait WsConnector: Send + Sync {
     /// Open `url` with extra request headers. `max_size` caps one message.
-    fn connect(
-        &self,
-        url: &str,
-        headers: &[(String, String)],
-        max_size: Option<usize>,
-    ) -> BoxFuture<'static, Result<WsPair>>;
+    fn connect(&self, url: &str, headers: &[(String, String)], max_size: Option<usize>) -> BoxFuture<'static, Result<WsPair>>;
 }
 
 /// The real connector: tokio-tungstenite, rustls with the system roots.
@@ -86,18 +81,15 @@ impl WsReceiver for RxHalf {
                     None => return Ok(WsRecv::Closed(None)),
                     Some(Ok(Message::Text(t))) => return Ok(WsRecv::Text(t.to_string())),
                     Some(Ok(Message::Binary(b))) => {
-                        let s = String::from_utf8(b.to_vec()).map_err(|_| {
-                            Error::provider("WebSocket sent a binary frame that is not UTF-8")
-                        })?;
+                        let s = String::from_utf8(b.to_vec())
+                            .map_err(|_| Error::provider("WebSocket sent a binary frame that is not UTF-8"))?;
                         return Ok(WsRecv::Text(s));
                     }
                     Some(Ok(Message::Close(frame))) => {
                         return Ok(WsRecv::Closed(frame.map(|f| u16::from(f.code))));
                     }
                     Some(Ok(_)) => continue, // ping / pong / raw frames
-                    Some(Err(
-                        tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed,
-                    )) => {
+                    Some(Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed)) => {
                         return Ok(WsRecv::Closed(None));
                     }
                     Some(Err(e)) => return Err(ws_error(e)),
@@ -108,32 +100,20 @@ impl WsReceiver for RxHalf {
 }
 
 impl WsConnector for TungsteniteConnector {
-    fn connect(
-        &self,
-        url: &str,
-        headers: &[(String, String)],
-        max_size: Option<usize>,
-    ) -> BoxFuture<'static, Result<WsPair>> {
+    fn connect(&self, url: &str, headers: &[(String, String)], max_size: Option<usize>) -> BoxFuture<'static, Result<WsPair>> {
         let url = url.to_string();
         let headers = headers.to_vec();
         Box::pin(async move {
             let mut req = url.as_str().into_client_request().map_err(ws_error)?;
             for (k, v) in &headers {
-                let name = HeaderName::from_bytes(k.as_bytes())
-                    .map_err(|_| Error::provider(format!("bad header name {k}")))?;
-                let value = HeaderValue::from_str(v)
-                    .map_err(|_| Error::provider(format!("bad value for header {k}")))?;
+                let name = HeaderName::from_bytes(k.as_bytes()).map_err(|_| Error::provider(format!("bad header name {k}")))?;
+                let value = HeaderValue::from_str(v).map_err(|_| Error::provider(format!("bad value for header {k}")))?;
                 req.headers_mut().insert(name, value);
             }
             let cfg = WebSocketConfig::default().max_message_size(max_size);
-            let (socket, _) = tokio_tungstenite::connect_async_with_config(req, Some(cfg), true)
-                .await
-                .map_err(ws_error)?;
+            let (socket, _) = tokio_tungstenite::connect_async_with_config(req, Some(cfg), true).await.map_err(ws_error)?;
             let (tx, rx) = socket.split();
-            Ok(WsPair {
-                tx: Box::new(TxHalf(tx)),
-                rx: Box::new(RxHalf(rx)),
-            })
+            Ok(WsPair { tx: Box::new(TxHalf(tx)), rx: Box::new(RxHalf(rx)) })
         })
     }
 }
@@ -191,27 +171,18 @@ pub struct MockWs {
 
 impl MockWs {
     pub fn new(scripts: Vec<Vec<MockRecv>>) -> Arc<Self> {
-        Arc::new(MockWs {
-            scripts: Mutex::new(scripts.into()),
-            conns: Arc::new(Mutex::new(Vec::new())),
-        })
+        Arc::new(MockWs { scripts: Mutex::new(scripts.into()), conns: Arc::new(Mutex::new(Vec::new())) })
     }
     pub fn conns(&self) -> Vec<MockConn> {
         self.conns.lock().unwrap().clone()
     }
     /// Sent messages of connection `i`, parsed as JSON.
     pub fn sent_json(&self, i: usize) -> Vec<serde_json::Value> {
-        self.conns()[i]
-            .sent
-            .iter()
-            .map(|s| serde_json::from_str(s).unwrap_or(serde_json::Value::Null))
-            .collect()
+        self.conns()[i].sent.iter().map(|s| serde_json::from_str(s).unwrap_or(serde_json::Value::Null)).collect()
     }
     /// Sent messages of every connection, in order.
     pub fn all_sent_json(&self) -> Vec<serde_json::Value> {
-        (0..self.conns().len())
-            .flat_map(|i| self.sent_json(i))
-            .collect()
+        (0..self.conns().len()).flat_map(|i| self.sent_json(i)).collect()
     }
 }
 
@@ -249,9 +220,7 @@ impl WsReceiver for MockRx {
             match next {
                 None => Ok(WsRecv::Closed(Some(1000))),
                 Some(MockRecv::Text(t)) => Ok(WsRecv::Text(t)),
-                Some(MockRecv::Binary(b)) => {
-                    Ok(WsRecv::Text(String::from_utf8_lossy(&b).into_owned()))
-                }
+                Some(MockRecv::Binary(b)) => Ok(WsRecv::Text(String::from_utf8_lossy(&b).into_owned())),
                 Some(MockRecv::Closed(c)) => Ok(WsRecv::Closed(Some(c))),
                 Some(MockRecv::Hang) => std::future::pending().await,
             }
@@ -260,32 +229,15 @@ impl WsReceiver for MockRx {
 }
 
 impl WsConnector for MockWs {
-    fn connect(
-        &self,
-        url: &str,
-        headers: &[(String, String)],
-        _max_size: Option<usize>,
-    ) -> BoxFuture<'static, Result<WsPair>> {
+    fn connect(&self, url: &str, headers: &[(String, String)], _max_size: Option<usize>) -> BoxFuture<'static, Result<WsPair>> {
         let script = self.scripts.lock().unwrap().pop_front();
         let mut conns = self.conns.lock().unwrap();
-        conns.push(MockConn {
-            url: url.into(),
-            headers: headers.to_vec(),
-            ..Default::default()
-        });
+        conns.push(MockConn { url: url.into(), headers: headers.to_vec(), ..Default::default() });
         let idx = conns.len() - 1;
-        let tx = MockTx {
-            conns: self.conns.clone(),
-            idx,
-        };
+        let tx = MockTx { conns: self.conns.clone(), idx };
         let result = match script {
-            Some(s) => Ok(WsPair {
-                tx: Box::new(tx),
-                rx: Box::new(MockRx { script: s.into() }),
-            }),
-            None => Err(Error::provider(
-                "connection refused (no scripted connection left)",
-            )),
+            Some(s) => Ok(WsPair { tx: Box::new(tx), rx: Box::new(MockRx { script: s.into() }) }),
+            None => Err(Error::provider("connection refused (no scripted connection left)")),
         };
         Box::pin(async move { result })
     }

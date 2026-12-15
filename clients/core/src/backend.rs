@@ -87,12 +87,7 @@ pub trait Accessibility {
     /// The bound target's accessibility tree, rects in pixels of the frame
     /// that shows `region` at `frame` size, each node with its handle. Reads
     /// only that process. Windows: UI Automation. Linux: AT-SPI.
-    fn tree(
-        &mut self,
-        target: TargetBinding,
-        region: [f64; 4],
-        frame: [u32; 2],
-    ) -> Result<Vec<AxNode>, String>;
+    fn tree(&mut self, target: TargetBinding, region: [f64; 4], frame: [u32; 2]) -> Result<Vec<AxNode>, String>;
     /// Act on the element behind `handle` (listed as `element`) without the
     /// pointer: invoke, focus, set value. The backend refuses an element of
     /// another process (`off_target_element`) and one that changed since it
@@ -161,24 +156,14 @@ pub trait Opener {
     /// `target`, only that app may be opened and no folder: Err
     /// `off_target_app`, checked before anything opens. Err `open_not_found`
     /// when nothing matches. The result names the kind, never another app.
-    fn open(
-        &mut self,
-        name: &str,
-        target: Option<TargetBinding>,
-        how: OpenHow,
-    ) -> Result<OpenKind, String>;
+    fn open(&mut self, name: &str, target: Option<TargetBinding>, how: OpenHow) -> Result<OpenKind, String>;
 }
 
 /// A client that cannot open apps or folders.
 pub struct NoOpener;
 
 impl Opener for NoOpener {
-    fn open(
-        &mut self,
-        _name: &str,
-        _target: Option<TargetBinding>,
-        _how: OpenHow,
-    ) -> Result<OpenKind, String> {
+    fn open(&mut self, _name: &str, _target: Option<TargetBinding>, _how: OpenHow) -> Result<OpenKind, String> {
         Err("open_not_found".into())
     }
 }

@@ -32,11 +32,7 @@ impl Default for KillSwitch {
 
 impl KillSwitch {
     pub fn new() -> Self {
-        KillSwitch {
-            window_s: 1.0,
-            last_escape: None,
-            reason: None,
-        }
+        KillSwitch { window_s: 1.0, last_escape: None, reason: None }
     }
     pub fn stopped(&self) -> bool {
         self.reason.is_some()
@@ -103,10 +99,7 @@ pub struct InputArbiter {
 
 impl InputArbiter {
     pub fn new() -> Self {
-        InputArbiter {
-            kill: KillSwitch::new(),
-            moves: Vec::new(),
-        }
+        InputArbiter { kill: KillSwitch::new(), moves: Vec::new() }
     }
     pub fn observe(&mut self, e: UserEvent, agent_busy: bool) -> Decision {
         if e.tag == EVENT_TAG {
@@ -116,27 +109,17 @@ impl InputArbiter {
             if self.kill.on_escape(e.t) {
                 return Decision::KillAll;
             }
-            return if agent_busy {
-                Decision::Interrupt
-            } else {
-                Decision::Ignore
-            };
+            return if agent_busy { Decision::Interrupt } else { Decision::Ignore };
         }
         if !agent_busy {
             return Decision::Ignore;
         }
         match e.kind {
-            UserEventKind::KeyDown { .. } | UserEventKind::MouseDown | UserEventKind::Scroll => {
-                Decision::Interrupt
-            }
+            UserEventKind::KeyDown { .. } | UserEventKind::MouseDown | UserEventKind::Scroll => Decision::Interrupt,
             UserEventKind::MouseMove => {
                 self.moves.retain(|t| e.t - t <= 0.25);
                 self.moves.push(e.t);
-                if self.moves.len() >= 3 {
-                    Decision::Interrupt
-                } else {
-                    Decision::Ignore
-                }
+                if self.moves.len() >= 3 { Decision::Interrupt } else { Decision::Ignore }
             }
             UserEventKind::KeyUp | UserEventKind::MouseUp => Decision::Ignore,
         }
@@ -257,10 +240,7 @@ impl Safety {
     pub fn begin(&self) -> Cancel {
         let mut s = self.lock();
         s.epoch += 1;
-        Cancel {
-            safety: self.clone(),
-            epoch: s.epoch,
-        }
+        Cancel { safety: self.clone(), epoch: s.epoch }
     }
 }
 
@@ -285,11 +265,7 @@ impl Cancel {
 
     /// Err([`INTERRUPTED`]) once cancelled.
     pub fn check(&self) -> Result<(), String> {
-        if self.is_cancelled() {
-            Err(INTERRUPTED.into())
-        } else {
-            Ok(())
-        }
+        if self.is_cancelled() { Err(INTERRUPTED.into()) } else { Ok(()) }
     }
 
     /// Sleep `d`, waking at once when cancelled (then Err).
@@ -304,33 +280,18 @@ impl Cancel {
             if now >= deadline {
                 return Ok(());
             }
-            s = self
-                .safety
-                .0
-                .changed
-                .wait_timeout(s, deadline - now)
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
+            s = self.safety.0.changed.wait_timeout(s, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
 }
 
 /// May a command with `cmd_mode` run in a session in `session_mode`?
 /// Err is the `bad_command` reason sent back.
-pub fn check_mode(
-    session_mode: Mode,
-    cmd_mode: Option<Mode>,
-    drive_consent: bool,
-    bound: bool,
-) -> Result<(), String> {
+pub fn check_mode(session_mode: Mode, cmd_mode: Option<Mode>, drive_consent: bool, bound: bool) -> Result<(), String> {
     if let Some(m) = cmd_mode
         && m != session_mode
     {
-        return Err(format!(
-            "bad_command: mode {} in a {} session",
-            m.as_str(),
-            session_mode.as_str()
-        ));
+        return Err(format!("bad_command: mode {} in a {} session", m.as_str(), session_mode.as_str()));
     }
     match session_mode {
         Mode::DryRun | Mode::Guide => Ok(()),
@@ -346,11 +307,7 @@ mod tests {
     use super::*;
 
     fn key(escape: bool, t: f64) -> UserEvent {
-        UserEvent {
-            kind: UserEventKind::KeyDown { escape },
-            tag: 0,
-            t,
-        }
+        UserEvent { kind: UserEventKind::KeyDown { escape }, tag: 0, t }
     }
 
     #[test]
@@ -365,29 +322,11 @@ mod tests {
     #[test]
     fn agent_input_is_ignored_and_user_input_interrupts() {
         let mut a = InputArbiter::new();
-        let ours = UserEvent {
-            kind: UserEventKind::MouseDown,
-            tag: EVENT_TAG,
-            t: 0.0,
-        };
+        let ours = UserEvent { kind: UserEventKind::MouseDown, tag: EVENT_TAG, t: 0.0 };
         assert_eq!(a.observe(ours, true), Decision::Ignore);
-        assert_eq!(
-            a.observe(
-                UserEvent {
-                    kind: UserEventKind::MouseDown,
-                    tag: 0,
-                    t: 0.1
-                },
-                true
-            ),
-            Decision::Interrupt
-        );
+        assert_eq!(a.observe(UserEvent { kind: UserEventKind::MouseDown, tag: 0, t: 0.1 }, true), Decision::Interrupt);
         assert_eq!(a.observe(key(false, 0.2), false), Decision::Ignore);
-        let mv = |t| UserEvent {
-            kind: UserEventKind::MouseMove,
-            tag: 0,
-            t,
-        };
+        let mv = |t| UserEvent { kind: UserEventKind::MouseMove, tag: 0, t };
         assert_eq!(a.observe(mv(1.0), true), Decision::Ignore);
         assert_eq!(a.observe(mv(1.1), true), Decision::Ignore);
         assert_eq!(a.observe(mv(1.2), true), Decision::Interrupt);
@@ -397,10 +336,7 @@ mod tests {
     fn modes_gate_commands() {
         assert!(check_mode(Mode::DryRun, Some(Mode::DryRun), false, false).is_ok());
         assert!(check_mode(Mode::DryRun, Some(Mode::Drive), true, true).is_err());
-        assert_eq!(
-            check_mode(Mode::Background, None, false, false),
-            Err("no_target_app".into())
-        );
+        assert_eq!(check_mode(Mode::Background, None, false, false), Err("no_target_app".into()));
         assert!(check_mode(Mode::Drive, None, false, true).is_err());
         assert!(check_mode(Mode::Drive, None, true, false).is_ok());
         assert!(check_mode(Mode::Guide, Some(Mode::Guide), false, false).is_ok());
@@ -410,31 +346,13 @@ mod tests {
     fn a_pause_cancels_the_running_batch_only_and_a_stop_latches() {
         let s = Safety::new(true);
         let first = s.begin();
-        assert_eq!(
-            s.observe(UserEvent {
-                kind: UserEventKind::MouseDown,
-                tag: 0,
-                t: 0.0
-            }),
-            Decision::Ignore,
-            "idle"
-        );
+        assert_eq!(s.observe(UserEvent { kind: UserEventKind::MouseDown, tag: 0, t: 0.0 }), Decision::Ignore, "idle");
         s.set_busy(true);
-        assert_eq!(
-            s.observe(UserEvent {
-                kind: UserEventKind::MouseDown,
-                tag: 0,
-                t: 0.1
-            }),
-            Decision::Interrupt
-        );
+        assert_eq!(s.observe(UserEvent { kind: UserEventKind::MouseDown, tag: 0, t: 0.1 }), Decision::Interrupt);
         assert!(first.is_cancelled());
         assert_eq!(s.take_pending(), Some(NackScope::UserInput));
         let next = s.begin();
-        assert!(
-            !next.is_cancelled(),
-            "a late pause never cancels the next batch"
-        );
+        assert!(!next.is_cancelled(), "a late pause never cancels the next batch");
         // A sleeping command wakes as soon as another thread stops the session.
         let t = std::thread::spawn({
             let s = s.clone();
@@ -452,19 +370,8 @@ mod tests {
         // Background: user input never pauses; Esc twice still stops.
         let bg = Safety::new(false);
         bg.set_busy(true);
-        let esc = |t| UserEvent {
-            kind: UserEventKind::KeyDown { escape: true },
-            tag: 0,
-            t,
-        };
-        assert_eq!(
-            bg.observe(UserEvent {
-                kind: UserEventKind::MouseDown,
-                tag: 0,
-                t: 0.0
-            }),
-            Decision::Ignore
-        );
+        let esc = |t| UserEvent { kind: UserEventKind::KeyDown { escape: true }, tag: 0, t };
+        assert_eq!(bg.observe(UserEvent { kind: UserEventKind::MouseDown, tag: 0, t: 0.0 }), Decision::Ignore);
         assert_eq!(bg.observe(esc(1.0)), Decision::Ignore);
         assert!(bg.take_escape());
         assert_eq!(bg.observe(esc(1.2)), Decision::KillAll);

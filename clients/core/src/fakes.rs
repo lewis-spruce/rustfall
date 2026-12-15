@@ -10,8 +10,7 @@ use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 use crate::backend::{
-    Accessibility, AxAction, Backends, Capture, Change, ElementHandle, Frame, Input, OpenHow,
-    OpenKind, Opener,
+    Accessibility, AxAction, Backends, Capture, Change, ElementHandle, Frame, Input, OpenHow, OpenKind, Opener,
 };
 use crate::lines::Button;
 use crate::plan::PlannedEvent;
@@ -36,13 +35,7 @@ pub struct FakeCapture {
 impl FakeCapture {
     pub fn new() -> Self {
         FakeCapture {
-            display: DisplayInfo {
-                id: 1,
-                width_pt: 1280.0,
-                height_pt: 800.0,
-                scale: 1.0,
-                origin: [0.0, 0.0],
-            },
+            display: DisplayInfo { id: 1, width_pt: 1280.0, height_pt: 800.0, scale: 1.0, origin: [0.0, 0.0] },
             windows: Vec::new(),
             owner: None,
             grabs: Rc::new(RefCell::new(0)),
@@ -76,19 +69,9 @@ impl Capture for FakeCapture {
         *self.grabs.borrow_mut() += 1;
         // The fixture stands in for whatever the plan allows; Private-mode
         // frames report the owner the test set.
-        let owner = if plan.keep.is_some() {
-            self.owner
-        } else {
-            None
-        };
+        let owner = if plan.keep.is_some() { self.owner } else { None };
         let change = *self.change.borrow();
-        Ok(Frame {
-            jpeg: FIXTURE_JPEG.to_vec(),
-            width: FIXTURE_SIZE[0],
-            height: FIXTURE_SIZE[1],
-            owner,
-            change,
-        })
+        Ok(Frame { jpeg: FIXTURE_JPEG.to_vec(), width: FIXTURE_SIZE[0], height: FIXTURE_SIZE[1], owner, change })
     }
 }
 
@@ -107,22 +90,14 @@ pub struct FakeAccessibility {
 fn with_handles(n: &AxNode) -> AxNode {
     let name = n.title.clone().or(n.label.clone()).unwrap_or_default();
     AxNode {
-        handle: n
-            .handle
-            .clone()
-            .or_else(|| Some(ElementHandle::new(FakeElement(name)))),
+        handle: n.handle.clone().or_else(|| Some(ElementHandle::new(FakeElement(name)))),
         children: n.children.iter().map(with_handles).collect(),
         ..n.clone()
     }
 }
 
 impl Accessibility for FakeAccessibility {
-    fn tree(
-        &mut self,
-        target: TargetBinding,
-        _region: [f64; 4],
-        _frame: [u32; 2],
-    ) -> Result<Vec<AxNode>, String> {
+    fn tree(&mut self, target: TargetBinding, _region: [f64; 4], _frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
         self.reads.borrow_mut().push(target);
         Ok(self.tree.borrow().iter().map(with_handles).collect())
     }
@@ -182,10 +157,7 @@ impl Input for FakeInput {
         target: Option<TargetBinding>,
         cancel: &Cancel,
     ) -> Result<&'static str, String> {
-        assert!(
-            matches!(mode, Mode::Background | Mode::Drive),
-            "dry-run and guide must never reach an input backend"
-        );
+        assert!(matches!(mode, Mode::Background | Mode::Drive), "dry-run and guide must never reach an input backend");
         self.last_mode = Some(mode);
         for e in events {
             cancel.check()?;
@@ -202,21 +174,13 @@ impl Input for FakeInput {
                 _ => {}
             }
             drop(held);
-            let due = self
-                .block
-                .borrow()
-                .as_ref()
-                .is_some_and(|b| self.posted.borrow().len() == b.after);
+            let due = self.block.borrow().as_ref().is_some_and(|b| self.posted.borrow().len() == b.after);
             if due && let Some(b) = self.block.borrow_mut().take() {
                 let _ = b.inside.send(());
                 cancel.sleep(Duration::from_secs(5))?;
             }
         }
-        Ok(if mode == Mode::Background && target.is_some() {
-            "pid-events"
-        } else {
-            "hid-events"
-        })
+        Ok(if mode == Mode::Background && target.is_some() { "pid-events" } else { "hid-events" })
     }
     fn held(&self) -> Vec<String> {
         self.held.borrow().clone()
@@ -228,9 +192,7 @@ impl Input for FakeInput {
         }
         let mode = self.last_mode.unwrap_or(Mode::Background);
         let ups = crate::plan::release_all(&names);
-        self.posted
-            .borrow_mut()
-            .extend(ups.into_iter().map(|e| (mode, e)));
+        self.posted.borrow_mut().extend(ups.into_iter().map(|e| (mode, e)));
         self.released.borrow_mut().push(names.clone());
         names
     }
@@ -255,12 +217,7 @@ pub struct FakeOpener {
 }
 
 impl Opener for FakeOpener {
-    fn open(
-        &mut self,
-        name: &str,
-        target: Option<TargetBinding>,
-        how: OpenHow,
-    ) -> Result<OpenKind, String> {
+    fn open(&mut self, name: &str, target: Option<TargetBinding>, how: OpenHow) -> Result<OpenKind, String> {
         let low = name.trim().to_lowercase();
         let kind = match low.as_str() {
             "safari" | "fixtureapp" => OpenKind::App,
@@ -299,11 +256,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
     let probe = FakeProbe::default();
     if let Some(t) = target {
         capture.owner = Some(t);
-        capture.windows.push(WindowInfo {
-            owner: t,
-            rect: [100.0, 100.0, 800.0, 500.0],
-            on_screen: true,
-        });
+        capture.windows.push(WindowInfo { owner: t, rect: [100.0, 100.0, 800.0, 500.0], on_screen: true });
         probe.alive.borrow_mut().insert(t.pid, t.start_time);
     }
     let ax = FakeAccessibility::default();

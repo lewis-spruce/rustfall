@@ -22,19 +22,13 @@ impl Mapping {
         }
         let sx = self.region[2] / w as f64;
         let sy = self.region[3] / h as f64;
-        Ok((
-            self.region[0] + (px as f64 + 0.5) * sx,
-            self.region[1] + (py as f64 + 0.5) * sy,
-        ))
+        Ok((self.region[0] + (px as f64 + 0.5) * sx, self.region[1] + (py as f64 + 0.5) * sy))
     }
 
     /// The nearest pixel of the frame to `(px, py)`.
     pub fn clamp(&self, px: i64, py: i64) -> (i64, i64) {
         let [w, h] = self.frame;
-        (
-            px.clamp(0, (w as i64 - 1).max(0)),
-            py.clamp(0, (h as i64 - 1).max(0)),
-        )
+        (px.clamp(0, (w as i64 - 1).max(0)), py.clamp(0, (h as i64 - 1).max(0)))
     }
 
     /// Global points per frame pixel, horizontally.
@@ -93,11 +87,7 @@ pub fn held_button(held: &[String]) -> Option<Button> {
 /// in reverse press order.
 pub fn release_all(held: &[String]) -> Vec<PlannedEvent> {
     let button = held_button(held).map(|button| PlannedEvent::MouseUp { button });
-    let keys = held
-        .iter()
-        .rev()
-        .filter(|h| !h.starts_with("mouse_"))
-        .map(|k| PlannedEvent::KeyUp { key: k.clone() });
+    let keys = held.iter().rev().filter(|h| !h.starts_with("mouse_")).map(|k| PlannedEvent::KeyUp { key: k.clone() });
     button.into_iter().chain(keys).collect()
 }
 
@@ -165,49 +155,26 @@ pub fn plan(line: &Line, map: &Mapping) -> Result<Vec<PlannedEvent>, String> {
 pub fn plan_held(line: &Line, map: &Mapping, held: &[String]) -> Result<Vec<PlannedEvent>, String> {
     use PlannedEvent::*;
     let at = |x, y| map.to_global(x, y).map(|(x, y)| MouseMove { x, y });
-    let click = |button: Button, n: u32| {
-        (0..n).flat_map(move |_| [MouseDown { button }, MouseUp { button }])
-    };
+    let click = |button: Button, n: u32| (0..n).flat_map(move |_| [MouseDown { button }, MouseUp { button }]);
     Ok(match line {
         Line::Move { x, y } => vec![at(*x, *y)?],
-        Line::Click {
-            x,
-            y,
-            button,
-            count,
-        } => std::iter::once(at(*x, *y)?)
-            .chain(click(*button, *count))
-            .collect(),
-        Line::Double { x, y } => std::iter::once(at(*x, *y)?)
-            .chain(click(Button::Left, 2))
-            .collect(),
-        Line::Drag { x1, y1, x2, y2 } => vec![
-            at(*x1, *y1)?,
-            MouseDown {
-                button: Button::Left,
-            },
-            at(*x2, *y2)?,
-            MouseUp {
-                button: Button::Left,
-            },
-        ],
+        Line::Click { x, y, button, count } => std::iter::once(at(*x, *y)?).chain(click(*button, *count)).collect(),
+        Line::Double { x, y } => std::iter::once(at(*x, *y)?).chain(click(Button::Left, 2)).collect(),
+        Line::Drag { x1, y1, x2, y2 } => {
+            vec![at(*x1, *y1)?, MouseDown { button: Button::Left }, at(*x2, *y2)?, MouseUp { button: Button::Left }]
+        }
         Line::Scroll { x, y, dx, dy } => vec![at(*x, *y)?, Scroll { dx: *dx, dy: *dy }],
         Line::Type { text } => vec![Unicode { text: text.clone() }],
-        Line::Press { keys } => keys
-            .iter()
-            .map(|k| KeyDown { key: k.clone() })
-            .chain(keys.iter().rev().map(|k| KeyUp { key: k.clone() }))
-            .collect(),
+        Line::Press { keys } => {
+            keys.iter().map(|k| KeyDown { key: k.clone() }).chain(keys.iter().rev().map(|k| KeyUp { key: k.clone() })).collect()
+        }
         Line::Hold { key } => vec![KeyDown { key: key.clone() }],
         Line::Release { key } => vec![KeyUp { key: key.clone() }],
         Line::HoldMouse { button } if held_button(held).is_none() => {
             vec![MouseDown { button: *button }]
         }
         Line::HoldMouse { .. } => vec![],
-        Line::ReleaseMouse => held_button(held)
-            .map(|button| MouseUp { button })
-            .into_iter()
-            .collect(),
+        Line::ReleaseMouse => held_button(held).map(|button| MouseUp { button }).into_iter().collect(),
         Line::ReleaseAll => release_all(held),
         Line::Wait { ms } => vec![Sleep { ms: *ms }],
         // Accessibility, the opener and the overlay do these: never OS input.
@@ -230,10 +197,7 @@ mod tests {
     use super::*;
     use crate::lines::parse;
 
-    const MAP: Mapping = Mapping {
-        region: [100.0, 50.0, 640.0, 400.0],
-        frame: [1280, 800],
-    };
+    const MAP: Mapping = Mapping { region: [100.0, 50.0, 640.0, 400.0], frame: [1280, 800] };
 
     #[test]
     fn maps_frame_pixels_into_the_region() {
@@ -253,14 +217,7 @@ mod tests {
         let combo = plan(&parse("press cmd+shift+t").unwrap(), &MAP).unwrap();
         assert_eq!(
             combo.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            [
-                "key_down cmd",
-                "key_down shift",
-                "key_down t",
-                "key_up t",
-                "key_up shift",
-                "key_up cmd"
-            ]
+            ["key_down cmd", "key_down shift", "key_down t", "key_up t", "key_up shift", "key_up cmd"]
         );
         // The plan never carries typed text into logs, only its length.
         let typed = plan(&parse(r#"type "secret words""#).unwrap(), &MAP).unwrap();
@@ -270,49 +227,23 @@ mod tests {
 
     #[test]
     fn mouse_holds_and_release_all_follow_what_is_held() {
-        let held = vec![
-            "shift".to_string(),
-            "cmd".to_string(),
-            "mouse_right".to_string(),
-        ];
+        let held = vec!["shift".to_string(), "cmd".to_string(), "mouse_right".to_string()];
         let p = |l: &str, h: &[String]| {
-            plan_held(&parse(l).unwrap(), &MAP, h)
-                .unwrap()
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
+            plan_held(&parse(l).unwrap(), &MAP, h).unwrap().iter().map(ToString::to_string).collect::<Vec<_>>()
         };
         assert_eq!(p("hold mouse", &[]), ["mouse_down left"]);
         assert!(p("hold mouse", &held).is_empty());
         assert_eq!(p("release mouse", &held), ["mouse_up right"]);
         assert!(p("release mouse", &[]).is_empty());
-        assert_eq!(
-            p("release all", &held),
-            ["mouse_up right", "key_up cmd", "key_up shift"]
-        );
+        assert_eq!(p("release all", &held), ["mouse_up right", "key_up cmd", "key_up shift"]);
         assert!(p(r#"open "Safari""#, &held).is_empty() && p("point 1 1", &held).is_empty());
     }
 
     #[test]
     fn scroll_pixels_become_wheel_lines() {
-        assert_eq!(
-            [
-                scroll_lines(0),
-                scroll_lines(40),
-                scroll_lines(-80),
-                scroll_lines(5),
-                scroll_lines(-5)
-            ],
-            [0, -1, 2, -1, 1]
-        );
-        assert_eq!(
-            MAP.rect_to_frame([100.0, 50.0, 320.0, 200.0]),
-            Some([0, 0, 640, 400])
-        );
+        assert_eq!([scroll_lines(0), scroll_lines(40), scroll_lines(-80), scroll_lines(5), scroll_lines(-5)], [0, -1, 2, -1, 1]);
+        assert_eq!(MAP.rect_to_frame([100.0, 50.0, 320.0, 200.0]), Some([0, 0, 640, 400]));
         assert_eq!(MAP.rect_to_frame([0.0, 0.0, 10.0, 10.0]), None);
-        assert_eq!(
-            MAP.rect_to_frame([700.0, 400.0, 500.0, 500.0]),
-            Some([1200, 700, 80, 100])
-        );
+        assert_eq!(MAP.rect_to_frame([700.0, 400.0, 500.0, 500.0]), Some([1200, 700, 80, 100]));
     }
 }
