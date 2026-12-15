@@ -76,6 +76,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "freefall-brain"
+version = "0.1.0"
+
+[[package]]
 name = "freefall-client-core"
 version = "0.1.0"
 dependencies = [
@@ -86,6 +90,13 @@ dependencies = [
 
 [[package]]
 name = "freefall-linux"
+version = "0.1.0"
+dependencies = [
+ "freefall-client-core",
+]
+
+[[package]]
+name = "freefall-macos"
 version = "0.1.0"
 dependencies = [
  "freefall-client-core",

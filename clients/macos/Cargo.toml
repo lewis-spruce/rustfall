@@ -1,0 +1,10 @@
+[package]
+name = "freefall-macos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+freefall-client-core.workspace = true
