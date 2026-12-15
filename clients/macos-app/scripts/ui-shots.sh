@@ -26,7 +26,7 @@ shot() {  # name theme
   wait "$pid" 2>/dev/null || true
   echo "$OUT/$1-$2.png"
 }
-ALL="composer composer-draft composer-working composer-listening onboarding onboarding-model onboarding-share onboarding-try onboarding-sayhi disclosure settings history overlay"
+ALL="composer composer-draft composer-working composer-listening onboarding onboarding-model onboarding-share onboarding-try onboarding-sayhi disclosure settings settings-models history overlay"
 for theme in light dark; do
   for w in ${*:-$ALL}; do
     shot "$w" "$theme"

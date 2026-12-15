@@ -417,7 +417,8 @@ impl App {
     // ------------------------------------------------------------ session
 
     fn recipients(&self) -> Vec<String> {
-        disclosure::recipients(&self.settings.provider, None, self.keychain.has("OPENAI_API_KEY"))
+        let s = &self.settings;
+        disclosure::recipients(&s.provider, &s.decider, None, self.keychain.has("OPENAI_API_KEY"))
     }
 
     fn accepted(&self) -> bool {
@@ -462,6 +463,7 @@ impl App {
         }
         self.brain_note = Some("Starting the brain".into());
         let spec = brain_launch::spec(&self.settings.provider, &self.settings.model);
+        let decider = brain_launch::decider_spec(&self.settings.decider, &self.settings.provider, &self.settings.model);
         let accounts = brain_launch::brain_key_accounts(&self.settings.provider, &self.settings.live_provider);
         let brain = self.brain.clone();
         let tx = self.brain_tx.clone();
@@ -471,7 +473,7 @@ impl App {
             let keys =
                 if service { KeychainStore::new("io.github.lewis-spruce.rustfall.demo") } else { KeychainStore::default() };
             let outcome = match brain.lock() {
-                Ok(mut b) => b.ensure(&url, &spec, || keys.keys(&accounts)),
+                Ok(mut b) => b.ensure(&url, &spec, decider.as_deref(), || keys.keys(&accounts)),
                 Err(_) => Outcome::Failed("The brain process is unavailable.".into()),
             };
             let _ = tx.send(BrainMsg::Ensured(attempt, outcome));
@@ -514,7 +516,7 @@ impl App {
         ));
     }
 
-    /// A key or the model changed: restart the brain we started.
+    /// A key, the model or the decision model changed: restart the brain we started.
     fn brain_settings_changed(&mut self) {
         let had = self.session.is_some();
         self.close_session();
@@ -866,7 +868,11 @@ impl App {
             "current": self.history.current().map(task),
             "tasks": self.history.tasks.iter().map(task).collect::<Vec<_>>(),
             "providers": brain_launch::PROVIDERS.iter().map(|p| json!({
-                "name": p.name, "account": p.key_account, "model": p.default_model, "hint": p.key_hint,
+                "name": p.name, "account": p.key_account, "model": p.default_model(), "models": p.models, "hint": p.key_hint,
+            })).collect::<Vec<_>>(),
+            "deciders": brain_launch::DECIDERS.iter().map(|(id, title, note)| json!({
+                "id": id, "title": title, "note": note,
+                "off": brain_launch::decider_unavailable(id, &s.provider, self.keychain.has("OPENAI_API_KEY")),
             })).collect::<Vec<_>>(),
             "keys": brain_launch::key_accounts().iter().map(|a| json!({"account": a, "saved": self.keychain.has(a)})).collect::<Vec<_>>(),
             "keyFailed": self.key_failed,
@@ -933,7 +939,7 @@ impl App {
             "provider" => {
                 let p = brain_launch::provider(&str_("name"));
                 self.settings.provider = p.name.into();
-                self.settings.model = p.default_model.into();
+                self.settings.model = p.default_model().into();
                 self.save();
                 self.brain_settings_changed();
             }
@@ -1100,7 +1106,7 @@ impl App {
                     self.close_session();
                 }
             }
-            "model" => self.brain_settings_changed(),
+            "model" | "decider" => self.brain_settings_changed(),
             "show_buddy" => self.buddy.borrow_mut().visible = self.settings.show_buddy,
             "let_model_see_rustfall" => self.overlay.set_visible_to_capture(self.settings.let_model_see_rustfall),
             "voice_on" | "voice_rate" => self.speech = speech::make(&self.speech_settings()),
@@ -1364,6 +1370,9 @@ impl App {
     pub fn shot_tick(&mut self, page: Option<usize>, name: &str) {
         let mut v = self.state_json();
         v["shotPage"] = json!(page);
+        if name == "settings-models" {
+            v["shotPane"] = json!("Models");
+        }
         let json = v.to_string();
         for (_, w) in self.windows.values() {
             web::render(w, &json);

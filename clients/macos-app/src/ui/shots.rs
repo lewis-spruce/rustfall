@@ -3,7 +3,7 @@
 //! the Swift app's shots. No brain, no microphone, no hotkey, nothing saved.
 //! Names: composer, composer-draft, composer-working, composer-listening,
 //! onboarding, onboarding-model, onboarding-share, onboarding-try,
-//! onboarding-sayhi, disclosure, settings, history, overlay.
+//! onboarding-sayhi, disclosure, settings, settings-models, history, overlay.
 
 use std::ptr::NonNull;
 

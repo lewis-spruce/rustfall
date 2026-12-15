@@ -130,11 +130,13 @@ function share(inOnboarding){return `<div style="margin-bottom:10px;-webkit-user
 function disclosureView(){return `<div style="padding:40px 28px 28px"><div class="row" style="gap:10px;margin-bottom:14px">${DROP(28)}<b style="font-size:15px">Before rustfall starts</b></div>${share(false)}</div>`}
 const PANES=["General","Models","Safety","Privacy","Voice","Shortcuts","About"];
 function f(label,ctrl,note){return `<div class="f"><div class="t">${label}${note?`<small>${note}</small>`:""}</div>${ctrl}</div>`}
-function settingsView(){const s=S.settings,pr=prov();let b="";
+function settingsView(){const s=S.settings,pr=prov(),custom=ui.custom||!pr.models.includes(s.model),dec=S.deciders.find(d=>d.id==s.decider)||S.deciders[0];let b="";
 const brain=`<div class="cap">Brain</div><div class="form">${f("Brain",`<span class="dot" style="background:var(--${S.statusColor})"></span><span class="cap">${esc(S.status)}</span><input id="brain_url" type="text" class="mono" value="${esc(s.brain_url)}" style="width:230px">${S.unreachable?`<button class="sec" data-a="retry">Retry</button>`:""}`)}
 ${S.brainNote?`<div class="f call" style="-webkit-user-select:text">${esc(S.brainNote)}</div>`:""}
 ${f("Start the brain automatically",sw("auto_start_brain",s.auto_start_brain),"When nothing answers at a local brain URL, rustfall starts one with your model and keys.")}
-${f("Provider and model",`<select id="provider" style="width:120px">${S.providers.map(x=>`<option ${x.name==pr.name?"selected":""}>${esc(x.name)}</option>`).join("")}</select><input id="model" type="text" class="mono" value="${esc(s.model)}" style="width:140px">`)}</div>`;
+${f("Provider and model",`<select id="provider" style="width:120px">${S.providers.map(x=>`<option ${x.name==pr.name?"selected":""}>${esc(x.name)}</option>`).join("")}</select><select id="modelPick" class="mono" style="width:180px">${pr.models.map(m=>`<option ${!custom&&m==s.model?"selected":""} value="${esc(m)}">${esc(m)}</option>`).join("")}<option value="" ${custom?"selected":""}>Custom…</option></select>`)}
+${custom?f("Custom model",`<input id="model" type="text" class="mono" value="${esc(s.model)}" style="width:180px">`,"Any model id the provider accepts. Press Return to use it."):""}
+${f("Decision model",`<select id="decider" style="width:180px">${S.deciders.map(d=>`<option value="${esc(d.id)}" ${d.id==s.decider?"selected":""} ${d.off?"disabled":""}>${esc(d.title)}</option>`).join("")}</select>`,esc(dec.off||dec.note))}</div>`;
 const safety=`<div class="cap">Safety</div><div class="form">${f("Ask before sending, deleting, paying or entering a password",sw("confirm_risky",s.confirm_risky),"Everything else runs without asking. Off: rustfall never asks.")}
 ${f("Countdown",`<button class="sec" style="width:28px;padding:0" data-set="countdown" data-v="${Math.max(1,s.countdown-1)}">−</button><span class="mono">${s.countdown} s</span><button class="sec" style="width:28px;padding:0" data-set="countdown" data-v="${Math.min(10,s.countdown+1)}">+</button>`)}
 ${f("Allow Drive mode",sw("drive_consent",s.drive_consent),"Drive uses your real mouse and keyboard. Press Esc twice to stop.")}
@@ -143,7 +145,7 @@ ${f("Pointer tolerance",`<div class="seg" style="width:260px">${S.tolerances.map
 if(ui.pane=="General")b=`<div class="cap">Behaviour</div><div class="form">${f("Input mode",`<div style="width:320px">${modeSeg()}</div>`,modeNote())}${f("Show the buddy",sw("show_buddy",s.show_buddy))}</div>${safety}${brain}`;
 if(ui.pane=="Safety")b=safety;
 if(ui.pane=="Models"){const a=ui.keyAcct||S.keys[0].account;b=brain+`<div class="cap">API keys</div><div class="form">${f("Key",`<select id="keyAcct" class="mono">${S.keys.map(k=>`<option ${k.account==a?"selected":""}>${k.account}</option>`).join("")}</select>`)}<div class="f" style="display:block">${keyRow(a,a)}</div>
-<div class="f call">Keys stay in your login Keychain. rustfall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain.</div></div>`}
+<div class="f call">Keys stay in your login Keychain. rustfall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing either model restarts that brain.</div></div>`}
 if(ui.pane=="Privacy")b=`<div class="cap">What leaves your Mac</div><div class="form"><div class="f call">${esc(S.sending)}.</div></div><div class="cap">What the model sees</div><div class="form">${f("Let the model see rustfall",sw("let_model_see_rustfall",s.let_model_see_rustfall),"Off: the buddy and pills are hidden from screen capture.")}</div>
 <div class="cap">Permissions</div><div class="form">${[["Screen Recording","screen",S.perms.screen],["Accessibility","accessibility",S.perms.accessibility],["Input Monitoring (Esc twice, takeover)","input",S.perms.input],["Microphone","microphone",S.perms.microphone=="authorized"]].map(([n,w,ok])=>f(n,`<span style="color:var(--${ok?"landed":"ink3"})">${ok?"✓":"○"}</span><button class="sec" data-a="permission" data-which="${w}">Open</button>`)).join("")}</div>`;
 if(ui.pane=="Voice")b=`<div class="cap">Voice</div><div class="form">${f("Microphone",`<span class="call">System default</span>`)}${f("Format",`<span class="mono call">24 kHz mono</span>`)}</div><div class="cap">Spoken replies</div><div class="form">${f("Speak replies",sw("voice_on",s.voice_on),"Spoken on this Mac: no key, nothing leaves your computer. The talk keys or Esc stop it at once.")}${f("Rate",`<span class="cap">Slow</span><input id="voice_rate" type="range" min="0" max="1" step="0.1" value="${s.voice_rate}"><span class="cap">Fast</span>`)}</div>`;
@@ -163,7 +165,7 @@ if(focus){const i=document.getElementById(focus);if(i){i.focus();try{i.setSelect
 }
 window.ff={focus(){const t=document.getElementById("ask");if(t&&!(S&&S.listening))t.focus()},
 level(x){const e=document.getElementById("shell");if(e)e.style.setProperty("--lv",Math.sqrt(Math.max(0,Math.min(1,+x||0))).toFixed(3))},
-render(s){S=s;if(VIEW=="composer"){if(!ui.built){ui.built=1;composerBuild()}composerPatch();return}if(s.shotPage!=null&&!ui.shot){ui.shot=1;ui.page=s.shotPage}if(VIEW=="onboarding"&&ui.page==4&&s.settings.accepted_recipients&&ui.acceptNext){ui.acceptNext=false;ui.page=5}draw()}};
+render(s){S=s;if(VIEW=="composer"){if(!ui.built){ui.built=1;composerBuild()}composerPatch();return}if(s.shotPage!=null&&!ui.shot){ui.shot=1;ui.page=s.shotPage}if(s.shotPane&&!ui.shotPane){ui.shotPane=1;ui.pane=s.shotPane}if(VIEW=="onboarding"&&ui.page==4&&s.settings.accepted_recipients&&ui.acceptNext){ui.acceptNext=false;ui.page=5}draw()}};
 document.addEventListener("click",e=>{const b=e.target.closest("[data-a],[data-set],[data-ui]");if(!b||b.disabled)return;const d=b.dataset;
 if(d.set){post({action:"set",key:d.set,value:JSON.parse(d.v)});return}
 if(d.ui){if(d.ui=="next")ui.page=Math.min(PAGES.length-1,ui.page+1);if(d.ui=="pane")ui.pane=d.v;if(d.ui=="sel")ui.sel=d.v;if(d.ui=="replace")ui.replace=d.v;draw();return}
@@ -174,7 +176,8 @@ document.addEventListener("keydown",e=>{if(e.key=="Escape"&&VIEW=="composer"&&!e
 if(e.key=="Enter"&&e.target.id&&e.target.id.startsWith("key-"))document.querySelector(`[data-account="${e.target.id.slice(4)}"]`).click();
 if(e.key=="Enter"&&e.target.id=="model")post({action:"set",key:"model",value:e.target.value});
 if(e.key=="Enter"&&e.target.id=="brain_url")post({action:"set",key:"brain_url",value:e.target.value})});
-document.addEventListener("change",e=>{const t=e.target;if(t.id=="provider")post({action:"provider",name:t.value});if(t.id=="keyAcct"){ui.keyAcct=t.value;draw()}
+document.addEventListener("change",e=>{const t=e.target;if(t.id=="provider"){ui.custom=false;post({action:"provider",name:t.value})}
+if(t.id=="modelPick"){ui.custom=!t.value;if(t.value)post({action:"set",key:"model",value:t.value});else draw()}if(t.id=="decider")post({action:"set",key:"decider",value:t.value});if(t.id=="keyAcct"){ui.keyAcct=t.value;draw()}
 if(t.id=="model")post({action:"set",key:"model",value:t.value});if(t.id=="brain_url")post({action:"set",key:"brain_url",value:t.value});if(t.id=="voice_rate")post({action:"set",key:"voice_rate",value:+t.value})});
 post({action:"ready"});
 </script></body></html>

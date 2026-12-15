@@ -16,9 +16,10 @@ pub fn company(vendor: &str) -> Option<&'static str> {
     })
 }
 
-/// Who receives data: the planner's company, the Live model's (only while
-/// Live is on) and OpenAI when its key is saved (speech-to-text, safety check).
-pub fn recipients(provider: &str, live: Option<&str>, openai_key: bool) -> Vec<String> {
+/// Who receives data: the planner's company, the decision model's, the Live
+/// model's (only while Live is on) and OpenAI when its key is saved
+/// (speech-to-text, and the default decision model).
+pub fn recipients(provider: &str, decider: &str, live: Option<&str>, openai_key: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut add = |n: Option<&str>| {
         if let Some(n) = n
@@ -28,6 +29,13 @@ pub fn recipients(provider: &str, live: Option<&str>, openai_key: bool) -> Vec<S
         }
     };
     add(company(brain_launch::provider(provider).vendor));
+    if let Some(d) = brain_launch::decider_spec(decider, provider, "") {
+        let vendor = d.strip_prefix("structured:").unwrap_or(&d).split(':').next().unwrap_or("").to_string();
+        // Without its key the brain falls back to offline rules.
+        if vendor != "openai" || openai_key {
+            add(company(&vendor));
+        }
+    }
     if let Some(l) = live {
         add(company(l.split(':').next().unwrap_or("")));
     }
@@ -79,12 +87,33 @@ mod tests {
 
     #[test]
     fn names_who_receives_data() {
-        assert_eq!(recipients("Demo", None, false), Vec::<String>::new());
-        assert_eq!(recipients("OpenAI", Some("gemini-live:x"), true), ["OpenAI", "Google"]);
+        assert_eq!(recipients("Demo", "auto", None, false), Vec::<String>::new());
+        assert_eq!(recipients("OpenAI", "auto", Some("gemini-live:x"), true), ["OpenAI", "Google"]);
         assert_eq!(list(&["A".into(), "B".into(), "C".into()]), "A, B and C");
         assert!(first_run(&[]).contains("on this Mac only"));
         assert!(!covers(None, &[]));
         assert!(covers(Some(&["OpenAI".into()]), &["OpenAI".into()]));
         assert!(!covers(Some(&[]), &["OpenAI".into()]));
+    }
+
+    #[test]
+    fn names_the_decision_models_company() {
+        for p in brain_launch::PROVIDERS {
+            for (d, ..) in brain_launch::DECIDERS {
+                for key in [false, true] {
+                    let r = recipients(p.name, d, None, key);
+                    if let Some(c) = company(p.vendor) {
+                        assert!(r.contains(&c.to_string()), "{} {d}", p.name);
+                    }
+                    assert_eq!(r.contains(&"OpenAI".to_string()), key || company(p.vendor) == Some("OpenAI"), "{} {d}", p.name);
+                }
+            }
+        }
+        assert_eq!(recipients("Anthropic", "openai", None, true), ["Anthropic", "OpenAI"]);
+        assert_eq!(recipients("Anthropic", "openai", None, false), ["Anthropic"]);
+        assert_eq!(recipients("Anthropic", "local", None, false), ["Anthropic"]);
+        assert_eq!(recipients("Gemini", "same", None, false), ["Google"]);
+        assert_eq!(recipients("Local", "same", None, false), Vec::<String>::new());
+        assert_eq!(recipients("Demo", "same", None, false), Vec::<String>::new());
     }
 }

@@ -69,6 +69,7 @@ pub struct BrainProcess {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     pub spec: Option<String>,
+    pub decider: Option<String>,
     keys_print: Option<u64>,
     /// The port of the brain we started, whose token the transport holds.
     port: Option<u16>,
@@ -92,6 +93,7 @@ impl BrainProcess {
             child: None,
             stdin: None,
             spec: None,
+            decider: None,
             keys_print: None,
             port: None,
             start_timeout: Duration::from_secs(25),
@@ -111,18 +113,27 @@ impl BrainProcess {
     }
 
     /// Make sure a brain answers at `brain_url`. Starts one with
-    /// `provider_spec` when the URL is local and nothing listens; restarts
-    /// our own child when the spec or a key changed. `keys` (the Keychain
+    /// `provider_spec` (and `decider`) when the URL is local and nothing
+    /// listens; restarts our own child when a spec or a key changed. `keys` (the Keychain
     /// read) is called only for a brain this object starts or already owns.
     /// Blocks up to `start_timeout`: call it off the UI thread.
-    pub fn ensure(&mut self, brain_url: &str, provider_spec: &str, keys: impl Fn() -> HashMap<String, String>) -> Outcome {
+    pub fn ensure(
+        &mut self,
+        brain_url: &str,
+        provider_spec: &str,
+        decider: Option<&str>,
+        keys: impl Fn() -> HashMap<String, String>,
+    ) -> Outcome {
         let Some((host, port)) = brain_launch::local_endpoint(brain_url) else {
             return Outcome::AlreadyRunning; // remote brain: not ours to start
         };
         let mut current = None;
         if self.running() {
             let k = keys();
-            if self.spec.as_deref() != Some(provider_spec) || self.keys_print != Some(brain_launch::fingerprint(&k)) {
+            if self.spec.as_deref() != Some(provider_spec)
+                || self.decider.as_deref() != decider
+                || self.keys_print != Some(brain_launch::fingerprint(&k))
+            {
                 self.stop();
             }
             current = Some(k);
@@ -131,12 +142,19 @@ impl BrainProcess {
             return if self.running() { Outcome::Started } else { Outcome::AlreadyRunning };
         }
         let k = current.unwrap_or_else(keys);
-        self.start(&host, port, provider_spec, &k)
+        self.start(&host, port, provider_spec, decider, &k)
     }
 
-    pub fn start(&mut self, host: &str, port: u16, provider_spec: &str, keys: &HashMap<String, String>) -> Outcome {
+    pub fn start(
+        &mut self,
+        host: &str,
+        port: u16,
+        provider_spec: &str,
+        decider: Option<&str>,
+        keys: &HashMap<String, String>,
+    ) -> Outcome {
         let install = self.install.clone().or_else(read_install);
-        let cmd = match brain_launch::command(install.as_ref(), &self.bundle_path, host, port, provider_spec, &|p| {
+        let cmd = match brain_launch::command(install.as_ref(), &self.bundle_path, host, port, provider_spec, decider, &|p| {
             Path::new(p).exists()
         }) {
             Ok(c) => c,
@@ -178,6 +196,7 @@ impl BrainProcess {
         rustfall_client_core::transport::set_brain_token(port, &token);
         self.port = Some(port);
         self.spec = Some(provider_spec.into());
+        self.decider = decider.map(Into::into);
         self.keys_print = Some(brain_launch::fingerprint(keys));
         let deadline = Instant::now() + self.start_timeout;
         while Instant::now() < deadline {
@@ -229,6 +248,7 @@ impl BrainProcess {
         }
         self.stdin = None;
         self.spec = None;
+        self.decider = None;
         self.keys_print = None;
     }
 
@@ -240,6 +260,7 @@ impl BrainProcess {
         }
         self.stdin = None;
         self.spec = None;
+        self.decider = None;
         self.keys_print = None;
         self.child.take()
     }
@@ -286,7 +307,7 @@ mod tests {
         b.bundle_path = "/nonexistent/build/rustfall.app".into();
         b.log_path = scratch_log("missing");
         assert_eq!(
-            b.start("127.0.0.1", free_port(), "fake:demo", &HashMap::new()),
+            b.start("127.0.0.1", free_port(), "fake:demo", None, &HashMap::new()),
             Outcome::Failed(brain_launch::NOT_INSTALLED_MESSAGE.into())
         );
         assert!(!b.running());
@@ -298,7 +319,7 @@ mod tests {
         b.install = Some(Install { brain: Some("/usr/bin/false".into()) });
         b.log_path = scratch_log("exits");
         b.start_timeout = Duration::from_secs(5);
-        let Outcome::Failed(why) = b.start("127.0.0.1", free_port(), "fake:demo", &HashMap::new()) else {
+        let Outcome::Failed(why) = b.start("127.0.0.1", free_port(), "fake:demo", None, &HashMap::new()) else {
             panic!("expected a failure")
         };
         assert!(why.contains("brain.log") || why.starts_with("The brain stopped"), "{why}");
@@ -317,10 +338,10 @@ mod tests {
             asked.set(true);
             HashMap::from([("OPENROUTER_API_KEY".to_string(), "sk-or-v1-synthetic".to_string())])
         };
-        assert_eq!(b.ensure(&format!("ws://127.0.0.1:{port}/v1/session"), "openrouter:x/y", keys), Outcome::AlreadyRunning);
+        assert_eq!(b.ensure(&format!("ws://127.0.0.1:{port}/v1/session"), "openrouter:x/y", None, keys), Outcome::AlreadyRunning);
         assert!(!asked.get(), "the Keychain must not even be read for a brain we did not start");
         assert!(!b.running() && b.pid().is_none());
-        assert_eq!(b.ensure("wss://brain.example.com/v1/session", "openrouter:x/y", keys), Outcome::AlreadyRunning);
+        assert_eq!(b.ensure("wss://brain.example.com/v1/session", "openrouter:x/y", None, keys), Outcome::AlreadyRunning);
         assert!(!asked.get());
     }
 
@@ -342,7 +363,7 @@ mod tests {
         let port = free_port();
         let key = format!("sk-or-v1-synthetic-{}", std::process::id());
         let keys = HashMap::from([("OPENROUTER_API_KEY".to_string(), key.clone())]);
-        assert_eq!(b.start("127.0.0.1", port, "fake:demo", &keys), Outcome::Started, "log: {}", b.log_tail(4000));
+        assert_eq!(b.start("127.0.0.1", port, "fake:demo", None, &keys), Outcome::Started, "log: {}", b.log_tail(4000));
         assert!(b.running() && b.spec.as_deref() == Some("fake:demo"));
         assert!(listening("127.0.0.1", port));
         assert!(b.log_tail(4000).contains("provider=fake:demo"), "log: {}", b.log_tail(4000));
@@ -358,7 +379,7 @@ mod tests {
         assert!(refused.contains("401"), "{refused}");
         set_brain_token(port, &token);
         // Same spec and keys: kept. Changed key: restarted.
-        assert_eq!(b.ensure(&format!("ws://127.0.0.1:{port}/v1/session"), "fake:demo", || keys.clone()), Outcome::Started);
+        assert_eq!(b.ensure(&format!("ws://127.0.0.1:{port}/v1/session"), "fake:demo", None, || keys.clone()), Outcome::Started);
         let mut child = b.simulate_app_exit().unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
