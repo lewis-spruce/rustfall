@@ -123,6 +123,9 @@ pub fn normalized_score(a: &Answer, levels: i64) -> Option<f64> {
 
 /// Asks the user to confirm one command (live mode). False = no.
 pub type ConfirmFn = Arc<dyn Fn(Command, Verdict) -> BoxFuture<'static, bool> + Send + Sync>;
+/// Told each verdict in command order, before the user is asked (a client
+/// session reports it).
+pub type VerdictFn = Arc<dyn Fn(Command, Verdict) -> BoxFuture<'static, ()> + Send + Sync>;
 
 pub struct SafetyGate {
     pub decider: Option<Arc<dyn Decider>>,
@@ -133,6 +136,7 @@ pub struct SafetyGate {
     pub mode: String,
     pub levels: i64,
     pub confirm: Option<ConfirmFn>,
+    pub on_verdict: Option<VerdictFn>,
     pub live: bool,
     pub confirmations: bool,
     pub held: Mutex<HashSet<String>>,
@@ -150,6 +154,7 @@ impl SafetyGate {
             mode: "mutating".into(),
             levels: 5,
             confirm: None,
+            on_verdict: None,
             live: false,
             confirmations: true,
             held: Mutex::new(HashSet::new()),
@@ -287,6 +292,9 @@ impl SafetyGate {
     /// Ask the user for confirmation in command order.
     pub async fn finalize(&self, cmd: &Command, v: Verdict) -> Verdict {
         let mut v = self.ordered_verdict(cmd, v);
+        if let Some(f) = &self.on_verdict {
+            f(cmd.clone(), v.clone()).await;
+        }
         if v.action == "confirm" && self.live {
             let ok = match &self.confirm {
                 Some(f) => f(cmd.clone(), v.clone()).await,

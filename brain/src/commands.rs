@@ -89,7 +89,7 @@ static RE_FENCE_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9
 pub type Element = Map<String, Value>;
 
 /// The element table the model was shown this turn.
-pub trait ElementLookup {
+pub trait ElementLookup: Sync {
     fn element(&self, n: i64) -> Option<&Element>;
     fn table_id(&self) -> Option<&str> {
         None

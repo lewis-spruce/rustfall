@@ -6,11 +6,16 @@
 
 pub mod anthropic;
 pub mod base;
+pub mod chatgpt;
 pub mod fake;
 pub mod gemini;
+pub mod gemini_computer_use;
+pub mod gemini_live;
 pub mod http;
 pub mod openai_compatible;
+pub mod openai_realtime;
 pub mod openai_responses;
+pub mod ws;
 
 use std::sync::Arc;
 
@@ -64,6 +69,10 @@ pub fn get_provider(spec: &str, config: &Config) -> Result<Arc<dyn Provider>> {
         "gemini" => Arc::new(gemini::create(&model, config)?),
         "openrouter" => Arc::new(openai_compatible::create_openrouter(&model, config)?),
         "openai_compatible" => Arc::new(openai_compatible::create(&model, config, &vendor)?),
+        "chatgpt" => Arc::new(chatgpt::create(&model, config)?),
+        "gemini_computer_use" => Arc::new(gemini_computer_use::create(&model, config)?),
+        "gemini_live" => Arc::new(gemini_live::create(&model, config)?),
+        "openai_realtime" => Arc::new(openai_realtime::create(&model, config)?),
         other => {
             return Err(Error::value(format!("provider {} is not available in this build ({other})", py_repr(&vendor))));
         }

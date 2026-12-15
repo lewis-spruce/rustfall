@@ -172,6 +172,8 @@ pub struct Brain {
     pub pointer: Option<Arc<dyn Pointer>>,
     /// Accessibility element tables from the client; None = coordinates only.
     pub elements: Option<Arc<ElementStore>>,
+    /// Per-command callbacks for a client session (the server); None here.
+    pub hooks: Option<Arc<dyn DispatchHooks>>,
     pub space: String,
     interrupted: AtomicBool,
     hold: watch::Sender<bool>,
@@ -207,6 +209,22 @@ fn last_n(v: &[String], n: usize) -> &[String] {
     &v[v.len().saturating_sub(n)..]
 }
 
+/// Callbacks around each gated command, for a client session: the server
+/// numbers commands, reports verdicts and clocks, and stops a run whose
+/// command failed. Not called for Guide refusals or `point` instructions
+/// (each line the pointer returns is a command of its own).
+pub trait DispatchHooks: Send + Sync {
+    /// Before the safety verdict is awaited.
+    fn before<'a>(&'a self, brain: &'a Brain, cmd: &'a Command) -> BoxFuture<'a, ()>;
+    /// After the command ran, failed or was denied.
+    fn after<'a>(&'a self, brain: &'a Brain, cmd: &'a Command, timing: &'a TimingRef, frame: &'a Frame)
+    -> BoxFuture<'a, ()>;
+    /// After each planner turn and at the end of a run or batch.
+    fn turn_done<'a>(&'a self, _brain: &'a Brain) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+}
+
 /// What the dispatcher gets for each streamed command.
 type Queued = (Command, TimingRef, Option<JoinHandle<Verdict>>);
 
@@ -239,6 +257,7 @@ impl Brain {
             user_idle: None,
             pointer: None,
             elements: None,
+            hooks: None,
             space,
             interrupted: AtomicBool::new(false),
             hold: watch::channel(false).0,
@@ -292,6 +311,20 @@ impl Brain {
 
     pub fn set_task_from_partial(&self, v: bool) {
         self.st().task_from_partial = v;
+    }
+
+    pub fn set_task(&self, task: &str) {
+        self.st().task = task.to_string();
+    }
+
+    /// Clocks of every command finished so far, in order.
+    pub fn timings(&self) -> Vec<TimingRef> {
+        self.st().timings.clone()
+    }
+
+    /// Forget a `done` this turn: a later command failed.
+    pub fn clear_done(&self) {
+        self.st().done_summary = None;
     }
 
     pub fn is_interrupted(&self) -> bool {
@@ -468,6 +501,69 @@ impl Brain {
     }
 
     fn dispatch<'a>(
+        &'a self,
+        cmd: Command,
+        timing: TimingRef,
+        frame: Frame,
+        assessment: Option<JoinHandle<Verdict>>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let hooks = match &self.hooks {
+                Some(h) if cmd.verb != "point" && !self.refuses(&cmd) => h.clone(),
+                _ => return self.dispatch_gated(cmd, timing, frame, assessment).await,
+            };
+            if self.stopped_or_interrupted() {
+                if let Some(a) = assessment {
+                    a.abort(); // a client session drops it silently: no command id, no record
+                }
+                return Ok(());
+            }
+            hooks.before(self, &cmd).await;
+            let written = cmd.clone();
+            self.dispatch_gated(cmd, timing.clone(), frame.clone(), assessment).await?;
+            hooks.after(self, &written, &timing, &frame).await;
+            Ok(())
+        })
+    }
+
+    /// Run a direct batch of command lines (`act`): parse every line against
+    /// the newest frame first, then dispatch in order until one is denied or
+    /// the run is interrupted. Returns the confirmed lines.
+    pub async fn raw(&self, lines: &[String]) -> Result<Vec<String>> {
+        let frame = self.ring.newest();
+        let Some(frame) = frame.filter(|_| !lines.is_empty()) else {
+            return Err(Error::value("need a frame and at least one command"));
+        };
+        let table = self.elements.as_ref().and_then(|e| e.for_frame(frame.width as i64, frame.height as i64));
+        let lookup: Option<&dyn ElementLookup> = table.as_ref().map(|t| t as &dyn ElementLookup);
+        let mut commands = Vec::new();
+        for line in lines {
+            let opts = LineOpts { elements: lookup, ..LineOpts::size(frame.width as i64, frame.height as i64) };
+            match parse_line(line, opts) {
+                Some(Parsed::Command(c)) if !line.contains('\n') && !line.contains('\r') => commands.push(c),
+                _ => return Err(Error::value("invalid command batch")),
+            }
+        }
+        self.set_task("Direct commands");
+        for (i, cmd) in commands.into_iter().enumerate() {
+            let t = self.clock.now();
+            let mut timing = ActionTiming::new(1, i as i64 + 1, cmd.raw.clone());
+            timing.frame_t = Some(frame.t);
+            (timing.request_t, timing.headers_t) = (Some(t), Some(t));
+            (timing.line_start_t, timing.line_done_t) = (Some(t), Some(t));
+            self.dispatch(cmd, Arc::new(Mutex::new(timing)), frame.clone(), None).await?;
+            let denied = self.st().timings.last().is_some_and(|t| t.lock().unwrap().extra_str("verdict") == Some("deny"));
+            if self.is_interrupted() || denied {
+                break;
+            }
+        }
+        if let Some(h) = &self.hooks {
+            h.turn_done(self).await;
+        }
+        Ok(self.confirmed())
+    }
+
+    fn dispatch_gated<'a>(
         &'a self,
         cmd: Command,
         timing: TimingRef,
@@ -1108,6 +1204,9 @@ impl Brain {
         let mut guard = ReleaseGuard { brain: self, armed: true };
         let r = self.run_inner(task).await;
         guard.armed = false;
+        if let Some(h) = &self.hooks {
+            h.turn_done(self).await;
+        }
         r
     }
 
@@ -1199,6 +1298,9 @@ impl Brain {
                 Some(r) => r,
                 None => turn_fut.await,
             };
+            if let Some(h) = &self.hooks {
+                h.turn_done(self).await;
+            }
             let (n, stopped) = match out {
                 Ok(v) => v,
                 Err(e) => {

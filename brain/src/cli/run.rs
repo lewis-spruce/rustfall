@@ -64,12 +64,12 @@ pub fn cmd_run(args: &RunArgs, io: &mut Io) -> Result<i32, ConfigError> {
             }
         }
     }
-    if args.voice || args.voice_file.is_some() {
-        let _ = writeln!(io.out, "voice input unavailable: --voice is not yet ported to the Rust brain");
-        return Ok(2);
-    }
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
-    Ok(rt.block_on(run_async(args, cfg)))
+    Ok(rt.block_on(async {
+        let code = run_async(args, cfg).await;
+        crate::providers::chatgpt::close_all().await; // stop any Codex app-server we started
+        code
+    }))
 }
 
 async fn run_async(args: &RunArgs, cfg: Config) -> i32 {
@@ -197,7 +197,7 @@ async fn run_async(args: &RunArgs, cfg: Config) -> i32 {
     };
     let frames: Arc<dyn FrameSource> = ring.clone();
     let sink: Arc<dyn CommandSink> = executor.clone();
-    let mut brain = match Brain::new(provider, Some(decider), frames, sink, Arc::new(gate), clock, brain_cfg) {
+    let mut brain = match Brain::new(provider, Some(decider.clone()), frames, sink, Arc::new(gate), clock, brain_cfg) {
         Ok(b) => b,
         Err(e) => {
             out(&format!("error: {}", e.message));
@@ -250,13 +250,35 @@ async fn run_async(args: &RunArgs, cfg: Config) -> i32 {
     let brain = Arc::new(brain);
     let _ = brain_cell.set(brain.clone());
 
-    let Some(task_text) = args.text.clone().filter(|t| !t.is_empty()) else {
-        out("nothing to do: pass --text or --voice/--voice-file");
+    let stop_early = |capturer: &mut Capturer, code: i32| {
         capturer.stop();
         if let Some(m) = &monitor {
             m.stop();
         }
-        return 2;
+        code
+    };
+    let mut task_text = args.text.clone();
+    let mut _voice_worker = None;
+    if args.voice || args.voice_file.is_some() {
+        let sink: Arc<dyn crate::audio::voice::VoiceSink> = brain.clone();
+        match crate::audio::voice::start_voice(args.voice_file.as_deref(), &cfg, Some(decider.clone()), sink, out.clone()).await {
+            Err(e) => {
+                out(&format!("voice input unavailable: {e}"));
+                return stop_early(&mut capturer, 2);
+            }
+            Ok((None, _)) => {
+                out("no utterance addressed to the agent; nothing to do");
+                return stop_early(&mut capturer, 1);
+            }
+            Ok((text, worker)) => {
+                task_text = text;
+                _voice_worker = Some(worker); // stops the audio worker when the run ends
+            }
+        }
+    }
+    let Some(task_text) = task_text.filter(|t| !t.is_empty()) else {
+        out("nothing to do: pass --text or --voice/--voice-file");
+        return stop_early(&mut capturer, 2);
     };
     out(&format!("task: {task_text}"));
     let result = tokio::select! {

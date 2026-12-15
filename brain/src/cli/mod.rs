@@ -1,8 +1,10 @@
-//! freefall run | doctor | replay. `serve`, `bench` and `mcp` are not ported yet.
+//! freefall run | doctor | replay | serve | mcp | bench.
 
+pub mod bench;
 pub mod doctor;
 pub mod replay;
 pub mod run;
+pub mod serve;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -60,13 +62,13 @@ pub struct RunArgs {
     /// task text
     #[arg(long)]
     pub text: Option<String>,
-    /// listen on the microphone (not ported yet)
+    /// listen on the microphone
     #[arg(long)]
     pub voice: bool,
-    /// use a 16-bit WAV file as the microphone (not ported yet)
+    /// use a 16-bit WAV file as the microphone
     #[arg(long = "voice-file")]
     pub voice_file: Option<String>,
-    /// speech-to-text spec
+    /// speech-to-text spec, e.g. openai:gpt-4o-mini-transcribe
     #[arg(long)]
     pub stt: Option<String>,
     /// print commands, inject nothing (default)
@@ -108,6 +110,58 @@ pub struct DoctorArgs {
 }
 
 #[derive(Args, Debug, Clone)]
+pub struct BenchArgs {
+    #[command(flatten)]
+    pub common: Common,
+    #[arg(default_value = "capture", value_parser = ["capture", "live"])]
+    pub target: String,
+    #[arg(short = 'n', default_value_t = 10)]
+    pub n: usize,
+    /// also ping this provider
+    #[arg(long)]
+    pub provider: Option<String>,
+    #[arg(long = "provider-n", default_value_t = 3)]
+    pub provider_n: usize,
+    #[arg(long, default_value_t = 10, help_heading = "bench live (FixtureApp, background mode, scripted WAV request)")]
+    pub runs: u32,
+    /// comma list: live, planner
+    #[arg(long, default_value = "live,planner")]
+    pub modes: String,
+    #[arg(long = "live-provider", default_value = "gemini-live:gemini-4-live")]
+    pub live_provider: String,
+    /// provider for the planner loop
+    #[arg(long, default_value = "gemini-computer-use:gemini-3.5-flash-lite")]
+    pub planner: String,
+    /// decider for the safety gate and check (default from config)
+    #[arg(long)]
+    pub decider: Option<String>,
+    /// speech-to-text for the planner path
+    #[arg(long)]
+    pub stt: Option<String>,
+    /// path to the native client (default app/build/freefall-client)
+    #[arg(long)]
+    pub freefall: Option<String>,
+    /// path to FixtureApp.app (default app/build/FixtureApp.app)
+    #[arg(long)]
+    pub fixture: Option<String>,
+    /// request WAV (16-bit mono); default: generated with `say`
+    #[arg(long)]
+    pub wav: Option<String>,
+    /// seconds per run
+    #[arg(long, default_value_t = 40.0)]
+    pub timeout: f64,
+    /// seconds between runs
+    #[arg(long, default_value_t = 2.0)]
+    pub pause: f64,
+    /// logs and results.json (default: a temp dir)
+    #[arg(long = "out-dir")]
+    pub out_dir: Option<String>,
+    /// also copy results.json here
+    #[arg(long)]
+    pub json: Option<String>,
+}
+
+#[derive(Args, Debug, Clone)]
 pub struct ReplayArgs {
     /// run file or runs/ directory (latest)
     #[arg(default_value = "runs")]
@@ -122,21 +176,12 @@ pub enum Cmd {
     Doctor(DoctorArgs),
     /// print a recorded run (JSONL) with its timing table
     Replay(ReplayArgs),
-    /// measure capture and provider latency (not ported yet)
-    Bench {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        rest: Vec<String>,
-    },
-    /// listen for v1 app sessions (not ported yet)
-    Serve {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        rest: Vec<String>,
-    },
-    /// expose local brain tools over stdio or HTTP (not ported yet)
-    Mcp {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        rest: Vec<String>,
-    },
+    /// measure capture and provider latency, or Live mode vs the planner (bench live)
+    Bench(BenchArgs),
+    /// listen for v1 app sessions
+    Serve(serve::ServeArgs),
+    /// expose local brain tools over stdio or HTTP
+    Mcp(serve::McpArgs),
 }
 
 fn apply_key_envs(cfg: &mut Config, pairs: &[String]) -> Result<(), ConfigError> {
@@ -233,9 +278,9 @@ pub fn run_cli(argv: Vec<String>, io: &mut Io) -> i32 {
         Some(Cmd::Run(a)) => run::cmd_run(&a, io),
         Some(Cmd::Doctor(a)) => doctor::cmd_doctor(&a, io),
         Some(Cmd::Replay(a)) => Ok(replay::cmd_replay(&a.run, io)),
-        Some(Cmd::Bench { .. }) => Ok(not_ported("bench", io)),
-        Some(Cmd::Serve { .. }) => Ok(not_ported("serve", io)),
-        Some(Cmd::Mcp { .. }) => Ok(not_ported("mcp", io)),
+        Some(Cmd::Bench(a)) => bench::cmd_bench(&a, io),
+        Some(Cmd::Serve(a)) => serve::cmd_serve(&a, io),
+        Some(Cmd::Mcp(a)) => serve::cmd_mcp(&a, io),
     };
     match result {
         Ok(code) => code,
@@ -244,11 +289,6 @@ pub fn run_cli(argv: Vec<String>, io: &mut Io) -> i32 {
             2
         }
     }
-}
-
-fn not_ported(what: &str, io: &mut Io) -> i32 {
-    let _ = writeln!(io.err, "freefall {what}: not yet ported to the Rust brain; use the Python brain for now");
-    2
 }
 
 /// Entry point with the real terminal.
@@ -295,15 +335,6 @@ mod tests {
     fn version_flag() {
         let (code, out, _) = run(&["--version"], None);
         assert_eq!((code, out.as_str()), (0, "freefall 0.1.0\n"));
-    }
-
-    #[test]
-    fn serve_and_bench_are_not_ported() {
-        for cmd in ["serve", "bench", "mcp"] {
-            let (code, _, err) = run(&[cmd, "--port", "1"], None);
-            assert_eq!(code, 2);
-            assert!(err.contains("not yet ported"), "{err}");
-        }
     }
 
     #[test]

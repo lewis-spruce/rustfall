@@ -1,6 +1,6 @@
 //! CGEvent posting for live mode. Never used in dry-run.
 
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{CStr, c_char};
 
 use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};
@@ -72,7 +72,7 @@ impl KeyProbe for Probe {
                 return String::new();
             }
             CGEventSetFlags(ev, flags);
-            let ns: *mut AnyObject = msg_send![cls, eventWithCGEvent: ev as *mut c_void];
+            let ns: *mut AnyObject = msg_send![cls, eventWithCGEvent: ev];
             let mut out = String::new();
             if !ns.is_null() {
                 let t: usize = msg_send![ns, type];

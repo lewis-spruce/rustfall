@@ -2,14 +2,22 @@
 //! instruction (`point "Click the Search button"`). The planner loop hands
 //! the instruction to a `Pointer`, which watches the frames and returns
 //! ordinary command lines through `PointDispatch`; each line goes through
-//! the safety gate like any other. The Dexter implementation is not part of
-//! this crate yet.
+//! the safety gate like any other. `dexter` is the dexter-server lane,
+//! `setup` builds it from config.
+
+pub mod dexter;
+pub mod gestures;
+pub mod setup;
+pub mod wire;
 
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 
 use crate::capture::ring::FrameSource;
+
+pub use dexter::{DexterPointer, check_url, cleartext_remote, pointer_error};
+pub use setup::{get_pointer, guard_for, pointer_url};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PointResult {
@@ -26,6 +34,8 @@ pub struct PointResult {
     pub setup_ms: f64,
     /// instruction -> first click-like line
     pub first_press_ms: Option<f64>,
+    /// the view the dexter-server set (frame px)
+    pub capture: Option<wire::Rect>,
 }
 
 impl PointResult {

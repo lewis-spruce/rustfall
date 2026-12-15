@@ -298,25 +298,83 @@ pub fn doctor_notes(cfg: &Config) -> Vec<String> {
     notes
 }
 
-/// (status line, fix) for the pointer lane. The dexter lane is not ported.
+/// (status line, fix) for the pointer lane. Sends no frames.
 pub fn pointer_check(cfg: &Config) -> (String, Option<String>) {
+    let probe = |url: &str, key: Option<String>| -> crate::error::Result<String> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| crate::point::pointer_error(format!("cannot start the probe ({e})")))?;
+        rt.block_on(crate::point::dexter::probe(url, key, 3.0, None))
+    };
+    pointer_check_with(cfg, &probe)
+}
+
+/// `pointer_check` with an injectable probe (url, key) -> status line.
+pub fn pointer_check_with(
+    cfg: &Config,
+    probe: &dyn Fn(&str, Option<String>) -> crate::error::Result<String>,
+) -> (String, Option<String>) {
     let p = cfg.pointer.trim().to_lowercase();
     if p.is_empty() || p == "off" || p == "none" {
         return ("off (optional: FREEFALL_POINTER=dexter and FREEFALL_DEXTER_URL=ws://host:port/ws)".into(), None);
     }
-    (
-        "not available in this build (the pointer lane is not ported to the Rust brain yet)".into(),
-        Some("The pointer lane is on but this build has no pointer lane; unset FREEFALL_POINTER or use the Python brain.".into()),
-    )
+    let url = match crate::point::pointer_url(&cfg.pointer, cfg) {
+        Ok(u) => u,
+        Err(e) => return (format!("MISCONFIGURED: {e}"), Some(format!("The pointer lane is on but {e}."))),
+    };
+    let status = match probe(&url, cfg.api_key("dexter")) {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                format!("NOT REACHABLE: {e}"),
+                Some(format!(
+                    "The pointer lane is on but no dexter-server answers at {url}. Start one (on a Mac: dexter-server \
+                     serve --host 127.0.0.1 --port 8770 --device mlx), fix FREEFALL_DEXTER_URL, or unset FREEFALL_POINTER."
+                )),
+            );
+        }
+    };
+    let mut line = format!("{url} ok, {status}");
+    if crate::point::cleartext_remote(&url) {
+        line += " (WARNING: ws:// to another host sends app frames unencrypted; use wss:// or an SSH tunnel)";
+    }
+    (line + ". Frames flow only from a client with a target app.", None)
 }
 
-/// (status line, fix) for "Use my ChatGPT plan". The chatgpt provider is not ported.
+/// (status line, fix) for "Use my ChatGPT plan". Runs only `codex login
+/// status` and reports its category: never a token, never the CLI's output.
 pub fn chatgpt_plan_check(cfg: &Config) -> (String, Option<String>) {
+    use crate::providers::chatgpt;
+    chatgpt_plan_check_with(cfg, &|c: &Config| chatgpt::find_codex(&c.codex_bin, c.env.as_ref()), &|codex: &str| {
+        chatgpt::login_status(codex, &chatgpt::run_cli)
+    })
+}
+
+pub fn chatgpt_plan_check_with(
+    cfg: &Config,
+    find: &dyn Fn(&Config) -> Option<String>,
+    status: &dyn Fn(&str) -> &'static str,
+) -> (String, Option<String>) {
+    use crate::providers::chatgpt;
     let selected = matches!(split_spec(&cfg.provider).0.as_str(), "chatgpt" | "codex");
-    (
-        "not checked (provider chatgpt: is not ported to the Rust brain yet)".into(),
-        selected.then(|| "The ChatGPT plan is selected but this build has no chatgpt provider; use the Python brain.".into()),
-    )
+    let Some(codex) = find(cfg) else {
+        return (
+            "Codex CLI not found (optional: lets Freefall use your ChatGPT plan, provider chatgpt:)".into(),
+            selected.then(|| chatgpt::INSTALL_HINT.to_string()),
+        );
+    };
+    let state = status(&codex);
+    let words = match state {
+        "chatgpt" => "signed in with ChatGPT",
+        "api-key" => "signed in with an API key (not a ChatGPT plan)",
+        "signed-out" => "not signed in",
+        _ => "sign-in state unknown",
+    };
+    let line = format!("Codex CLI at {codex}, {words}{}", if selected { "; selected" } else { "; use it with --provider chatgpt:" });
+    let fix = (selected && matches!(state, "signed-out" | "unknown"))
+        .then(|| format!("The ChatGPT plan is selected but the Codex CLI is {words}. {}", chatgpt::SIGN_IN_HINT));
+    (line, fix)
 }
 
 fn port_open(host: &str, port: u16) -> bool {
@@ -327,7 +385,7 @@ fn port_open(host: &str, port: u16) -> bool {
     std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
 }
 
-async fn ping(spec: &str, cfg: &Config) -> String {
+pub(crate) async fn ping(spec: &str, cfg: &Config) -> String {
     let p = match crate::providers::get_provider(spec, cfg) {
         Ok(p) => p,
         Err(e) => return format!("FAIL {}: {}", e.kind, take_chars(&e.message, 160)),
@@ -435,13 +493,17 @@ pub fn cmd_doctor(args: &DoctorArgs, io: &mut Io) -> Result<i32, ConfigError> {
             let r = rt.block_on(ping(&spec, &cfg));
             let _ = writeln!(out, "  {spec:<40} {r}");
         }
+        rt.block_on(crate::providers::chatgpt::close_all()); // stop any Codex app-server a ping started
     }
     let (point_line, point_fix) = pointer_check(&cfg);
     let _ = writeln!(out, "Pointer lane: {point_line}");
     let (plan_line, plan_fix) = chatgpt_plan_check(&cfg);
     let _ = writeln!(out, "ChatGPT plan: {plan_line}");
     let keys: HashSet<String> = KEY_ENV_FOR.iter().filter(|(v, _)| cfg.api_key(v).is_some()).map(|(v, _)| v.to_string()).collect();
-    let up: HashSet<String> = local.iter().filter(|(_, s)| s.starts_with("reachable")).map(|(v, _)| v.clone()).collect();
+    let mut up: HashSet<String> = local.iter().filter(|(_, s)| s.starts_with("reachable")).map(|(v, _)| v.clone()).collect();
+    if plan_line.contains("signed in with ChatGPT") {
+        up.insert("chatgpt".into()); // the user's ChatGPT plan is a usable model with no key
+    }
     let mut fixes = doctor_fixes(&perms, &keys, &up, &cfg, &host_app(&cfg));
     fixes.extend(point_fix);
     fixes.extend(plan_fix);

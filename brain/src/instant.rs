@@ -302,6 +302,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::type_complexity)]
     fn grammar_matches() {
         let k = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let cases: Vec<(&str, &str, Box<dyn Fn(&Intent) -> bool>)> = vec![

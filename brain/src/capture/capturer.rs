@@ -47,6 +47,7 @@ pub struct Capturer {
 }
 
 impl Capturer {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         backend: Box<dyn CaptureBackend>,
         display: DisplayGeometry,

@@ -269,9 +269,12 @@ fn sse_data(body: ByteStream) -> Pin<Box<dyn Stream<Item = Result<Option<String>
     })
 }
 
+/// A boxed stream of SSE `data:` JSON objects.
+pub type JsonEventStream = Pin<Box<dyn Stream<Item = Result<serde_json::Map<String, Value>>> + Send>>;
+
 /// Parse SSE `data:` payloads into JSON objects (multi-line events, servers
 /// that omit blank separators, bad lines skipped).
-pub fn sse_events(body: ByteStream) -> Pin<Box<dyn Stream<Item = Result<serde_json::Map<String, Value>>> + Send>> {
+pub fn sse_events(body: ByteStream) -> JsonEventStream {
     Box::pin(async_stream::try_stream! {
         let mut pending: Vec<String> = Vec::new();
         let mut data_stream = sse_data(body);
@@ -315,7 +318,7 @@ pub fn sse_json(
     headers: Vec<(String, String)>,
     payload: Value,
     timing: Option<TimingCell>,
-) -> Pin<Box<dyn Stream<Item = Result<serde_json::Map<String, Value>>> + Send>> {
+) -> JsonEventStream {
     Box::pin(async_stream::try_stream! {
         let req = HttpRequest {
             method: "POST",

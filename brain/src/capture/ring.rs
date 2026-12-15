@@ -57,6 +57,19 @@ impl FrameRing {
         g.frames.push_back(frame.clone());
     }
 
+    /// Merge client-sent metadata into the kept frame with this sequence
+    /// number (`media.frame.meta`). False when no such frame is kept.
+    pub fn update_meta(&self, seq: u64, meta: serde_json::Map<String, serde_json::Value>) -> bool {
+        let mut g = self.inner.lock().unwrap();
+        match g.frames.iter_mut().find(|f| f.seq == seq) {
+            Some(f) => {
+                f.meta.extend(meta);
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn seq(&self) -> u64 {
         self.inner.lock().unwrap().seq
     }
