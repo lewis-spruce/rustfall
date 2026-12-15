@@ -610,7 +610,10 @@ impl<T: Transport> Client<T> {
             _ => {}
         }
         let target = self.binding();
-        safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent, target.is_some())?;
+        // `open` posts no input: Background needs no bound app for it. A bound
+        // (Private) session still opens only its target (`Opener`).
+        let open = matches!(line, Line::Open { .. });
+        safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent, target.is_some() || open)?;
         if line.is_show() {
             return self.run_show(c, &line);
         }
