@@ -1,18 +1,16 @@
-<h1 align="center">
-  <img src="assets/cursors/rustfall.svg" alt="rustfall: the Ember pointer searching Directory for Jev" width="1040">
-</h1>
+# rustfall
 
-<p align="center">
+The #1 open-source alternative to OpenAI Skydive, rewritten in Rust. Talk, it clicks. Voice + screen agent for macOS that works with any model.
+
+<p>
   <a href="https://github.com/lewis-spruce/rustfall/actions/workflows/ci.yml"><img src="https://github.com/lewis-spruce/rustfall/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
 </p>
 
-The #1 open-source alternative to OpenAI Skydive, rewritten in Rust. Talk, it clicks. Voice + screen agent for macOS that works with any model.
-
 ## What it is
 
-rustfall watches your screen, takes a request by text or voice, plans with the model you pick (OpenAI, Anthropic, Google Gemini, OpenRouter, the ChatGPT plan through your Codex CLI, or a local model through Ollama) and carries it out with clicks and keystrokes. A fast decision model handles quick judgements so the big model only plans. Dry-run is the default everywhere: it shows what it would do and posts nothing until you say so.
+rustfall watches your screen, takes a request (typed today; live microphone input is not wired up yet, see Status), plans with the model you pick (OpenAI, Anthropic, Google Gemini, OpenRouter, the ChatGPT plan through your Codex CLI, or a local model through Ollama) and carries it out with clicks and keystrokes. A separate decision model answers quick yes/no checks (risk, is it done) so the main model only plans. Dry-run is the default everywhere: it shows what it would do and posts nothing until you say so.
 
 It is one Rust workspace: the brain (planner, providers, safety gate, session server, MCP server), a macOS menu-bar app, a headless macOS client, and early Windows and Linux clients.
 
@@ -61,7 +59,6 @@ Other commands:
 rustfall serve --provider openrouter:anthropic/claude-haiku-5.5   # session server for the app and other clients, ws://127.0.0.1:8765/v1/session
 rustfall mcp                                                     # MCP over stdio (see below)
 rustfall replay runs/                                            # a recorded run with its timing table
-rustfall bench                                                   # capture and provider latency on your machine
 ```
 
 Settings come from `~/.config/rustfall/config.toml`, `./rustfall.toml` (which may not change keys, endpoints or binaries), `RUSTFALL_*` environment variables (any config field, for example `RUSTFALL_PROVIDER`) and flags. Keys are read from the environment; see `.env.example`.
@@ -72,7 +69,7 @@ Settings come from `~/.config/rustfall/config.toml`, `./rustfall.toml` (which ma
 
 To run the brain yourself, start `rustfall serve` first and the app uses it as is. Keys saved in the app are not sent to a brain you started; export them before `rustfall serve`.
 
-**Talk: hold ⌃Space** (Control and Space) from any app, or type in the popover. Before you have a model key, try an instant command such as "scroll down" from the onboarding dry run.
+**Ask** by typing in the popover. The talk shortcut (hold ⌃Space) is in the UI, but live microphone input is not wired up yet. Before you have a model key, try an instant command such as "scroll down" from the onboarding dry run.
 
 **Four modes**, picked in the popover:
 
@@ -85,7 +82,7 @@ To run the brain yourself, start `rustfall serve` first and the app uses it as i
 
 In every mode, **Esc twice** within one second stops everything. Actions that need your confirmation show a countdown with Cancel and Now.
 
-**Permissions.** Onboarding opens the right System Settings page for each: Screen Recording (frames for the model), Accessibility (pressing, focusing and inserting text; noticing when you take over), Microphone (push to talk), Input Monitoring (only if macOS refuses the listen-only input tap without it).
+**Permissions.** Onboarding opens the right System Settings page for each: Screen Recording (frames for the model), Accessibility (pressing, focusing and inserting text; noticing when you take over), Microphone (push to talk, once voice is wired up), Input Monitoring (only if macOS refuses the listen-only input tap without it).
 
 For scripts there is a headless client with the same stack and no UI: `clients/macos-app/build/rustfall-macos doctor`, or `rustfall-macos connect --fake` for fake backends.
 
@@ -136,15 +133,15 @@ This is a young rewrite. What has and has not been checked:
 
 | Verified | How |
 |---|---|
-| Dry-run parity with upstream Freefall | Same tasks on the scripted fake models produce the same commands and output |
-| Session server frames | Frame-for-frame parity with upstream's server on fake sessions; every frame validates against the protocol schema |
-| `chatgpt:` provider | Dry run against a real Codex CLI sign-in |
+| Dry-run parity with upstream Freefall | Compared on the scripted fake models |
+| Session server frames | Compared with upstream's server; frames validate against the protocol schema in `cargo test` |
+| `chatgpt:` provider | A dry run |
 | Client end to end | macOS and core clients against the real brain (`serve --test-brain`) with fake OS backends, in `cargo test` |
 
 | Not verified yet | Notes |
 |---|---|
 | Live input injection end to end | `--live`, Background and Drive have not been run end to end on a real desktop |
-| Microphone and live voice | Not wired up yet; voice works only from a WAV file |
+| Microphone and live voice | Not wired up yet |
 | Providers other than `chatgpt:` | Unit-tested against mocks, never run against the real APIs |
 | Realtime and Live providers | Gemini Live and OpenAI Realtime are untested against the real services |
 | Windows and Linux clients | Build and unit tests only; no runtime testing |
