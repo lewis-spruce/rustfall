@@ -187,6 +187,7 @@ pub struct Buddy {
     pub visible: bool,
     /// Acting on screen since the last Idle.
     pub acting: bool,
+    acted_at: f64,
     pub flight: Option<Flight>,
     pub bubble: Option<Bubble>,
     pub confirm: Option<Confirm>,
@@ -223,7 +224,8 @@ impl Buddy {
         self.state = s;
         match s {
             State::Idle => self.acting = false,
-            State::Working | State::Waiting => self.acting = true,
+            // A label alone moves nothing on screen; a confirm needs its pill.
+            State::Waiting => self.touch(),
             _ => {}
         }
         self.label = text.unwrap_or_else(|| s.word().to_string());
@@ -263,7 +265,7 @@ impl Buddy {
     /// Fly the hotspot to a global point.
     pub fn fly(&mut self, target: (f64, f64)) {
         self.hold_until = None;
-        self.acting = true;
+        self.touch();
         self.flight = Some(Flight::plan(self.tip, target, self.time));
     }
 
@@ -289,6 +291,18 @@ impl Buddy {
         self.hold_until = None;
     }
 
+    /// Something happened on screen now.
+    fn touch(&mut self) {
+        self.acting = true;
+        self.acted_at = self.time;
+    }
+
+    /// Seconds the cursor lingers after its last action: short once the
+    /// task is over, longer while it is still thinking about the next step.
+    fn linger(&self) -> f64 {
+        if matches!(self.state, State::Working | State::Thinking | State::Paused) { 20.0 } else { 4.0 }
+    }
+
     /// Drawn only while acting on screen: never at rest, never trailing.
     pub fn shown(&self) -> bool {
         self.visible && (self.acting || self.flight.is_some() || !self.marks.is_empty())
@@ -301,11 +315,22 @@ impl Buddy {
             self.tip = f.point(t);
             if f.finished(t) {
                 self.flight = None;
+                self.acted_at = t;
                 self.ripple = Some((f.end, t));
             }
         } else if !self.shown() {
             // Hidden: wait by the pointer so the next flight starts there.
             self.tip = (pointer.0 + REST_OFFSET.0, pointer.1 + REST_OFFSET.1);
+        }
+        // Never left standing: hide some time after the last action.
+        if self.acting
+            && self.state != State::Waiting
+            && self.confirm.is_none()
+            && self.flight.is_none()
+            && self.marks.is_empty()
+            && t - self.acted_at > self.linger()
+        {
+            self.acting = false;
         }
         if self.reset_at.is_some_and(|r| t > r) {
             self.set(State::Idle, Some(String::new()));
@@ -407,7 +432,15 @@ mod tests {
         assert_eq!(b.state, State::Idle);
         assert!(!b.shown(), "back to idle hides it");
         b.set(State::Working, None);
+        assert!(!b.shown(), "a label alone shows nothing");
+        b.fly((300.0, 300.0));
+        b.advance((0.0, 0.0), 12.0);
+        b.set(State::Listening, None);
+        b.advance((0.0, 0.0), 15.0);
         assert!(b.shown());
+        b.advance((0.0, 0.0), 16.5);
+        assert!(!b.shown(), "never left standing after the task");
+        b.fly((300.0, 300.0));
         b.visible = false;
         assert!(!b.shown(), "the setting is the master switch");
     }
