@@ -251,3 +251,58 @@ fn task_store_creates_a_private_data_dir() {
     drop(s);
     assert_eq!(mode(&home.join(".rustfall")), 0o700);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn held_modifier_makes_a_delete_combo() {
+    // Risk 0: only the combo rule can ask.
+    let d = risk(0);
+    let g = gate(&d);
+    let hold = cmd("hold cmd");
+    let press = cmd("press delete");
+    // Streamed: both assessed before either is finalized.
+    let vh = g.assess(&hold, None, "").await;
+    let vp = g.assess(&press, None, "").await;
+    assert_eq!(g.finalize(&hold, vh).await.action, "allow");
+    let v = g.finalize(&press, vp).await;
+    assert!(v.action == "confirm" && v.reason.starts_with("deletes"), "{v:?}");
+    // Sequential, and a right-hand modifier counts too.
+    let g = gate(&d);
+    check(&g, "hold rightcmd").await;
+    assert_eq!(check(&g, "press delete").await.action, "confirm");
+    check(&g, "release all").await;
+    assert_eq!(check(&g, "press delete").await.action, "allow");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn space_is_not_a_safe_key() {
+    let d = risk(0);
+    let g = gate(&d);
+    check(&g, "press space").await;
+    assert_eq!(d.calls().len(), 1, "space presses the focused button: it needs a risk check");
+}
+
+/// Answers every question with no score at all.
+struct NoScore;
+
+impl rustfall_brain::decide::base::Decider for NoScore {
+    fn name(&self) -> String {
+        "noscore".into()
+    }
+    fn decide<'a>(
+        &'a self,
+        questions: &'a [rustfall_brain::decide::base::Question],
+        _input: rustfall_brain::decide::base::DecideInput,
+    ) -> futures_util::future::BoxFuture<'a, rustfall_brain::error::Result<Vec<rustfall_brain::decide::base::Answer>>> {
+        Box::pin(async move {
+            Ok(questions.iter().map(|q| rustfall_brain::decide::base::Answer::new(&q.name, q.kind, "noscore")).collect())
+        })
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn decider_without_a_score_is_not_an_allow() {
+    // No score from the decider: the local heuristic decides, never a blind allow.
+    let g = SafetyGate::new(Some(Arc::new(NoScore)));
+    let v = check(&g, "type \"send the payment now\"").await;
+    assert!(v.action == "confirm" && v.backend.starts_with("local") && v.risk.is_some(), "{v:?}");
+}

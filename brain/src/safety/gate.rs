@@ -69,7 +69,9 @@ pub fn normalize_for_deny(text: &str) -> String {
 const WINDOWS_CONFIRM_COMBOS: &[&[&str]] = &[&["shift", "forwarddelete"]];
 /// Move to Trash, Empty Trash, delete immediately: deleting files.
 const CONFIRM_COMBOS: &[&[&str]] = &[&["cmd", "delete"], &["cmd", "shift", "delete"], &["cmd", "option", "delete"]];
-const SAFE_KEYS: &[&str] = &["up", "down", "left", "right", "tab", "escape", "pageup", "pagedown", "home", "end", "space"];
+/// Keys that only move focus or scroll. Not `space` or `return`: both press
+/// the focused button.
+const SAFE_KEYS: &[&str] = &["up", "down", "left", "right", "tab", "escape", "pageup", "pagedown", "home", "end"];
 /// Navigation / clipboard / view combos that cannot send, delete or buy anything.
 const SAFE_COMBOS: &[&[&str]] = &[
     &["cmd", "l"],
@@ -114,6 +116,11 @@ const WINDOWS_SAFE_COMBOS: &[&[&str]] = &[
 /// only moves keyboard focus inside the target app: no risk check.
 const CHECK_VERBS: &[&str] = &["click", "double", "drag", "type", "press", "el_press", "el_type", "open"];
 const TEXT_VERBS: &[&str] = &["type", "el_type"];
+
+/// `rightcmd` acts as `cmd`.
+fn normalize_key(k: &str) -> &str {
+    if k.starts_with("right") && k != "right" { &k["right".len()..] } else { k }
+}
 
 fn set_of<'a>(keys: impl IntoIterator<Item = &'a str>) -> HashSet<&'a str> {
     keys.into_iter().collect()
@@ -188,6 +195,12 @@ impl SafetyGate {
         }
     }
 
+    /// Keys held down by earlier `hold` commands (not the mouse button): a
+    /// later `press` acts as a combo with them.
+    fn held_keys(&self) -> Vec<String> {
+        self.held.lock().unwrap().iter().filter(|k| k.as_str() != "mouse").cloned().collect()
+    }
+
     pub fn rule_check(&self, cmd: &Command) -> Option<Verdict> {
         if TEXT_VERBS.contains(&cmd.verb.as_str()) {
             let text = cmd.text().unwrap_or("");
@@ -204,11 +217,8 @@ impl SafetyGate {
             }
         }
         if cmd.verb == "press" {
-            let keys: HashSet<&str> = cmd
-                .keys()
-                .iter()
-                .map(|k| if k.starts_with("right") && k != "right" { &k["right".len()..] } else { k.as_str() })
-                .collect();
+            let held = self.held_keys();
+            let keys: HashSet<&str> = cmd.keys().iter().chain(held.iter()).map(|k| normalize_key(k)).collect();
             let joined = cmd.keys().join("+");
             if self.windows && WINDOWS_CONFIRM_COMBOS.iter().any(|c| set_of(c.iter().copied()).is_subset(&keys)) {
                 return Some(Verdict::new("confirm", format!("deletes: {joined}")));
@@ -228,7 +238,8 @@ impl SafetyGate {
             return false;
         }
         if cmd.verb == "press" {
-            let keys = set_of(cmd.keys().iter().map(String::as_str));
+            let held = self.held_keys();
+            let keys: HashSet<&str> = cmd.keys().iter().chain(held.iter()).map(|k| normalize_key(k)).collect();
             let safe_keys = set_of(SAFE_KEYS.iter().copied());
             let combos = if self.windows { WINDOWS_SAFE_COMBOS } else { SAFE_COMBOS };
             return !(keys.is_subset(&safe_keys) || combos.iter().any(|c| set_of(c.iter().copied()) == keys));
@@ -260,7 +271,7 @@ impl SafetyGate {
             }
         }
         let answers = match answers {
-            Some(a) if !a.is_empty() => a,
+            Some(a) if a.first().is_some_and(|x| x.score.is_some()) => a,
             _ => {
                 // The keyword heuristic cannot see the screen. With an element
                 // it knows what is pressed or typed into, so the action alone
@@ -268,6 +279,8 @@ impl SafetyGate {
                 // nothing about its target: then the task decides.
                 if backend.is_empty() {
                     backend = "local".into();
+                } else if !backend.starts_with("local") {
+                    backend = format!("local ({backend} gave no score)");
                 }
                 self.fallback.answer(&question, if what.is_empty() { &text } else { &action })
             }
@@ -295,7 +308,15 @@ impl SafetyGate {
                     decision_ms: Some(ms),
                     backend,
                 },
-                _ => Verdict { action: "allow".into(), reason: String::new(), risk: score, decision_ms: Some(ms), backend },
+                Some(_) => Verdict { action: "allow".into(), reason: String::new(), risk: score, decision_ms: Some(ms), backend },
+                // No score from the decider or the fallback: never a silent allow.
+                None => Verdict {
+                    action: "confirm".into(),
+                    reason: "risk unknown".into(),
+                    risk: None,
+                    decision_ms: Some(ms),
+                    backend,
+                },
             };
         }
         v.unwrap_or_else(Verdict::allow)
@@ -317,6 +338,13 @@ impl SafetyGate {
 
     /// Ask the user for confirmation in command order.
     pub async fn finalize(&self, cmd: &Command, v: Verdict) -> Verdict {
+        // Assessments may run before an earlier `hold` was recorded: check the
+        // key rules again now, with every key held so far.
+        let v = match self.rule_check(cmd) {
+            // As in `assess`, a rule verdict beats a risk score.
+            Some(r) if v.action != "deny" => r,
+            _ => v,
+        };
         let mut v = self.ordered_verdict(cmd, v);
         if let Some(f) = &self.on_verdict {
             f(cmd.clone(), v.clone()).await;
@@ -352,24 +380,77 @@ impl SafetyGate {
     }
 }
 
+/// Lines from stdin, read by one long-lived thread. A per-prompt reader
+/// that timed out would stay blocked on stdin and swallow the next answer.
+type Lines = tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Option<String>>>;
+
+static STDIN_LINES: LazyLock<Lines> = LazyLock::new(|| {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        loop {
+            let mut line = String::new();
+            let got = match std::io::stdin().read_line(&mut line) {
+                Ok(0) | Err(_) => None,
+                Ok(_) => Some(line),
+            };
+            let end = got.is_none();
+            if tx.send(got).is_err() || end {
+                break;
+            }
+        }
+    });
+    tokio::sync::Mutex::new(rx)
+});
+
+/// Ask one question on `lines`: stale lines typed before the prompt are
+/// dropped, then only "y" or "yes" within `timeout` counts as yes.
+async fn ask(lines: &Lines, prompt: &str, timeout: Duration) -> bool {
+    let mut rx = lines.lock().await;
+    while let Ok(stale) = rx.try_recv() {
+        if stale.is_none() {
+            return false; // stdin is closed: nobody can answer
+        }
+    }
+    print!("{prompt}");
+    let _ = std::io::stdout().flush();
+    match tokio::time::timeout(timeout, rx.recv()).await {
+        Ok(Some(Some(answer))) => matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"),
+        _ => false,
+    }
+}
+
 /// Ask in the terminal; no answer within 60 s counts as "no".
 pub fn terminal_confirm() -> ConfirmFn {
     Arc::new(|cmd: Command, verdict: Verdict| {
         Box::pin(async move {
             let prompt = format!("\n[confirm] {}  ({}). Run it? [y/N] ", describe_command(&cmd), verdict.reason);
-            let read = tokio::task::spawn_blocking(move || {
-                print!("{prompt}");
-                let _ = std::io::stdout().flush();
-                let mut line = String::new();
-                match std::io::stdin().read_line(&mut line) {
-                    Ok(0) | Err(_) => None,
-                    Ok(_) => Some(line),
-                }
-            });
-            match tokio::time::timeout(Duration::from_secs(60), read).await {
-                Ok(Ok(Some(answer))) => matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"),
-                _ => false,
-            }
+            ask(&STDIN_LINES, &prompt, Duration::from_secs(60)).await
         }) as BoxFuture<'static, bool>
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_late_answer_is_not_taken_for_the_next_question() {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let lines: Lines = tokio::sync::Mutex::new(rx);
+        // Nobody answers the first prompt in time.
+        assert!(!ask(&lines, "", Duration::from_millis(10)).await);
+        // "y" typed after that timeout belonged to the first prompt: dropped.
+        tx.send(Some("y\n".into())).unwrap();
+        assert!(!ask(&lines, "", Duration::from_millis(10)).await);
+        // An answer typed after the prompt counts.
+        let answer = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            tx.send(Some("yes\n".into())).unwrap();
+            tx
+        });
+        assert!(ask(&lines, "", Duration::from_secs(5)).await);
+        let tx = answer.await.unwrap();
+        tx.send(None).unwrap(); // stdin closed
+        assert!(!ask(&lines, "", Duration::from_secs(5)).await);
+    }
 }

@@ -114,6 +114,18 @@ async fn live_mode_denies_unconfirmed_risky_action() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn gate_and_planner_disagreeing_on_live_fails_closed() {
+    // The planner runs live but the gate thinks it is a dry run: nobody is
+    // asked, so the confirm verdict must not run.
+    let mut h =
+        make(&["type \"delete everything\"\ndone \"x\"\n"], Opts::default().fake(FakeDecider::with(&[("risk", json!(4))])));
+    h.brain.cfg.dry_run = false;
+    let result = h.brain.run("t").await;
+    assert!(h.posted().is_empty());
+    assert_eq!(result.timings[0].extra_str("verdict"), Some("deny"));
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn kill_switch_stops_run() {
     let h = make(&[&"click 1 1\n".repeat(50)], Opts { delay: 0.01, ..Opts::default() });
     let ks = h.killswitch.clone();
