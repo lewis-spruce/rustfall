@@ -1,15 +1,13 @@
 #!/bin/sh
-# From a fresh clone to a working Freefall.app in one command.
+# From a fresh clone to a working Freefall app in one command.
 #
-#   scripts/install.sh            Python brain in .venv + Freefall.app (release build)
-#   scripts/install.sh --debug    faster debug build of the app
-#   scripts/install.sh --brain    only the Python brain (no Swift build)
-#   scripts/install.sh --open     open Freefall.app when done
+#   scripts/install.sh            native brain + Freefall menu-bar app (release build)
+#   scripts/install.sh --brain    only the brain (no app bundle)
+#   scripts/install.sh --open     open the app when done (needs the bundle script)
 #
-# Needs macOS 14+, the Command Line Tools (Swift 6) and Python 3.11+ (or uv,
-# which fetches Python for you). Installs pinned dependencies only, into
-# .venv inside this folder. Writes one small file that tells the app where
-# its brain lives: ~/Library/Application Support/Freefall/brain.json.
+# Needs macOS 14+ and a Rust toolchain (rustup). Builds with the pinned
+# Cargo.lock, inside this folder. Writes one small file that tells the app
+# where its brain lives: ~/Library/Application Support/Freefall/brain.json.
 # Nothing is installed system-wide and no key is asked for here.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,10 +17,9 @@ APP_BUILD=1
 OPEN=0
 for arg in "$@"; do
   case "$arg" in
-    --debug) FREEFALL_CONFIG=debug; export FREEFALL_CONFIG ;;
     --brain) APP_BUILD=0 ;;
     --open) OPEN=1 ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg (see --help)"; exit 2 ;;
   esac
 done
@@ -35,62 +32,58 @@ START=$(date +%s)
 MACOS_MAJOR=$(sw_vers -productVersion | cut -d. -f1)
 [ "$MACOS_MAJOR" -ge 14 ] || fail "Freefall needs macOS 14 or newer (this Mac has $(sw_vers -productVersion))."
 
-# ---------------------------------------------------------------- Python brain
-step "Python brain (.venv)"
-VENV="$ROOT/.venv"
-UV="$(command -v uv || true)"
-pick_python() {
-  for name in python3.13 python3.12 python3.11 python3; do
-    p="$(command -v "$name" || true)"
-    [ -n "$p" ] || continue
-    if "$p" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
-      echo "$p"; return 0
-    fi
+# ---------------------------------------------------------------- toolchain
+step "Rust toolchain"
+if ! command -v cargo >/dev/null 2>&1; then
+  for d in "$HOME/.cargo/bin" /opt/homebrew/opt/rustup/bin /usr/local/opt/rustup/bin; do
+    if [ -x "$d/cargo" ]; then PATH="$d:$PATH"; export PATH; break; fi
   done
-  return 1
-}
-if [ ! -x "$VENV/bin/python" ] || ! "$VENV/bin/python" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
-  rm -rf "$VENV"
-  if [ -n "$UV" ]; then
-    "$UV" venv --quiet --python ">=3.11" "$VENV"
-  else
-    PY="$(pick_python)" || fail "Python 3.11 or newer is missing. Install uv (https://docs.astral.sh/uv/) or Python from python.org or Homebrew (brew install python)."
-    "$PY" -m venv "$VENV"
-  fi
 fi
-echo "    $("$VENV/bin/python" --version) at $VENV"
-if [ -n "$UV" ]; then
-  "$UV" pip install --quiet --python "$VENV/bin/python" -e "$ROOT"
-else
-  "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check -e "$ROOT"
-fi
-"$VENV/bin/python" -m freefall.cli --version >/dev/null || fail "the brain did not import; see the pip output above"
-echo "    brain installed (pinned dependencies)"
+command -v cargo >/dev/null 2>&1 || fail "Rust is missing. Install it with rustup (https://rustup.rs), or: brew install rustup && rustup-init -y
+Then open a new terminal and run this script again."
+echo "    $(cargo --version)"
+xcode-select -p >/dev/null 2>&1 || fail "The Command Line Tools are missing (the linker). Install them: xcode-select --install"
 
-# Tell the app where its brain is. Paths only, never keys.
+# ---------------------------------------------------------------- build
+step "Build (release, locked)"
+if [ "$APP_BUILD" = 1 ]; then
+  cargo build --release --locked -p freefall-brain -p freefall-app
+else
+  cargo build --release --locked -p freefall-brain
+fi
+TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
+case "$TARGET_DIR" in /*) ;; *) TARGET_DIR="$ROOT/$TARGET_DIR" ;; esac
+BRAIN="$TARGET_DIR/release/freefall"
+[ -x "$BRAIN" ] || fail "the build finished but $BRAIN is missing"
+"$BRAIN" --version >/dev/null 2>&1 || fail "the brain at $BRAIN does not run; see the build output above"
+echo "    brain at $BRAIN"
+
+# Tell the app where its brain is. A path only, never keys.
 SUPPORT="$HOME/Library/Application Support/Freefall"
 mkdir -p "$SUPPORT"
-"$VENV/bin/python" -c 'import json, sys; json.dump({"python": sys.argv[1], "root": sys.argv[2]}, open(sys.argv[3], "w"), indent=2)' \
-  "$VENV/bin/python" "$ROOT" "$SUPPORT/brain.json"
+ESCAPED=$(printf '%s' "$BRAIN" | sed 's/\\/\\\\/g; s/"/\\"/g')
+printf '{\n  "brain": "%s"\n}\n' "$ESCAPED" > "$SUPPORT/brain.json"
 echo "    recorded in $SUPPORT/brain.json"
 
-# ---------------------------------------------------------------- Swift app
+# ---------------------------------------------------------------- app bundle
+BUNDLE="$ROOT/clients/macos-app/scripts/bundle.sh"
+BUNDLED=0
 if [ "$APP_BUILD" = 1 ]; then
-  step "Freefall.app (Swift)"
-  command -v swift >/dev/null 2>&1 || fail "Swift is missing. Install the Command Line Tools: xcode-select --install"
-  SWIFT_VERSION=$(swift --version 2>/dev/null | sed -n 's/.*Swift version \([0-9]*\)\..*/\1/p' | head -1)
-  [ "${SWIFT_VERSION:-0}" -ge 6 ] || fail "Swift 6 or newer is needed (found: $(swift --version 2>&1 | head -1)). Update the Command Line Tools."
-  "$ROOT/app/scripts/bundle.sh"
+  step "Freefall app bundle"
+  if [ -x "$BUNDLE" ]; then
+    "$BUNDLE"
+    BUNDLED=1
+  else
+    echo "    $BUNDLE not found: the app binary is built but not bundled"
+  fi
 fi
 
 # ---------------------------------------------------------------- done
 END=$(date +%s)
 step "Ready in $((END - START)) s"
-if [ "$APP_BUILD" = 1 ]; then
-  echo "    open app/build/Freefall.app     the app starts its brain by itself"
-fi
-echo "    make doctor                     check permissions and keys, with fixes in plain words"
-echo "    make brain                      run the brain by hand (for the CLI or another client)"
-if [ "$OPEN" = 1 ] && [ "$APP_BUILD" = 1 ]; then
-  open "$ROOT/app/build/Freefall.app"
+echo "    make doctor    check permissions and keys, with fixes in plain words"
+echo "    make brain     run the brain by hand (for the CLI or another client)"
+if [ "$OPEN" = 1 ] && [ "$BUNDLED" = 1 ]; then
+  APP="$(find "$ROOT/clients/macos-app" "$TARGET_DIR" -maxdepth 3 -name 'Freefall.app' -type d 2>/dev/null | head -1)"
+  if [ -n "$APP" ]; then open "$APP"; else echo "    could not find Freefall.app to open"; fi
 fi

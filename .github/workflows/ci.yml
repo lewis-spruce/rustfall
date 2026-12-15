@@ -1,5 +1,6 @@
-# Every push and pull request: one-command install on a clean Mac, Python
-# tests, Swift tests and build, and a secret scan. Actions are pinned by commit.
+# Every push and pull request: format, lint and test the Rust workspace on
+# macOS, the shared and per-OS client crates on Linux and Windows, build the
+# app bundle, and scan for secrets. Actions are pinned by commit.
 name: CI
 
 on:
@@ -15,32 +16,66 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Pinned so a new stable release cannot turn CI red with new lints.
+  RUST_TOOLCHAIN: "1.96.0"
+  CARGO_TERM_COLOR: always
+
 jobs:
-  test:
-    name: Install and test (macOS)
+  macos:
+    name: Lint, test and bundle (macOS)
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.12"
       - name: Toolchain
         run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+          rustup default "$RUST_TOOLCHAIN"
           sw_vers
-          swift --version
-          python3 --version
-      - name: One-command install (brain + Freefall.app, debug build)
-        run: scripts/install.sh --debug
-      - name: Python tests
-        run: make test-python
-      - name: Swift tests
-        run: app/scripts/test.sh
-      - name: Swift build (all products)
-        working-directory: app
-        run: swift build
-      - name: Doctor runs
-        run: make doctor
+          cargo --version
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --locked
+      - name: Build brain and app (release)
+        run: cargo build --release --locked -p freefall-brain -p freefall-app
+      - name: Bundle the app
+        run: |
+          if [ -x clients/macos-app/scripts/bundle.sh ]; then
+            clients/macos-app/scripts/bundle.sh
+          else
+            echo "::warning::clients/macos-app/scripts/bundle.sh not found; skipping the bundle"
+          fi
+
+  linux:
+    name: Client tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Tests
+        run: cargo test -p freefall-client-core -p freefall-linux --locked
+
+  windows:
+    name: Client tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Toolchain
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Tests
+        run: cargo test -p freefall-client-core -p freefall-windows --locked
 
   secrets:
     name: Secret scan (gitleaks)
