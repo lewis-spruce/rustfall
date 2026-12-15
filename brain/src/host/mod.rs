@@ -370,7 +370,7 @@ impl StopTap {
         on_input: Option<InputCallback>,
         on_kill: Option<KillCallback>,
     ) -> std::result::Result<StopTap, String> {
-        let last_input = Arc::new(Mutex::new(None));
+        let last_input: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
         #[cfg(target_os = "macos")]
         {
             let inner = macos::Tap::start(killswitch, on_input, on_kill, last_input.clone())?;

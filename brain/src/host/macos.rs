@@ -16,7 +16,7 @@ use rustfall_macos::capture::MacCapture;
 use rustfall_macos::events::{Kind, OsEvent as MacEvent};
 use rustfall_macos::poster::{CgPoster, PostTarget};
 use rustfall_macos::sys;
-use rustfall_macos::takeover::{PointerTolerance, Takeover};
+use rustfall_macos::takeover::{ObservedInput, PointerTolerance, Takeover};
 use rustfall_macos::tap::InputTap;
 
 use super::{CaptureSettings, Grabbed, Grabber, InputCallback, KillCallback};
@@ -179,34 +179,12 @@ impl Tap {
         last_input: Arc<Mutex<Option<Instant>>>,
     ) -> std::result::Result<Tap, String> {
         let (tap, rx) = InputTap::start()?;
-        let interrupts = on_input.is_some();
+        let mut logic = TapLogic::new(killswitch, on_input, on_kill, last_input);
         let reader = std::thread::Builder::new()
             .name("rustfall-stop-tap".into())
             .spawn(move || {
-                let safety = Safety::new(interrupts);
-                safety.set_busy(interrupts);
-                let mut takeover = Takeover::new(Mode::Drive, PointerTolerance::default(), Some(interrupts));
                 for e in rx {
-                    if e.is_ours() {
-                        continue;
-                    }
-                    *last_input.lock().unwrap() = Some(Instant::now());
-                    let Some(ue) = takeover.feed(&e, interrupts) else { continue };
-                    match safety.observe(ue) {
-                        Decision::KillAll => {
-                            killswitch.trigger("Esc pressed twice");
-                            if let Some(k) = &on_kill {
-                                k();
-                            }
-                        }
-                        Decision::Interrupt => {
-                            let _ = safety.take_pending();
-                            if let Some(cb) = &on_input {
-                                cb(if e.is_escape() { "key_down" } else { "input" });
-                            }
-                        }
-                        Decision::Ignore => {}
-                    }
+                    logic.feed(&e);
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -217,6 +195,56 @@ impl Tap {
         self.tap.stop(); // ends the run loop; the reader ends with the channel
         if let Some(t) = self.reader.take() {
             let _ = t.join();
+        }
+    }
+}
+
+/// What the stop tap does with each observed event (pure: tests feed it).
+struct TapLogic {
+    killswitch: Arc<KillSwitch>,
+    on_input: Option<InputCallback>,
+    on_kill: Option<KillCallback>,
+    last_input: Arc<Mutex<Option<Instant>>>,
+    safety: Safety,
+    takeover: Takeover,
+    interrupts: bool,
+}
+
+impl TapLogic {
+    fn new(
+        killswitch: Arc<KillSwitch>,
+        on_input: Option<InputCallback>,
+        on_kill: Option<KillCallback>,
+        last_input: Arc<Mutex<Option<Instant>>>,
+    ) -> Self {
+        // Without on_input (dry-run) only Esc twice matters.
+        let interrupts = on_input.is_some();
+        let safety = Safety::new(interrupts);
+        safety.set_busy(interrupts);
+        let takeover = Takeover::new(Mode::Drive, PointerTolerance::default(), Some(interrupts));
+        TapLogic { killswitch, on_input, on_kill, last_input, safety, takeover, interrupts }
+    }
+
+    fn feed(&mut self, e: &ObservedInput) {
+        if e.is_ours() {
+            return;
+        }
+        *self.last_input.lock().unwrap() = Some(Instant::now());
+        let Some(ue) = self.takeover.feed(e, self.interrupts) else { return };
+        match self.safety.observe(ue) {
+            Decision::KillAll => {
+                self.killswitch.trigger("Esc pressed twice");
+                if let Some(k) = &self.on_kill {
+                    k();
+                }
+            }
+            Decision::Interrupt => {
+                let _ = self.safety.take_pending();
+                if let Some(cb) = &self.on_input {
+                    cb(if e.is_escape() { "key_down" } else { "input" });
+                }
+            }
+            Decision::Ignore => {}
         }
     }
 }
@@ -279,5 +307,76 @@ mod tests {
         e.dy = -3;
         assert_eq!(to_mac(&e).unwrap().dy, -3);
         assert!(to_mac(&OsEvent::new("warp")).is_err());
+    }
+
+    /// Every key the brain can plan has the same code in the client.
+    #[test]
+    fn brain_key_names_post_the_same_codes() {
+        for (name, code) in crate::act::keys::KEY_CODES {
+            let m = to_mac(&OsEvent { key: Some(name.to_string()), ..OsEvent::new("key_down") }).unwrap();
+            assert_eq!(rustfall_macos::keys::code(m.key.as_deref().unwrap()), Some(*code), "{name}");
+        }
+    }
+
+    use rustfall_client_core::safety::EVENT_TAG;
+    use rustfall_macos::keys::ESCAPE_KEY_CODE;
+    use rustfall_macos::takeover::InputKind;
+
+    struct Seen {
+        logic: TapLogic,
+        ks: Arc<KillSwitch>,
+        kills: Arc<Mutex<u32>>,
+        inputs: Arc<Mutex<u32>>,
+    }
+
+    fn tap(live: bool) -> Seen {
+        let (ks, kills, inputs) = (Arc::new(KillSwitch::default()), Arc::new(Mutex::new(0)), Arc::new(Mutex::new(0)));
+        let (k2, i2) = (kills.clone(), inputs.clone());
+        let on_input: Option<InputCallback> = live.then(|| Arc::new(move |_: &str| *i2.lock().unwrap() += 1) as InputCallback);
+        let on_kill: KillCallback = Arc::new(move || *k2.lock().unwrap() += 1);
+        Seen { logic: TapLogic::new(ks.clone(), on_input, Some(on_kill), Arc::default()), ks, kills, inputs }
+    }
+
+    fn esc(t: f64) -> ObservedInput {
+        ObservedInput { key_code: Some(ESCAPE_KEY_CODE), ..ObservedInput::new(InputKind::KeyDown, t) }
+    }
+
+    fn mv(t: f64) -> ObservedInput {
+        ObservedInput { x: Some(100.0 + t * 1000.0), y: Some(100.0), ..ObservedInput::new(InputKind::MouseMove, t) }
+    }
+
+    #[test]
+    fn esc_twice_trips_the_kill_switch() {
+        let mut s = tap(false);
+        s.logic.feed(&esc(0.0));
+        s.logic.feed(&esc(2.5)); // too slow
+        assert!(!s.ks.stopped());
+        s.logic.feed(&esc(2.9));
+        assert!(s.ks.stopped() && *s.kills.lock().unwrap() == 1);
+        assert!(s.logic.last_input.lock().unwrap().is_some());
+
+        let mut ours = tap(false);
+        for t in [0.0, 0.3] {
+            ours.logic.feed(&ObservedInput { user_data: EVENT_TAG, ..esc(t) });
+        }
+        assert!(!ours.ks.stopped(), "our own posted Esc never stops anything");
+        assert!(ours.logic.last_input.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn user_input_interrupts_only_when_live_and_deliberate() {
+        let mut dry = tap(false);
+        dry.logic.feed(&ObservedInput::new(InputKind::MouseDown, 0.0));
+        assert_eq!(*dry.inputs.lock().unwrap(), 0);
+
+        let mut live = tap(true);
+        live.logic.feed(&mv(0.0));
+        live.logic.feed(&mv(0.1));
+        assert_eq!(*live.inputs.lock().unwrap(), 0, "two moves are not a takeover");
+        live.logic.feed(&mv(0.2));
+        assert_eq!(*live.inputs.lock().unwrap(), 1, "three moves within 250 ms are");
+        live.logic.feed(&ObservedInput::new(InputKind::MouseDown, 1.0));
+        assert_eq!(*live.inputs.lock().unwrap(), 2);
+        assert!(!live.ks.stopped());
     }
 }

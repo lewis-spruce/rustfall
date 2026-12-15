@@ -42,7 +42,8 @@ pub struct Common {
     /// 0 = display under cursor (default), N = Nth display
     #[arg(long)]
     pub display: Option<i64>,
-    /// hide an app from capture (macOS only)
+    /// not supported: run captures the whole display (minus rustfall's own
+    /// windows) and refuses this; limit capture with the app's Private mode
     #[arg(long = "exclude-app", value_name = "BUNDLE_ID")]
     pub exclude_app: Vec<String>,
     #[arg(long = "capture-backend", default_value = "auto", value_parser = ["auto", "sck", "mss"])]
