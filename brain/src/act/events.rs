@@ -120,6 +120,26 @@ pub const SCROLL_PX_PER_LINE: i64 = 40;
 /// CGEventKeyboardSetUnicodeString handles up to 20 UTF-16 units
 pub const TYPE_CHUNK: usize = 20;
 
+/// Split text into pieces of at most `max` UTF-16 units, never inside a
+/// character (an emoji outside the BMP is 2 units).
+pub fn utf16_chunks(text: &str, max: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let (mut cur, mut units) = (String::new(), 0);
+    for c in text.chars() {
+        let n = c.len_utf16();
+        if units + n > max && !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+            units = 0;
+        }
+        cur.push(c);
+        units += n;
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
 fn wheel_lines(d: i64) -> i64 {
     if d == 0 {
         return 0;
@@ -184,13 +204,10 @@ pub fn plan_events(cmd: &Command, mapping: Option<&Mapping>, held: &mut HeldStat
                 OsEvent { dx: lines_x, dy: lines_y, ..OsEvent::at("scroll", gx, gy, f) },
             ])
         }
-        ("type", Args::Text { text }) => {
-            let chars: Vec<char> = text.chars().collect();
-            Ok(chars
-                .chunks(TYPE_CHUNK)
-                .map(|c| OsEvent { text: Some(c.iter().collect()), flags: f, ..OsEvent::new("unicode") })
-                .collect())
-        }
+        ("type", Args::Text { text }) => Ok(utf16_chunks(text, TYPE_CHUNK)
+            .into_iter()
+            .map(|c| OsEvent { text: Some(c), flags: f, ..OsEvent::new("unicode") })
+            .collect()),
         ("press", Args::Keys { keys }) => {
             let mods: Vec<&str> = keys.iter().map(String::as_str).filter(|k| is_modifier(k)).collect();
             let mains: Vec<&str> = keys.iter().map(String::as_str).filter(|k| !is_modifier(k)).collect();
@@ -254,4 +271,23 @@ pub fn release_all(held: &mut HeldState) -> Vec<OsEvent> {
         evs.push(OsEvent::key_event("key_up", &k, flags));
     }
     evs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Chunks are counted in UTF-16 units (the CGEvent limit), not chars.
+    #[test]
+    fn type_chunks_count_utf16_units() {
+        let ascii = "a".repeat(45);
+        assert_eq!(utf16_chunks(&ascii, TYPE_CHUNK).iter().map(|c| c.len()).collect::<Vec<_>>(), [20, 20, 5]);
+        let emoji = "😀".repeat(15); // 2 units each
+        let chunks = utf16_chunks(&emoji, TYPE_CHUNK);
+        assert_eq!(chunks.iter().map(|c| c.encode_utf16().count()).collect::<Vec<_>>(), [20, 10]);
+        assert_eq!(chunks.concat(), emoji);
+        let odd = format!("{}😀", "a".repeat(19)); // the pair would straddle the limit
+        assert_eq!(utf16_chunks(&odd, TYPE_CHUNK), ["a".repeat(19), "😀".to_string()]);
+        assert!(utf16_chunks("", TYPE_CHUNK).is_empty());
+    }
 }
