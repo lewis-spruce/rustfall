@@ -968,6 +968,9 @@ impl App {
             }
             "demo" => self.run_demo(msg.get("instant").and_then(Value::as_bool) == Some(true)),
             "finish" => {
+                // Only the first finish reveals the composer (a second click
+                // arrives after the window is gone).
+                let first = self.windows.contains_key("onboarding");
                 self.settings.onboarded = true;
                 self.save();
                 self.close("onboarding");
@@ -978,6 +981,9 @@ impl App {
                 self.buddy.borrow_mut().set(State::Idle, Some(String::new()));
                 if !self.launch.demo {
                     self.connect();
+                }
+                if first {
+                    self.summon(); // empty: nothing is sent for the user
                 }
             }
             "replay" => {
