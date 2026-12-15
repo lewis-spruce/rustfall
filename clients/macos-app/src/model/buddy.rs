@@ -107,13 +107,27 @@ impl Flight {
             start: s,
             control: (mid.0 + n.0 * lift, mid.1 + n.1 * lift),
             end: t,
-            duration: (d / 900.0).clamp(0.55, 1.2),
+            // Rapid: a short hop lands in ~0.12 s, a full-screen one in ~0.28 s.
+            duration: (d / 5000.0).clamp(0.12, 0.28),
             start_time: at,
         }
     }
 
+    /// Fast out, soft landing.
     fn ease(u: f64) -> f64 {
-        if u < 0.5 { 4.0 * u * u * u } else { 1.0 - (-2.0 * u + 2.0).powi(3) / 2.0 }
+        1.0 - (1.0 - u).powi(4)
+    }
+
+    /// Fading particles behind the cursor at `t`: (point, strength 0..1),
+    /// newest first. Empty once the flight has landed and the tail caught up.
+    pub fn trail(&self, t: f64) -> Vec<((f64, f64), f64)> {
+        const N: usize = 9;
+        const STEP: f64 = 0.011;
+        (1..=N)
+            .map(|i| (t - i as f64 * STEP, 1.0 - i as f64 / (N + 1) as f64))
+            .filter(|(at, _)| *at > self.start_time && *at < self.start_time + self.duration)
+            .map(|(at, k)| (self.point(at), k))
+            .collect()
     }
 
     pub fn finished(&self, t: f64) -> bool {
@@ -313,10 +327,12 @@ impl Buddy {
         self.time = t;
         if let Some(f) = self.flight {
             self.tip = f.point(t);
-            if f.finished(t) {
-                self.flight = None;
+            if f.finished(t) && self.ripple.is_none_or(|(p, _)| p != f.end) {
                 self.acted_at = t;
                 self.ripple = Some((f.end, t));
+            }
+            if f.finished(t) && f.trail(t).is_empty() {
+                self.flight = None;
             }
         } else if !self.shown() {
             // Hidden: wait by the pointer so the next flight starts there.
@@ -370,7 +386,11 @@ mod tests {
         assert!(f.control.1 < 500.0, "arcs up the screen");
         assert_eq!(f.point(0.0), (0.0, 500.0));
         assert_eq!(f.point(f.duration), (400.0, 500.0));
-        assert!((0.55..=1.2).contains(&f.duration));
+        assert!((0.12..=0.28).contains(&f.duration));
+        assert!(f.trail(f.start_time).is_empty());
+        let mid = f.trail(f.start_time + f.duration / 2.0);
+        assert!(!mid.is_empty() && mid.windows(2).all(|w| w[0].1 > w[1].1), "fades along the tail");
+        assert!(f.trail(f.start_time + f.duration + 0.2).is_empty());
         let mut b = Buddy::new((0.0, 0.0));
         b.fly((300.0, 300.0));
         b.advance((0.0, 0.0), 0.01);

@@ -13,7 +13,7 @@ use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSBackingStoreType, NSBezierPath, NSColor, NSEvent, NSFont, NSFontAttributeName, NSFontWeightMedium, NSFontWeightSemibold,
     NSForegroundColorAttributeName, NSImage, NSPanel, NSScreen, NSScreenSaverWindowLevel, NSStringDrawing, NSView,
-    NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask,
+    NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{MainThreadMarker, NSData, NSDictionary, NSPoint, NSRect, NSSize, NSString};
 
@@ -245,6 +245,15 @@ impl OverlayView {
                     c.setLineWidth(1.5);
                     hex(CANOPY, a).setStroke();
                     c.stroke();
+                }
+            }
+            // A subtle particle trail while it flies (skipped with Reduce Motion).
+            if let Some(f) = b.flight.filter(|_| !NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()) {
+                for (p, k) in f.trail(b.time) {
+                    let p = self.local(p);
+                    let dot = circle((p.0 + 6.0, p.1 + 6.0), 0.8 + 2.6 * k);
+                    hex(CANOPY, 0.42 * k * k).setFill();
+                    dot.fill();
                 }
             }
             let (ox, oy) = buddy::ember_origin(tip);
