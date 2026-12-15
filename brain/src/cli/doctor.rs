@@ -78,8 +78,8 @@ pub fn perm_checks() -> Vec<Perm> {
 pub fn perm_checks() -> Vec<Perm> {
     vec![
         perm("Screen capture", "ok", "capture (no permission prompt on Windows)"),
-        perm("Input injection", "limited", "--live (not ported to the Rust brain yet)"),
-        perm("Microphone", "not checked", "--voice (not ported to the Rust brain yet)"),
+        perm("Input injection", "limited", "--live (not implemented yet)"),
+        perm("Microphone", "not checked", "--voice (not implemented yet)"),
     ]
 }
 

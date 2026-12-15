@@ -117,9 +117,6 @@ fn bench_live_cmd(args: &BenchArgs, io: &mut Io) -> i32 {
     );
     let _bench = Bench::new(rustfall, fixture, out_dir);
     // The timed runs drive an in-process server session (crate::server).
-    let _ = writeln!(
-        io.err,
-        "rustfall bench live: the timed runs need the brain server, which is not ported to the Rust brain yet; use the Python brain"
-    );
+    let _ = writeln!(io.err, "rustfall bench live: the timed runs are not implemented yet");
     2
 }
