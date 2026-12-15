@@ -387,8 +387,7 @@ impl App {
         let app = NSApplication::sharedApplication(self.mtm);
         if let Some((w, _)) = self.windows.get(name) {
             w.makeKeyAndOrderFront(None);
-            #[allow(deprecated)]
-            app.activateIgnoringOtherApps(true);
+            app.activate();
             return;
         }
         let (size, title) = match name {
@@ -402,8 +401,7 @@ impl App {
         w.setContentView(Some(&web));
         w.center();
         w.makeKeyAndOrderFront(None);
-        #[allow(deprecated)]
-        app.activateIgnoringOtherApps(true);
+        app.activate();
         self.rendered.remove(name);
         self.dirty = true;
         self.windows.insert(name.into(), (w, web));
