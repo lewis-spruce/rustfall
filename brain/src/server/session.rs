@@ -1097,7 +1097,7 @@ impl Session {
     fn instant_reason(why: &str) -> String {
         let key = why.split(':').next().unwrap_or(why);
         match key {
-            "open_not_found" => "no app or folder by that name".into(),
+            "open_not_found" => "no app, folder or web address by that name".into(),
             "off_target_app" => "this session only acts in its target app".into(),
             "stale_target" => "the screen changed; try again".into(),
             "mode_unavailable" => "that mode is not available".into(),
@@ -1156,6 +1156,17 @@ impl Session {
                         },
                         None => "stopped".into(),
                     };
+                    // "open lichess": not an app, folder or web address; the model may know what is meant.
+                    if intent.kind == "open" && why.starts_with("open_not_found") {
+                        let cfg = self.cfg();
+                        let b = (!scripted(&cfg.provider) || self.scripted_ok(&self.mode()))
+                            .then(|| self.brain(None, decider.as_deref(), true, None).ok())
+                            .flatten();
+                        if let Some(b) = b {
+                            self.st().stopped.remove(&t.id);
+                            return self.plan(b, t).await;
+                        }
+                    }
                     let message =
                         format!("\u{201c}{}\u{201d} did not run: {}", take_chars(&t.title, 80), Self::instant_reason(&why));
                     self.emit("error", json!({"code": "instant", "message": take_chars(&message, 300)}));

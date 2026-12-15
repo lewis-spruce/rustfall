@@ -273,7 +273,12 @@ fn again_repeats_the_last_scroll_and_click_uses_the_pointer() {
         let c = ws.command().await;
         assert_eq!(c["line"], "open \"Nonexistent\"");
         ws.ack(&c, false, Some("open_not_found")).await;
-        assert!(ws.until("error", json!({"code": "instant"})).await["message"].as_str().unwrap().contains("no app or folder"));
+        assert!(
+            ws.until("error", json!({"code": "instant"})).await["message"]
+                .as_str()
+                .unwrap()
+                .contains("no app, folder or web address")
+        );
     });
 }
 
@@ -308,6 +313,29 @@ fn unmatched_text_still_goes_to_the_model() {
             assert!(s.wait_idle(3.0).await);
         }
         assert_eq!(*built.lock().unwrap(), ["openai:gpt-6-luna", "openai:gpt-6-luna"]);
+    });
+}
+
+#[test]
+fn an_instant_open_that_finds_nothing_goes_to_the_model() {
+    run(async {
+        let built = Arc::new(Mutex::new(vec![]));
+        let f = recording_provider(fake(&["open \"lichess.org\"\ndone \"ok\"\n"]), built.clone());
+        let create = json!({"mode": "dry-run", "modes": ["dry-run"]});
+        let (mut ws, s) = client(config("openai:gpt-6-luna", "fake", "fake:search"), f, create).await;
+        ws.send("input.text.append", json!({"text": "open lichess"})).await;
+        let c = ws.command().await;
+        assert_eq!(c["line"], "open \"lichess\"");
+        ws.ack(&c, false, Some("open_not_found")).await;
+        ws.until("computer.label.updated", json!({"label": "Thinking"})).await;
+        let c = ws.command().await;
+        assert_eq!(c["line"], "open \"lichess.org\"");
+        ws.ack(&c, true, None).await;
+        let c = ws.command().await;
+        assert_eq!(c["line"], "done \"ok\"");
+        ws.ack(&c, true, None).await;
+        assert!(s.wait_idle(3.0).await);
+        assert_eq!(*built.lock().unwrap(), ["openai:gpt-6-luna"]);
     });
 }
 
