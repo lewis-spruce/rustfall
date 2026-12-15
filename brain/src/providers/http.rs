@@ -71,6 +71,7 @@ impl ReqwestTransport {
         crate::tls::install_provider();
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(60))
             .build()
@@ -84,6 +85,7 @@ impl ReqwestTransport {
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(timeout)
             .build()
             .map_err(|e| Error::new("ProviderError", format!("cannot start the HTTP client: {e}")))?;
