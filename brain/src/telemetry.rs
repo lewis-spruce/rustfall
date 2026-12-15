@@ -29,16 +29,12 @@ pub fn new_session_id() -> String {
     format!("{}-{}", local_timestamp(), random_hex(6))
 }
 
+/// `n` hex digits from the OS random source.
 pub fn random_hex(n: usize) -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher, Hasher};
-    let mut out = String::new();
-    while out.len() < n {
-        let mut h = RandomState::new().build_hasher();
-        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
-        out.push_str(&format!("{:016x}", h.finish()));
-    }
-    out[..n].to_string()
+    let mut raw = vec![0u8; n.div_ceil(2)];
+    getrandom::fill(&mut raw).expect("OS random source");
+    let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+    hex[..n].to_string()
 }
 
 #[cfg(unix)]
