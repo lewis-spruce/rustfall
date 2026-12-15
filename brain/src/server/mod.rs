@@ -2,7 +2,12 @@
 //!
 //! The brain listens on loopback (`ws://127.0.0.1:8765/v1/session`) unless
 //! the user opts into a remote brain. Browsers are refused: any request with
-//! an `Origin` header gets 403 at the handshake.
+//! an `Origin` header gets 403 at the handshake. Every handshake must carry
+//! `Authorization: Bearer <token>` (a random token per brain launch, compared
+//! in constant time) or it gets 401. The token comes from
+//! `RUSTFALL_BRAIN_TOKEN` (set by the app that starts the brain) or is
+//! generated, and is written 0600 to ~/.rustfall/brain-<port>.token so local
+//! clients of an already running brain can read it.
 //!
 //! POSIX uses a unix socket in ~/.rustfall (0700) for MCP control. Windows
 //! has no unix socket here, so there the control channel is a loopback TCP
@@ -87,6 +92,69 @@ pub struct Hub {
     pub cfg: Config,
     pub factories: Factories,
     sessions: Mutex<Vec<Arc<Session>>>,
+    /// Required as `Authorization: Bearer <token>` on every WebSocket handshake.
+    token: String,
+}
+
+/// The env var that hands the brain its WebSocket token.
+pub const TOKEN_ENV: &str = "RUSTFALL_BRAIN_TOKEN";
+/// Shortest token accepted from the environment (32 random bytes in hex = 64).
+pub const MIN_TOKEN_LEN: usize = 32;
+
+/// 32 random bytes as lowercase hex.
+pub fn new_token() -> Result<String> {
+    let mut raw = [0u8; 32];
+    getrandom::fill(&mut raw).map_err(|e| Error::new("OSError", e.to_string()))?;
+    Ok(raw.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The token from `RUSTFALL_BRAIN_TOKEN`, else a fresh one. A token that is
+/// set but too short or not plain ASCII is refused, never weakened.
+pub fn token_from_env(value: Option<String>) -> Result<String> {
+    match value {
+        None => new_token(),
+        Some(t) if t.len() >= MIN_TOKEN_LEN && t.bytes().all(|b| b.is_ascii_graphic()) => Ok(t),
+        Some(_) => {
+            Err(Error::new("ValueError", format!("{TOKEN_ENV} must be at least {MIN_TOKEN_LEN} printable ASCII characters")))
+        }
+    }
+}
+
+/// ~/.rustfall/brain-<port>.token: where local clients find the token of the
+/// brain on `port`.
+pub fn token_path(home: &Path, port: u16) -> Result<PathBuf> {
+    let control = socket_path(home, port)?; // creates and checks the private folder
+    Ok(control.with_file_name(format!("brain-{port}.token")))
+}
+
+/// Write `token` owner-only (0600) next to the control endpoint; the file is
+/// removed when the returned guard drops.
+pub fn write_token_file(home: &Path, port: u16, token: &str) -> Result<impl Drop + use<>> {
+    let path = token_path(home, port)?;
+    let tmp = path.with_extension(format!("token.{}.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let written = opts.open(&tmp).and_then(|mut f| {
+        use std::io::Write as _;
+        f.write_all(token.as_bytes())
+    });
+    if let Err(e) = written.and_then(|()| std::fs::rename(&tmp, &path)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(Error::new("OSError", e.to_string()));
+    }
+    Ok(RemoveOnDrop(path))
+}
+
+/// True when `header` is exactly `Bearer <token>`.
+pub fn bearer_matches(header: Option<&[u8]>, token: &str) -> bool {
+    let Some(h) = header.and_then(|h| h.strip_prefix(b"Bearer ")) else { return false };
+    constant_time(h, token.as_bytes())
 }
 
 fn close_frame(code: u16, reason: &str) -> Message {
@@ -98,8 +166,19 @@ impl Hub {
         Self::with_factories(cfg, Factories::default())
     }
 
+    /// A hub with a fresh random token (see [`Hub::token`]).
     pub fn with_factories(cfg: Config, factories: Factories) -> Arc<Self> {
-        Arc::new(Hub { cfg, factories, sessions: Mutex::new(Vec::new()) })
+        let token = new_token().expect("the OS random source");
+        Self::with_token(cfg, factories, token)
+    }
+
+    pub fn with_token(cfg: Config, factories: Factories, token: String) -> Arc<Self> {
+        Arc::new(Hub { cfg, factories, sessions: Mutex::new(Vec::new()), token })
+    }
+
+    /// The bearer token every WebSocket handshake must present.
+    pub fn token(&self) -> &str {
+        &self.token
     }
 
     pub fn sessions(&self) -> Vec<Arc<Session>> {
@@ -114,13 +193,24 @@ impl Hub {
     {
         let path = Arc::new(Mutex::new(String::new()));
         let seen = path.clone();
+        let token = self.token.clone();
         let check = move |req: &Request, resp: Response| -> std::result::Result<Response, ErrorResponse> {
+            use tokio_tungstenite::tungstenite::http::StatusCode;
             *seen.lock().unwrap() = req.uri().path().to_string();
+            let refuse = |status: StatusCode, why: &str| {
+                let mut refused = ErrorResponse::new(Some(why.into()));
+                *refused.status_mut() = status;
+                Err(refused)
+            };
             if req.headers().contains_key("origin") {
                 // A browser page: never let a website drive this computer.
-                let mut refused = ErrorResponse::new(Some("browser origins are not allowed".into()));
-                *refused.status_mut() = tokio_tungstenite::tungstenite::http::StatusCode::FORBIDDEN;
-                return Err(refused);
+                return refuse(StatusCode::FORBIDDEN, "browser origins are not allowed");
+            }
+            let auth = req.headers().get("authorization").map(|v| v.as_bytes());
+            if !bearer_matches(auth, &token) {
+                // Any local process (or the network with --remote-brain) could
+                // otherwise drive this computer and spend the keys.
+                return refuse(StatusCode::UNAUTHORIZED, "missing or wrong brain token");
             }
             Ok(resp)
         };
@@ -283,9 +373,7 @@ async fn serve_control(hub: Arc<Hub>, path: PathBuf) -> Result<()> {
 
 #[cfg(not(unix))]
 async fn serve_control(hub: Arc<Hub>, path: PathBuf) -> Result<()> {
-    let mut raw = [0u8; 32];
-    getrandom::fill(&mut raw).map_err(|e| Error::new("OSError", e.to_string()))?;
-    let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+    let token = new_token()?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| Error::new("OSError", e.to_string()))?;
     let port = listener.local_addr().map_err(|e| Error::new("OSError", e.to_string()))?.port();
     let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
@@ -312,10 +400,16 @@ impl Drop for RemoveOnDrop {
 }
 
 /// Listen for app sessions and MCP control until Ctrl-C. `home` holds the
-/// control endpoint.
-pub async fn serve(listener: tokio::net::TcpListener, port: u16, cfg: Config, home: &Path) -> Result<()> {
-    let hub = Hub::new(cfg);
+/// control endpoint and the token file. `token`: the WebSocket bearer token
+/// (None: generate one).
+pub async fn serve(listener: tokio::net::TcpListener, port: u16, cfg: Config, home: &Path, token: Option<String>) -> Result<()> {
+    let token = match token {
+        Some(t) => t,
+        None => new_token()?,
+    };
     let path = socket_path(home, port)?;
+    let _token_file = write_token_file(home, port, &token)?;
+    let hub = Hub::with_token(cfg, Factories::default(), token);
     tokio::select! {
         _ = accept_websockets(hub.clone(), listener) => Ok(()),
         r = serve_control(hub, path) => r,

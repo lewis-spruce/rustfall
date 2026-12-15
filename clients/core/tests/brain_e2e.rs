@@ -47,6 +47,7 @@ fn repo() -> PathBuf {
 fn brain() -> Option<FakeBrain> {
     let root = repo();
     let mut cmd = Command::new(native_brain::brain_bin()?);
+    let token = rustfall_client_core::transport::new_token().unwrap();
     cmd.args(["serve", "--test-brain"]);
     let data = root.join(".scratch/fake-brain");
     std::fs::create_dir_all(&data).unwrap();
@@ -58,6 +59,7 @@ fn brain() -> Option<FakeBrain> {
         .env_remove("ANTHROPIC_API_KEY")
         .env_remove("GEMINI_API_KEY")
         .env_remove("OPENROUTER_API_KEY")
+        .env(rustfall_client_core::transport::TOKEN_ENV, &token)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -66,6 +68,8 @@ fn brain() -> Option<FakeBrain> {
     let mut line = String::new();
     BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let port = line.trim().strip_prefix("PORT ").unwrap_or_else(|| panic!("fake brain said {line:?}"));
+    // The brain demands this token; the transport sends it for this port.
+    rustfall_client_core::transport::set_brain_token(port.parse().unwrap(), &token);
     Some(FakeBrain { child, url: format!("ws://127.0.0.1:{port}/v1/session") })
 }
 

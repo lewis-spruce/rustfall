@@ -6,6 +6,22 @@ Each text frame is one JSON envelope `{type, id, session, ts, data}` and
 validates against the schema; binary frames carry media with a 13-byte header
 (`x-media`).
 
+## Connecting
+
+The handshake must carry `Authorization: Bearer <token>`; without it, or with
+the wrong token, the brain answers 401 (a request with an `Origin` header gets
+403 first). The token is 32 random bytes in hex, new for every brain launch:
+
+- rustfall.app makes one when it starts the brain and hands it to the brain
+  and its own client (`RUSTFALL_BRAIN_TOKEN` in the brain's environment).
+- A brain started without `RUSTFALL_BRAIN_TOKEN` makes its own.
+- Either way the brain writes it owner-only (0600) to
+  `~/.rustfall/brain-<port>.token` and removes it on exit, so a client of a
+  brain already running on this machine reads it from there.
+
+The brain never prints the token. `--remote-brain` changes only the listen
+address; the token is still required, and the remote client gets it out of band.
+
 ## What the file holds
 
 - `$defs/Envelope`: the envelope, the list of event types, and which `data`
@@ -45,4 +61,5 @@ on one side and not here fails the tests.
   brain (`client.state.frontmost_app` is the target's name or null).
 - Esc twice stops everything (`computer.input.nack` with scope `escape`).
 - A client without UI denies every `confirm.request`.
-- The brain listens on loopback only unless the user opts into a remote brain.
+- The brain listens on loopback only unless the user opts into a remote brain,
+  and every connection presents the brain token.

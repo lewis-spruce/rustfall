@@ -8,6 +8,9 @@
 //! and only for a brain this object starts: a brain someone else runs, or a
 //! remote one, is used as is and the keys are not even read.
 //!
+//! Each start makes a fresh WebSocket token: the child gets it in its
+//! environment, and this process's client transport uses it for that port.
+//!
 //! The child's stdin is a pipe this process holds; the brain exits when it
 //! closes, so a crashed app never leaves a brain behind.
 
@@ -67,6 +70,8 @@ pub struct BrainProcess {
     stdin: Option<ChildStdin>,
     pub spec: Option<String>,
     keys_print: Option<u64>,
+    /// The port of the brain we started, whose token the transport holds.
+    port: Option<u16>,
     pub start_timeout: Duration,
     /// None: read `brain.json` at start.
     pub install: Option<Install>,
@@ -88,6 +93,7 @@ impl BrainProcess {
             stdin: None,
             spec: None,
             keys_print: None,
+            port: None,
             start_timeout: Duration::from_secs(25),
             install: None,
             bundle_path: String::new(),
@@ -148,7 +154,11 @@ impl BrainProcess {
             Ok((a, b)) => (Stdio::from(a), Stdio::from(b)),
             Err(_) => (Stdio::null(), Stdio::null()),
         };
-        let env = brain_launch::child_environment(&self.base_environment, keys);
+        let token = match rustfall_client_core::transport::new_token() {
+            Ok(t) => t,
+            Err(e) => return Outcome::Failed(format!("Could not start the brain: {e}")),
+        };
+        let env = brain_launch::child_environment(&self.base_environment, keys, &token);
         let spawned = Command::new(&cmd.executable)
             .args(&cmd.arguments)
             .env_clear()
@@ -165,6 +175,8 @@ impl BrainProcess {
         };
         self.stdin = child.stdin.take();
         self.child = Some(child);
+        rustfall_client_core::transport::set_brain_token(port, &token);
+        self.port = Some(port);
         self.spec = Some(provider_spec.into());
         self.keys_print = Some(brain_launch::fingerprint(keys));
         let deadline = Instant::now() + self.start_timeout;
@@ -211,6 +223,9 @@ impl BrainProcess {
             }
             let _ = c.wait();
         }
+        if let Some(port) = self.port.take() {
+            rustfall_client_core::transport::clear_brain_token(port);
+        }
         self.stdin = None;
         self.spec = None;
         self.keys_print = None;
@@ -219,6 +234,9 @@ impl BrainProcess {
     /// Close the child's stdin as an app crash would, and forget the child
     /// (tests: the brain must exit on its own).
     pub fn simulate_app_exit(&mut self) -> Option<Child> {
+        if let Some(port) = self.port.take() {
+            rustfall_client_core::transport::clear_brain_token(port);
+        }
         self.stdin = None;
         self.spec = None;
         self.keys_print = None;
@@ -328,6 +346,16 @@ mod tests {
         assert!(listening("127.0.0.1", port));
         assert!(b.log_tail(4000).contains("provider=fake:demo"), "log: {}", b.log_tail(4000));
         assert!(!b.log_tail(100_000).contains(&key));
+        // The client transport holds the token of the brain we started.
+        use rustfall_client_core::transport::{WsTransport, brain_token, set_brain_token};
+        let url = format!("ws://127.0.0.1:{port}/v1/session");
+        let token = brain_token(port).expect("the token of our brain");
+        assert!(!b.log_tail(100_000).contains(&token), "the token is never logged");
+        assert!(WsTransport::connect(&url, Duration::from_secs(5)).is_ok());
+        set_brain_token(port, &"0".repeat(64));
+        let refused = WsTransport::connect(&url, Duration::from_secs(5)).err().expect("a wrong token is refused");
+        assert!(refused.contains("401"), "{refused}");
+        set_brain_token(port, &token);
         // Same spec and keys: kept. Changed key: restarted.
         assert_eq!(b.ensure(&format!("ws://127.0.0.1:{port}/v1/session"), "fake:demo", || keys.clone()), Outcome::Started);
         let mut child = b.simulate_app_exit().unwrap();

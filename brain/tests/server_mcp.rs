@@ -172,12 +172,20 @@ fn bridge_reaches_the_app_session_through_the_control_socket() {
         let port = listener.local_addr().unwrap().port();
         let brain_home = home.clone();
         let brain = tokio::spawn(async move {
-            rustfall_brain::server::serve(listener, port, config("fake", "fake", "fake:search"), &brain_home).await
+            rustfall_brain::server::serve(listener, port, config("fake", "fake", "fake:search"), &brain_home, None).await
         });
         let sock = home.join(format!(".rustfall/control-{port}.sock"));
-        while !sock.exists() {
+        let token_file = home.join(format!(".rustfall/brain-{port}.token"));
+        while !sock.exists() || !token_file.exists() {
             tokio::task::yield_now().await;
         }
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&token_file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "the token file is owner-only");
+        }
+        let token = std::fs::read_to_string(&token_file).unwrap();
+        assert_eq!(token.len(), 64);
         let local_built = Arc::new(Mutex::new(0));
         let built = local_built.clone();
         let factory = Box::new(move || {
@@ -189,8 +197,11 @@ fn bridge_reaches_the_app_session_through_the_control_socket() {
         assert_eq!(bridge.call("tasks", args(json!({}))).await.unwrap(), json!([]));
         assert_eq!(*local_built.lock().unwrap(), 1);
         // An app connects (offering background mode).
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
         let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        let (mut ws, _) = tokio_tungstenite::client_async(format!("ws://127.0.0.1:{port}/v1/session"), stream).await.unwrap();
+        let mut req = format!("ws://127.0.0.1:{port}/v1/session").into_client_request().unwrap();
+        req.headers_mut().insert("authorization", format!("Bearer {token}").parse().unwrap());
+        let (mut ws, _) = tokio_tungstenite::client_async(req, stream).await.unwrap();
         let create = json!({"type": "session.create", "data": {"mode": "dry-run", "modes": ["dry-run", "background"]}});
         ws.send(Message::text(create.to_string())).await.unwrap();
         let mut answer = Value::Null;
@@ -209,6 +220,7 @@ fn bridge_reaches_the_app_session_through_the_control_socket() {
         assert_eq!(err.message, "mode unavailable on this client");
         brain.abort();
         let _ = brain.await;
+        assert!(!token_file.exists(), "the token file goes when the brain stops");
         let _ = std::fs::remove_dir_all(home);
     });
 }

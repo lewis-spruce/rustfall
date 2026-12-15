@@ -3,12 +3,21 @@
 //! The skeleton speaks plain `ws://` to a brain on this machine only
 //! (127.0.0.1, ::1 or localhost). A remote brain over `wss://` is a later,
 //! opt-in step.
+//!
+//! Every handshake carries `Authorization: Bearer <token>`. The token of the
+//! brain on a port is, in order: the one this process gave the brain it
+//! started ([`set_brain_token`]), `RUSTFALL_BRAIN_TOKEN`, or
+//! `~/.rustfall/brain-<port>.token` (written 0600 by a running brain).
 
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+use tungstenite::client::IntoClientRequest;
 use tungstenite::{Message, WebSocket};
 
 use crate::protocol::SESSION_PATH;
@@ -45,6 +54,53 @@ pub fn loopback_addr(url: &str) -> Result<SocketAddr, String> {
     Ok(addr)
 }
 
+/// The env var that hands a brain (and its clients) the WebSocket token.
+pub const TOKEN_ENV: &str = "RUSTFALL_BRAIN_TOKEN";
+
+fn tokens() -> &'static Mutex<HashMap<u16, String>> {
+    static TOKENS: OnceLock<Mutex<HashMap<u16, String>>> = OnceLock::new();
+    TOKENS.get_or_init(Default::default)
+}
+
+/// 32 random bytes as lowercase hex: a fresh brain token.
+pub fn new_token() -> Result<String, String> {
+    let mut raw = [0u8; 32];
+    getrandom::fill(&mut raw).map_err(|e| format!("no random source: {e}"))?;
+    Ok(raw.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Remember the token of the brain this process started on `port`.
+pub fn set_brain_token(port: u16, token: &str) {
+    tokens().lock().unwrap().insert(port, token.to_string());
+}
+
+/// Forget it (the brain stopped).
+pub fn clear_brain_token(port: u16) {
+    tokens().lock().unwrap().remove(&port);
+}
+
+fn home() -> Option<PathBuf> {
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(var).filter(|h| !h.is_empty()).map(PathBuf::from)
+}
+
+/// `home`/.rustfall/brain-`port`.token
+pub fn token_file(home: &Path, port: u16) -> PathBuf {
+    home.join(".rustfall").join(format!("brain-{port}.token"))
+}
+
+/// The token for the brain on `port` (see the module docs), or None.
+pub fn brain_token(port: u16) -> Option<String> {
+    if let Some(t) = tokens().lock().unwrap().get(&port) {
+        return Some(t.clone());
+    }
+    if let Some(t) = std::env::var(TOKEN_ENV).ok().filter(|t| !t.is_empty()) {
+        return Some(t);
+    }
+    let text = std::fs::read_to_string(token_file(&home()?, port)).ok()?;
+    Some(text.trim().to_string()).filter(|t| !t.is_empty())
+}
+
 pub struct WsTransport {
     ws: WebSocket<TcpStream>,
 }
@@ -52,10 +108,24 @@ pub struct WsTransport {
 impl WsTransport {
     pub fn connect(url: &str, timeout: Duration) -> Result<Self, String> {
         let addr = loopback_addr(url)?;
+        let token = brain_token(addr.port()).ok_or_else(|| {
+            format!(
+                "no brain token: set {TOKEN_ENV} or start the brain on this machine (it writes ~/.rustfall/brain-{}.token)",
+                addr.port()
+            )
+        })?;
+        let mut request = url.into_client_request().map_err(|e| format!("bad brain URL: {e}"))?;
+        let bearer = format!("Bearer {token}").parse().map_err(|_| "the brain token is not a valid header value".to_string())?;
+        request.headers_mut().insert("authorization", bearer);
         let stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("cannot reach the brain: {e}"))?;
         stream.set_nodelay(true).ok();
         stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
-        let (ws, _resp) = tungstenite::client::client(url, stream).map_err(|e| format!("handshake failed: {e}"))?;
+        let (ws, _resp) = tungstenite::client::client(request, stream).map_err(|e| match e {
+            tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r)) if r.status() == 401 => {
+                "the brain refused the token (401): is this the brain you started?".to_string()
+            }
+            e => format!("handshake failed: {e}"),
+        })?;
         Ok(WsTransport { ws })
     }
 }
@@ -126,5 +196,52 @@ mod tests {
         assert!(loopback_addr("ws://127.0.0.1:8765/other").is_err());
         let with_credentials = format!("ws://user{}127.0.0.1:8765/v1/session", '@');
         assert!(loopback_addr(&with_credentials).is_err());
+    }
+
+    #[test]
+    fn the_handshake_carries_the_brain_token() {
+        use std::net::TcpListener;
+        use tungstenite::handshake::server::{ErrorResponse, Request, Response};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let token = new_token().unwrap();
+        assert_eq!(token.len(), 64);
+        set_brain_token(port, &token);
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut seen = None;
+            let check = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
+                seen = req.headers().get("authorization").map(|v| v.to_str().unwrap().to_string());
+                Ok(resp)
+            };
+            let _ws = tungstenite::accept_hdr(stream, check).unwrap();
+            seen
+        });
+        let url = format!("ws://127.0.0.1:{port}/v1/session");
+        let _t = WsTransport::connect(&url, Duration::from_secs(5)).unwrap();
+        assert_eq!(server.join().unwrap(), Some(format!("Bearer {token}")));
+        clear_brain_token(port);
+    }
+
+    #[test]
+    fn a_refused_token_says_so() {
+        use std::net::TcpListener;
+        use tungstenite::handshake::server::{ErrorResponse, Request, Response};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        set_brain_token(port, "wrong");
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let check = |_: &Request, _: Response| -> Result<Response, ErrorResponse> {
+                let mut r = ErrorResponse::new(None);
+                *r.status_mut() = tungstenite::http::StatusCode::UNAUTHORIZED;
+                Err(r)
+            };
+            assert!(tungstenite::accept_hdr(stream, check).is_err());
+        });
+        let err = WsTransport::connect(&format!("ws://127.0.0.1:{port}/v1/session"), Duration::from_secs(5)).err().unwrap();
+        assert!(err.contains("401"), "{err}");
+        server.join().unwrap();
+        clear_brain_token(port);
     }
 }

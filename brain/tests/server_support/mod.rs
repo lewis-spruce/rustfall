@@ -89,7 +89,23 @@ pub struct Client {
     pub seen: Vec<Value>,
 }
 
-pub async fn connect(hub: &Arc<Hub>, request: tokio_tungstenite::tungstenite::handshake::client::Request) -> Result<Ws, String> {
+/// Connect with the hub's token unless `request` already says otherwise.
+pub async fn connect(
+    hub: &Arc<Hub>,
+    mut request: tokio_tungstenite::tungstenite::handshake::client::Request,
+) -> Result<Ws, String> {
+    if !request.headers().contains_key("authorization") {
+        let bearer = format!("Bearer {}", hub.token()).parse().unwrap();
+        request.headers_mut().insert("authorization", bearer);
+    }
+    connect_raw(hub, request).await
+}
+
+/// Connect with exactly the headers of `request` (no token added).
+pub async fn connect_raw(
+    hub: &Arc<Hub>,
+    request: tokio_tungstenite::tungstenite::handshake::client::Request,
+) -> Result<Ws, String> {
     let (a, b) = tokio::io::duplex(1 << 22);
     tokio::spawn(hub.clone().websocket(b));
     tokio_tungstenite::client_async(request, a).await.map(|(ws, _)| ws).map_err(|e| e.to_string())

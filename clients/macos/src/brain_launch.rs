@@ -133,9 +133,11 @@ pub fn brain_key_accounts(provider_name: &str, live_provider: &str) -> Vec<&'sta
 /// Environment for the brain the app starts: the app's own, plus the
 /// Keychain keys (child only; never arguments, files or the WebSocket), plus
 /// the key names so the brain can say where a key came from, plus the
-/// exit-with-app switch (the brain quits when its stdin closes).
-pub fn child_environment(base: &HashMap<String, String>, keys: &HashMap<String, String>) -> HashMap<String, String> {
+/// exit-with-app switch (the brain quits when its stdin closes), plus the
+/// per-launch WebSocket token the brain will demand of every client.
+pub fn child_environment(base: &HashMap<String, String>, keys: &HashMap<String, String>, token: &str) -> HashMap<String, String> {
     let mut env = base.clone();
+    env.insert(rustfall_client_core::transport::TOKEN_ENV.into(), token.into());
     let mut names: Vec<&String> = keys.iter().filter(|(_, v)| !v.is_empty()).map(|(k, _)| k).collect();
     names.sort();
     for k in &names {
@@ -404,12 +406,16 @@ mod tests {
         let env = child_environment(
             &map(&[("PATH", "/usr/bin"), ("OPENAI_API_KEY", "inherited")]),
             &map(&[("OPENROUTER_API_KEY", &fake), ("OPENAI_API_KEY", "")]),
+            "tok",
         );
+        assert_eq!(env["RUSTFALL_BRAIN_TOKEN"], "tok");
         assert_eq!(env["OPENROUTER_API_KEY"], fake);
         assert_eq!(env["OPENAI_API_KEY"], "inherited", "an empty Keychain value never blanks the environment");
         assert_eq!(env["RUSTFALL_APP_KEYS"], "OPENROUTER_API_KEY");
         assert_eq!((env["RUSTFALL_EXIT_WITH_APP"].as_str(), env["PATH"].as_str()), ("1", "/usr/bin"));
-        assert_eq!(child_environment(&HashMap::new(), &HashMap::new())["RUSTFALL_APP_KEYS"], "");
+        assert_eq!(child_environment(&HashMap::new(), &HashMap::new(), "t")["RUSTFALL_APP_KEYS"], "");
+        let stale = HashMap::from([("RUSTFALL_BRAIN_TOKEN".to_string(), "old".to_string())]);
+        assert_eq!(child_environment(&stale, &HashMap::new(), "fresh")["RUSTFALL_BRAIN_TOKEN"], "fresh");
     }
 
     #[test]

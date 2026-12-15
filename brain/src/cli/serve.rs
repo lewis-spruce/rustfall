@@ -32,11 +32,11 @@ pub struct ServeArgs {
     #[arg(long)]
     pub pointer: Option<String>,
     /// allow --host to be a non-loopback address (a remote brain: anyone who
-    /// can reach it can drive this computer)
+    /// can reach it and holds the brain token can drive this computer)
     #[arg(long = "remote-brain")]
     pub remote_brain: bool,
     /// client tests: scripted model, free loopback port printed as `PORT n`,
-    /// no control socket, exits when stdin closes
+    /// token from RUSTFALL_BRAIN_TOKEN, no control socket, exits when stdin closes
     #[arg(long = "test-brain", hide = true)]
     pub test_brain: bool,
     #[arg(long = "data-dir", hide = true)]
@@ -176,6 +176,14 @@ pub fn cmd_serve(a: &ServeArgs, io: &mut Io) -> Result<i32, ConfigError> {
     }
     let exit_with_app = cfg.env.var("RUSTFALL_EXIT_WITH_APP").as_deref() == Some("1");
     let home = cfg.env.home();
+    // Never printed: clients get it from the app (env) or the 0600 token file.
+    let token = match server::token_from_env(cfg.env.var(server::TOKEN_ENV)) {
+        Ok(t) => t,
+        Err(e) => {
+            let _ = writeln!(io.err, "error: {}", e.message);
+            return Ok(2);
+        }
+    };
     rt.block_on(async {
         let listener = match bind(&a.host, a.port).await {
             Ok(l) => l,
@@ -187,9 +195,16 @@ pub fn cmd_serve(a: &ServeArgs, io: &mut Io) -> Result<i32, ConfigError> {
             "brain listening on ws://{}:{}/v1/session (provider={} decider={})",
             a.host, a.port, cfg.provider, cfg.decider
         );
+        if a.remote_brain {
+            let _ = writeln!(
+                io.out,
+                "note: every client must send the brain token (~/.rustfall/brain-{}.token on this machine)",
+                a.port
+            );
+        }
         let _ = io.out.flush();
         let stop = async move { if exit_with_app { stdin_closed().await } else { std::future::pending().await } };
-        match serve_until(listener, a.port, cfg, &home, stop).await {
+        match serve_until(listener, a.port, cfg, &home, token, stop).await {
             Ok(()) => Ok(0),
             Err(e) => {
                 let _ = writeln!(io.err, "error: {}", e.message);
@@ -204,10 +219,11 @@ async fn serve_until(
     port: u16,
     cfg: Config,
     home: &Path,
+    token: String,
     stop: impl Future<Output = ()>,
 ) -> crate::error::Result<()> {
     tokio::select! {
-        r = server::serve(listener, port, cfg, home) => r,
+        r = server::serve(listener, port, cfg, home, Some(token)) => r,
         _ = stop => Ok(()),
     }
 }
@@ -223,10 +239,33 @@ async fn test_brain(cfg: Config, io: &mut Io<'_>) -> i32 {
         }
     };
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    // The client tests hand the same token to the brain and the client. With
+    // none set, a fresh one goes to ~/.rustfall/brain-<port>.token as usual.
+    let env_token = cfg.env.var(server::TOKEN_ENV);
+    let generated = env_token.is_none();
+    let token = match server::token_from_env(env_token) {
+        Ok(t) => t,
+        Err(e) => {
+            let _ = writeln!(io.err, "error: {}", e.message);
+            return 2;
+        }
+    };
+    let _token_file = if generated {
+        match server::write_token_file(&cfg.env.home(), port, &token) {
+            Ok(g) => Some(g),
+            Err(e) => {
+                let _ = writeln!(io.err, "error: {}", e.message);
+                return 2;
+            }
+        }
+    } else {
+        None
+    };
     let _ = writeln!(io.out, "PORT {port}");
     let _ = io.out.flush();
+    let hub = Hub::with_token(cfg, server::Factories::default(), token);
     tokio::select! {
-        _ = server::accept_websockets(Hub::new(cfg), listener) => {}
+        _ = server::accept_websockets(hub, listener) => {}
         _ = stdin_closed() => {}
     }
     0

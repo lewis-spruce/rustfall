@@ -31,6 +31,7 @@ use rustfall_macos::session::{self, SessionEvent, SessionOptions};
 struct FakeBrain {
     child: Child,
     url: String,
+    token: String,
 }
 
 impl Drop for FakeBrain {
@@ -57,6 +58,7 @@ fn brain() -> Option<FakeBrain> {
     let data = root.join(".scratch/macos-fake-brain");
     std::fs::create_dir_all(&data).unwrap();
     let mut cmd = Command::new(native_brain::brain_bin()?);
+    let token = rustfall_client_core::transport::new_token().unwrap();
     cmd.args(["serve", "--test-brain"]);
     let mut child = cmd
         .arg("--data-dir")
@@ -66,6 +68,7 @@ fn brain() -> Option<FakeBrain> {
         .env_remove("ANTHROPIC_API_KEY")
         .env_remove("GEMINI_API_KEY")
         .env_remove("OPENROUTER_API_KEY")
+        .env(rustfall_client_core::transport::TOKEN_ENV, &token)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -74,7 +77,9 @@ fn brain() -> Option<FakeBrain> {
     let mut line = String::new();
     BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let port = line.trim().strip_prefix("PORT ").unwrap_or_else(|| panic!("fake brain said {line:?}"));
-    Some(FakeBrain { child, url: format!("ws://127.0.0.1:{port}/v1/session") })
+    // The brain demands this token; the transport sends it for this port.
+    rustfall_client_core::transport::set_brain_token(port.parse().unwrap(), &token);
+    Some(FakeBrain { child, url: format!("ws://127.0.0.1:{port}/v1/session"), token })
 }
 
 #[derive(Default)]
@@ -242,6 +247,7 @@ fn the_binary_finishes_the_demo_with_fake_backends() {
     let Some(b) = brain() else { return };
     let out = Command::new(env!("CARGO_BIN_EXE_rustfall-macos"))
         .args(["connect", "--fake", "--brain", &b.url, "--text", "show me a dry run", "--seconds", "20"])
+        .env(rustfall_client_core::transport::TOKEN_ENV, &b.token)
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
