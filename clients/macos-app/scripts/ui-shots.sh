@@ -15,9 +15,11 @@ shot() {  # name theme
   : > "$FRAME"
   "$APP" --shot "$1" --theme "$2" --frame-file "$FRAME" >/dev/null 2>&1 &
   pid=$!
-  sleep 2.5
+  sleep 3
   if [ "$1" = overlay ]; then
     screencapture -x -R "$(cat "$FRAME")" "$OUT/overlay-waiting-$2.png"
+  elif [ "${1#composer}" != "$1" ]; then
+    screencapture -x -R "$(cat "$FRAME")" "$OUT/$1-$2.png"
   else
     screencapture -x -o -l "$(cat "$FRAME")" "$OUT/$1-$2.png"
   fi

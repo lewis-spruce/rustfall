@@ -1024,6 +1024,11 @@ impl App {
             Cmd::Stop => self.stop(),
             Cmd::Hide => self.hide_composer(),
             Cmd::Menu => self.menu_at = self.composer.as_ref().map(Composer::menu_at),
+            Cmd::Pill(w) => {
+                if let Some(c) = &mut self.composer {
+                    c.set_pill_width(w);
+                }
+            }
             Cmd::Lines(n) => {
                 let pill = self.activity().pill().is_some();
                 if let Some(c) = &mut self.composer {
@@ -1062,6 +1067,7 @@ impl App {
             "busy": a.busy(),
             "pill": pill,
             "micOff": matches!(permissions::microphone(), MicStatus::Denied | MicStatus::Restricted),
+            "glass": self.composer.as_ref().is_some_and(Composer::glass),
             "talk": TALK_SHORTCUT,
         })
     }
@@ -1361,7 +1367,19 @@ impl App {
         self.render_composer(None);
         let c = self.composer.as_mut().expect("just made");
         c.show_for_shot(self.mtm);
-        c.number()
+        // Busy content behind the glass: dark on the left, light on the right.
+        let f = c.frame();
+        let size = (f.size.width + 80.0, 150.0);
+        let stage = make_window(self.mtm, size, "Stage");
+        stage.setStyleMask(NSWindowStyleMask::Borderless);
+        stage.setLevel(objc2_app_kit::NSFloatingWindowLevel);
+        let web = web::html(self.mtm, size, SHOT_BACKDROP);
+        stage.setContentView(Some(&web));
+        stage.setFrameOrigin(NSPoint::new(f.origin.x - 40.0, f.origin.y + f.size.height + 16.0 - size.1));
+        stage.orderFrontRegardless();
+        let n = stage.windowNumber();
+        self.windows.insert("stage".into(), (stage, web));
+        n
     }
 
     pub fn shot_tick(&mut self, page: Option<usize>, name: &str) {
@@ -1384,6 +1402,14 @@ impl App {
         }
     }
 }
+
+/// What the composer shots sit on: text, photos and colour, dark and light.
+const SHOT_BACKDROP: &str = r#"<!DOCTYPE html><html><body style="margin:0;height:100vh;display:flex;font:13px -apple-system,system-ui;overflow:hidden">
+<div style="flex:1;background:linear-gradient(135deg,#0d1b2a,#1b263b 40%,#3a0ca3);color:#e8ecf4;padding:10px 14px;line-height:18px">
+Quarterly review<br>Revenue up 12% on last year<br><b style="color:#ff9f1c">Action items</b><br>Ship the onboarding update<br>Draft the release notes<br>Book the offsite venue</div>
+<div style="flex:1;background:repeating-linear-gradient(90deg,#fff 0 22px,#f1f3f7 22px 44px);color:#1c1f26;padding:10px 14px;line-height:18px">
+<b>Inbox</b> · 24 unread<br>Invoice 1043 is ready<br><span style="background:#ffd166;padding:0 3px">Design sync</span> moved to 3 pm<br>Re: logo sizes for print<br><span style="color:#2a9d8f">Delivered</span> · Parcel 88-221</div>
+</body></html>"#;
 
 impl App {
     /// The overlay over a plain backdrop, in the Waiting state with a

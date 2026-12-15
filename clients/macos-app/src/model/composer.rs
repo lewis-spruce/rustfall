@@ -34,6 +34,20 @@ pub fn place(visible: [f64; 4], h: f64) -> [f64; 4] {
     [(vx + vw / 2.0 - w / 2.0).round(), (vy + vh - TOP - h).round(), w, h]
 }
 
+/// The glass behind the editor and the pill, in the panel's view
+/// (y up, origin bottom-left) for a panel `w` wide: the editor at the top,
+/// the pill (when `pill_w` is given) centred below it.
+pub fn surfaces(w: f64, lines: u8, pill_w: Option<f64>) -> ([f64; 4], Option<[f64; 4]>) {
+    let editor = height(lines, false);
+    let total = height(lines, pill_w.is_some());
+    let shell = [0.0, total - editor, w, editor];
+    let pill = pill_w.map(|p| {
+        let p = p.clamp(PILL_HEIGHT, w);
+        [((w - p) / 2.0).round(), 0.0, p, PILL_HEIGHT]
+    });
+    (shell, pill)
+}
+
 /// What the composer page may ask for. Anything else is dropped.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cmd {
@@ -49,6 +63,8 @@ pub enum Cmd {
     Menu,
     /// The draft now takes this many lines (1 to `MAX_LINES`).
     Lines(u8),
+    /// The pill's width in points, for the glass behind it.
+    Pill(f64),
 }
 
 /// Parse one action from the composer page.
@@ -67,6 +83,10 @@ pub fn parse(msg: &Value) -> Option<Cmd> {
         "lines" => {
             let n = msg.get("n")?.as_u64()?;
             (1..=u64::from(MAX_LINES)).contains(&n).then_some(Cmd::Lines(n as u8))
+        }
+        "pill" => {
+            let w = msg.get("w")?.as_f64()?;
+            (w > 0.0 && w <= WIDTH).then_some(Cmd::Pill(w))
         }
         _ => None,
     }
@@ -174,6 +194,16 @@ mod tests {
     }
 
     #[test]
+    fn glass_sits_behind_the_editor_and_the_centred_pill() {
+        let (shell, pill) = surfaces(400.0, 1, None);
+        assert_eq!((shell, pill), ([0.0, 0.0, 400.0, 58.0], None));
+        let (shell, pill) = surfaces(400.0, 2, Some(180.0));
+        assert_eq!(shell, [0.0, 34.0, 400.0, 82.0]);
+        assert_eq!(pill, Some([110.0, 0.0, 180.0, 28.0]));
+        assert_eq!(surfaces(300.0, 1, Some(900.0)).1, Some([0.0, 0.0, 300.0, 28.0]));
+    }
+
+    #[test]
     fn submit_ignores_blank_composing_and_oversized_text() {
         assert_eq!(submit("  open Mail \n", false), Some("open Mail".into()));
         assert_eq!(submit(" \n\t", false), None);
@@ -199,6 +229,10 @@ mod tests {
         assert_eq!(parse(&json!({"action": "lines", "n": 2})), Some(Cmd::Lines(2)));
         for n in [json!(0), json!(4), json!(-1), json!(1.5), json!("2"), Value::Null] {
             assert_eq!(parse(&json!({"action": "lines", "n": n})), None);
+        }
+        assert_eq!(parse(&json!({"action": "pill", "w": 180.5})), Some(Cmd::Pill(180.5)));
+        for w in [json!(0), json!(-3), json!(WIDTH + 1.0), json!("90"), Value::Null] {
+            assert_eq!(parse(&json!({"action": "pill", "w": w})), None);
         }
     }
 

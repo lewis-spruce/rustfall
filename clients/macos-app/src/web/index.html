@@ -3,9 +3,9 @@
 <meta name="color-scheme" content="light dark">
 <style>
 :root{--canopy:#FF6233;--canopyHi:#FF8F61;--canopyDeep:#E34A1C;--canopySoft:rgba(255,98,51,.12);--sky:#5E9BFF;--hold:#F2A600;--cutaway:#E3365A;--landed:#1FA971;
---ink:#15171C;--ink2:#5A606C;--ink3:#8C919C;--hair:rgba(21,23,28,.10);--hairS:rgba(21,23,28,.16);--surface:#fff;--sunken:#F2F3F5}
+--ink:#15171C;--ink2:#5A606C;--ink3:#8C919C;--hair:rgba(21,23,28,.10);--hairS:rgba(21,23,28,.16);--surface:#fff;--sunken:#F2F3F5;--wash:rgba(255,255,255,.3)}
 @media (prefers-color-scheme:dark){:root{--canopy:#FF7246;--canopyHi:#FF9C73;--canopyDeep:#F0582B;--canopySoft:rgba(255,114,70,.16);--hold:#FFBB2E;--cutaway:#FF5577;--landed:#38C98B;
---ink:#F3F4F7;--ink2:#A4A9B5;--ink3:#6D7380;--hair:rgba(255,255,255,.09);--hairS:rgba(255,255,255,.16);--surface:#1D1F26;--sunken:#15171C}}
+--ink:#F3F4F7;--ink2:#A4A9B5;--ink3:#6D7380;--hair:rgba(255,255,255,.09);--hairS:rgba(255,255,255,.16);--surface:#1D1F26;--sunken:#15171C;--wash:rgba(20,22,28,.6)}}
 *{box-sizing:border-box}html,body{margin:0;font:13px -apple-system,system-ui;color:var(--ink);-webkit-user-select:none;cursor:default}
 body.win{background:var(--surface);height:100vh;overflow:hidden}
 .row{display:flex;align-items:center;gap:8px}.sp{flex:1}.col{display:flex;flex-direction:column}
@@ -30,7 +30,7 @@ input:focus,select:focus{border-color:var(--canopy)}
 /* composer */
 body.composer{background:transparent;height:100vh;overflow:hidden}
 .cmp{display:flex;flex-direction:column;align-items:center}
-.shell{width:100%;min-height:58px;display:flex;align-items:flex-end;gap:2px;padding:11px 10px 11px 18px;border-radius:20px;background:var(--surface);border:.5px solid var(--hairS)}
+.shell{width:100%;min-height:58px;display:flex;align-items:flex-end;gap:2px;padding:11px 10px 11px 20px;border-radius:20px;background:var(--surface);border:.5px solid var(--hairS)}
 .shell:focus-within{border-color:rgba(255,98,51,.55)}
 .ed{flex:1;min-width:0;align-self:stretch;padding:6px 0;position:relative}
 .ed textarea{display:block;width:100%;height:24px;margin:0;padding:0;border:0;outline:none;resize:none;overflow:hidden;background:none;color:var(--ink);caret-color:var(--canopy);font:16px/24px -apple-system,system-ui;-webkit-user-select:text}
@@ -49,6 +49,7 @@ body.composer{background:transparent;height:100vh;overflow:hidden}
 .pill[hidden]{display:none}.pill #pt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pill .dot{background:var(--canopy)}.pill.notice .dot{background:var(--cutaway)}.pill.listen .dot{animation:p 1.5s infinite}
 .pill button{font-size:12px;font-weight:600;color:var(--canopy);padding:0 2px}
+.glass .shell,.glass .pill{background:var(--wash);border-color:transparent}.glass .ic:hover{background:var(--hair)}.glass .ed textarea::placeholder{color:var(--ink2)}.glass .ic.more,.glass:not(.listening) .ic.mic:not(.off){color:var(--ink);opacity:.72}
 @media (prefers-reduced-motion:reduce){.lv i,.pill .dot{animation:none!important;transition:none}}
 /* windows */
 .art{background:linear-gradient(#8DB3EC,#C9D3EA,#F6C9A8,#F4A27C);display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
@@ -94,11 +95,12 @@ document.getElementById("shell").addEventListener("mousedown",e=>{if(!e.target.c
 ta.addEventListener("keydown",e=>{if(e.key!="Enter"||e.shiftKey)return;e.preventDefault();if(e.isComposing||e.keyCode==229||!ta.value.trim())return;post({action:"ask",text:ta.value,composing:false});ta.value="";fit();ta.blur()});
 ta.addEventListener("input",fit)}
 function fit(){const ta=document.getElementById("ask");ta.style.height="24px";const n=Math.max(1,Math.min(3,Math.round(ta.scrollHeight/24)));ta.style.height=n*24+"px";ta.style.overflowY=ta.scrollHeight>n*24+1?"auto":"hidden";if(n!=ui.lines){ui.lines=n;post({action:"lines",n})}}
-function composerPatch(){const c=S,root=document.getElementById("root");root.querySelector(".cmp").classList.toggle("listening",!!c.listening);
+function composerPatch(){const c=S,root=document.getElementById("root"),cmp=root.querySelector(".cmp");cmp.classList.toggle("listening",!!c.listening);cmp.classList.toggle("glass",!!c.glass);
 const mic=document.getElementById("mic");mic.classList.toggle("off",!!c.micOff);mic.title=c.listening?"End voice":c.micOff?"Microphone not allowed: see Settings > Privacy":`Talk (or hold ${c.talk})`;mic.setAttribute("aria-label",c.listening?"End voice":"Talk");
 document.getElementById("halt").hidden=!c.busy;
 const pill=document.getElementById("pill"),p=c.pill;pill.hidden=!p;if(p){const t=document.getElementById("pt");if(t.textContent!=p.text){t.textContent=p.text;pill.title=p.text}
-pill.classList.toggle("notice",!!p.notice);pill.classList.toggle("listen",!!p.end);document.getElementById("pend").hidden=!p.end}
+pill.classList.toggle("notice",!!p.notice);pill.classList.toggle("listen",!!p.end);document.getElementById("pend").hidden=!p.end;
+const w=Math.ceil(pill.getBoundingClientRect().width);if(w!=ui.pw){ui.pw=w;post({action:"pill",w})}}
 if(c.shotDraft&&!ui.drafted){ui.drafted=1;document.getElementById("ask").value=c.shotDraft;fit()}}
 const PAGES=["microphone","screen","accessibility","model","share","try","sayhi"];
 const COPY={microphone:["Let rustfall hear you","rustfall hears you while you hold the talk keys. Your voice goes to the model you pick.","Waiting for Microphone"],

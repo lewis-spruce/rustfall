@@ -1,14 +1,19 @@
 //! The composer panel: one retained, borderless, non-activating panel at the
-//! top of the screen holding the composer web view. It takes the keyboard
+//! top of the screen holding the composer web view over a glass surface
+//! (Liquid Glass on macOS 26 and later, a blurred material before, none with
+//! Reduce Transparency: then the page draws an opaque fill). It takes the keyboard
 //! for typing while the app the user works in stays frontmost, and is kept
 //! out of screen capture. It takes clicks, so Drive mode treats it as a
 //! window in the way, never as the target.
 
 use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplicationActivationOptions, NSBackingStoreType, NSColor, NSEvent, NSPanel, NSResponder, NSRunningApplication, NSScreen,
-    NSStatusWindowLevel, NSWindow, NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask, NSWorkspace,
+    NSApplicationActivationOptions, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSEvent, NSGlassEffectView, NSPanel,
+    NSResponder, NSRunningApplication, NSScreen, NSStatusWindowLevel, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+    NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask,
+    NSWorkspace,
 };
 use objc2_foundation::{MainThreadMarker, NSObject, NSPoint, NSRect, NSSize};
 use objc2_web_kit::WKWebView;
@@ -42,7 +47,11 @@ pub struct Composer {
     /// The last state rendered (patches only on change).
     pub rendered: String,
     pill: bool,
+    /// The pill's width as the page measured it.
+    pill_w: f64,
     lines: u8,
+    /// Glass behind the editor and the pill (none: the page draws a fill).
+    glass: Option<(Retained<NSView>, Retained<NSView>)>,
     /// The app that was frontmost when the composer was summoned.
     prior: Option<Retained<NSRunningApplication>>,
 }
@@ -70,7 +79,6 @@ impl Composer {
         // No window shadow: it would lag the pill's width; the page draws a hairline.
         panel.setHasShadow(false);
         panel.setHidesOnDeactivate(false);
-        panel.setFloatingPanel(true);
         panel.setCollectionBehavior(
             NSWindowCollectionBehavior::CanJoinAllSpaces
                 | NSWindowCollectionBehavior::FullScreenAuxiliary
@@ -79,8 +87,42 @@ impl Composer {
         // Never the user's work: the model does not see it.
         panel.setSharingType(NSWindowSharingType::None);
         let web = web::make(mtm, "composer", (composer::WIDTH, composer::HEIGHT), on);
-        panel.setContentView(Some(&web));
-        Composer { panel, web, rendered: String::new(), pill: false, lines: 1, prior: None }
+        let root = NSView::initWithFrame(NSView::alloc(mtm), frame);
+        let glass = backdrop(mtm, composer::HEIGHT / 2.0 - 9.0).zip(backdrop(mtm, composer::PILL_HEIGHT / 2.0));
+        if let Some((shell, pill)) = &glass {
+            root.addSubview(shell);
+            root.addSubview(pill);
+        }
+        web.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+        root.addSubview(&web); // on top: only text and controls are drawn by the page
+        panel.setContentView(Some(&root));
+        Composer { panel, web, rendered: String::new(), pill: false, pill_w: 160.0, lines: 1, glass, prior: None }
+    }
+
+    /// Whether glass is drawn behind the page.
+    pub fn glass(&self) -> bool {
+        self.glass.is_some()
+    }
+
+    /// The page measured its pill.
+    pub fn set_pill_width(&mut self, w: f64) {
+        if (self.pill_w - w).abs() >= 0.5 {
+            self.pill_w = w;
+            self.layout();
+        }
+    }
+
+    fn layout(&self) {
+        let Some((shell, pill)) = &self.glass else {
+            return;
+        };
+        let w = self.panel.frame().size.width;
+        let (s, p) = composer::surfaces(w, self.lines, self.pill.then_some(self.pill_w));
+        shell.setFrame(rect(s));
+        pill.setHidden(p.is_none());
+        if let Some(p) = p {
+            pill.setFrame(rect(p));
+        }
     }
 
     pub fn is_shown(&self) -> bool {
@@ -89,6 +131,10 @@ impl Composer {
 
     pub fn number(&self) -> isize {
         self.panel.windowNumber()
+    }
+
+    pub fn frame(&self) -> NSRect {
+        self.panel.frame()
     }
 
     /// Show on the screen under the pointer and take the keyboard.
@@ -144,7 +190,8 @@ impl Composer {
         let v = screen.visibleFrame();
         let [x, y, w, h] =
             composer::place([v.origin.x, v.origin.y, v.size.width, v.size.height], composer::height(self.lines, self.pill));
-        self.panel.setFrame_display(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)), true);
+        self.panel.setFrame_display(rect([x, y, w, h]), true);
+        self.layout();
     }
 
     /// Where the "…" menu opens: under the editor's trailing buttons
@@ -178,4 +225,36 @@ fn pointer_screen(mtm: MainThreadMarker) -> Option<Retained<NSScreen>> {
         m.x >= f.origin.x && m.x < f.origin.x + f.size.width && m.y >= f.origin.y && m.y <= f.origin.y + f.size.height
     };
     NSScreen::screens(mtm).iter().find(|s| inside(s.frame())).or_else(|| NSScreen::mainScreen(mtm))
+}
+
+fn rect(r: [f64; 4]) -> NSRect {
+    NSRect::new(NSPoint::new(r[0], r[1]), NSSize::new(r[2], r[3]))
+}
+
+/// A rounded glass surface: Liquid Glass where the system has it (looked up
+/// at run time: the app also runs on macOS 14), else a blurred material.
+/// None with Reduce Transparency.
+fn backdrop(mtm: MainThreadMarker, radius: f64) -> Option<Retained<NSView>> {
+    if NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency() {
+        return None;
+    }
+    if AnyClass::get(c"NSGlassEffectView").is_some() {
+        let g = NSGlassEffectView::new(mtm);
+        g.setCornerRadius(radius);
+        return Some(g.into_super());
+    }
+    let v = NSVisualEffectView::new(mtm);
+    v.setMaterial(NSVisualEffectMaterial::Popover);
+    v.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+    v.setState(NSVisualEffectState::Active);
+    v.setWantsLayer(true);
+    // SAFETY: a layer-backed view's CALayer; plain property setters.
+    unsafe {
+        let layer: Option<Retained<AnyObject>> = msg_send![&*v, layer];
+        if let Some(l) = layer {
+            let _: () = msg_send![&*l, setCornerRadius: radius];
+            let _: () = msg_send![&*l, setMasksToBounds: true];
+        }
+    }
+    Some(v.into_super())
 }

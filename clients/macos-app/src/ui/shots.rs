@@ -34,8 +34,10 @@ pub fn run(name: &str, theme: Option<&str>, frame_file: Option<String>) {
     a.sample();
     app::install(a);
     let number = app::with(|a| if name == "overlay" { a.shot_overlay() } else { a.shot_window(name) }).unwrap_or(0);
-    // The overlay is its own window: capture the stage's rect (`-R`) instead.
-    let out = if name == "overlay" { app::with(|a| a.stage_rect()).unwrap_or_default() } else { number.to_string() };
+    // The overlay and the composer's glass show what is behind them:
+    // capture the stage's rect (`-R`) instead of one window.
+    let staged = name == "overlay" || name.starts_with("composer");
+    let out = if staged { app::with(|a| a.stage_rect()).unwrap_or_default() } else { number.to_string() };
     let started = std::time::Instant::now();
     let shot = name.to_string();
     let block = RcBlock::new(move |_t: NonNull<NSTimer>| {

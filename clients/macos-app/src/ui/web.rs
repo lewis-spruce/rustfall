@@ -67,6 +67,17 @@ pub fn make(mtm: MainThreadMarker, view: &str, size: (f64, f64), on: impl Fn(&st
     }
 }
 
+/// A plain page with no actions (the shots' busy backdrop).
+pub fn html(mtm: MainThreadMarker, size: (f64, f64), html: &str) -> Retained<WKWebView> {
+    // SAFETY: plain WebKit setup on the main thread.
+    unsafe {
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(size.0, size.1));
+        let web = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &WKWebViewConfiguration::new(mtm));
+        web.loadHTMLString_baseURL(&NSString::from_str(html), None);
+        web
+    }
+}
+
 /// Push state to the page.
 pub fn render(web: &WKWebView, json: &str) {
     eval(web, &format!("window.ff && ff.render({json})"));
