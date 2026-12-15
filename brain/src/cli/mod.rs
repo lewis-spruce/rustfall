@@ -346,14 +346,14 @@ mod tests {
 
     #[test]
     fn cli_live_without_a_terminal_aborts_cleanly() {
-        let (code, out, _) = run(&["run", "--live", "--provider", "openai:gpt-test", "--text", "hi", "--no-tap"], None);
+        let (code, out, _) = run(&["run", "--live", "--provider", "openai:gpt-test", "--text", "hi"], None);
         assert_eq!(code, 2);
         assert!(out.contains("no terminal"), "{out}");
     }
 
     #[test]
     fn cli_live_needs_the_typed_word() {
-        let (code, out, _) = run(&["run", "--live", "--provider", "openai:gpt-test", "--text", "hi", "--no-tap"], Some("yes"));
+        let (code, out, _) = run(&["run", "--live", "--provider", "openai:gpt-test", "--text", "hi"], Some("yes"));
         assert_eq!(code, 2);
         assert!(out.contains("aborted"), "{out}");
     }

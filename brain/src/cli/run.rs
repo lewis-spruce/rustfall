@@ -43,8 +43,9 @@ pub fn cmd_run(args: &RunArgs, io: &mut Io) -> Result<i32, ConfigError> {
             );
             return Ok(2);
         }
-        if cfg!(windows) && args.no_tap {
-            let _ = writeln!(io.out, "Windows live input requires the Esc and user-input hooks. Remove --no-tap.");
+        if args.no_tap {
+            // The tap is the only way to stop live input (Esc twice) and to pause it.
+            let _ = writeln!(io.out, "refusing --live with --no-tap: live input needs the Esc-twice stop tap. Remove --no-tap.");
             return Ok(2);
         }
         cfg.dry_run = false;
