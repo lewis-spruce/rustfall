@@ -235,7 +235,7 @@ impl OverlayView {
             hex(CANOPY, 0.7 * (1.0 - k)).setStroke();
             c.stroke();
         }
-        if b.visible {
+        if b.shown() {
             let tip = self.local(b.tip);
             let center = (tip.0 + 13.0, tip.1 + 13.0);
             if b.state == State::Listening {
