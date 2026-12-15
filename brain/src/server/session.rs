@@ -1099,6 +1099,8 @@ impl Session {
         match key {
             "open_not_found" => "no app, folder or web address by that name".into(),
             "off_target_app" => "this session only acts in its target app".into(),
+            "no_target_app" => "Background mode acts only in a chosen app; pick one or use Drive".into(),
+            "open_failed" | "open_timeout" => "macOS could not open it".into(),
             "stale_target" => "the screen changed; try again".into(),
             "mode_unavailable" => "that mode is not available".into(),
             "guide_mode" => "Guide mode never acts; switch to Background or Drive to run it".into(),
@@ -1145,7 +1147,7 @@ impl Session {
                 let timings: Vec<_> = b.timings().iter().map(|t| t.lock().unwrap().clone()).collect();
                 let failed: Vec<_> =
                     timings.iter().filter(|m| m.extra.get("error").is_some() || m.extra_str("verdict") == Some("deny")).collect();
-                let _ = self.tasks.note(&format!("instant: {}", b.confirmed().join("; ")), Some(t.id));
+                let instant_note = format!("instant: {}", b.confirmed().join("; "));
                 if !failed.is_empty() || timings.len() < n {
                     self.st().stopped.insert(t.id);
                     let why = match failed.first() {
@@ -1164,13 +1166,16 @@ impl Session {
                             .flatten();
                         if let Some(b) = b {
                             self.st().stopped.remove(&t.id);
+                            let _ = self.tasks.note(&instant_note, Some(t.id));
                             return self.plan(b, t).await;
                         }
                     }
                     let message =
                         format!("\u{201c}{}\u{201d} did not run: {}", take_chars(&t.title, 80), Self::instant_reason(&why));
-                    self.emit("error", json!({"code": "instant", "message": take_chars(&message, 300)}));
+                    // The reason stays on the task, not just a bare "stopped".
+                    self.fail(t.id, "instant", take_chars(&message, 300), true);
                 }
+                let _ = self.tasks.note(&instant_note, Some(t.id));
             }
             Ok(Out::Instant(message)) => self.fail(t.id, "instant", &message, true),
             Ok(Out::Failed) => self.fail(t.id, "task", "Task failed", false),

@@ -279,6 +279,10 @@ fn again_repeats_the_last_scroll_and_click_uses_the_pointer() {
                 .unwrap()
                 .contains("no app, folder or web address")
         );
+        assert!(s.wait_idle(1.0).await);
+        let last = s.tasks.list(None).unwrap().last().unwrap().id;
+        let notes = s.tasks.notes(Some(last), 10).unwrap();
+        assert!(notes.iter().any(|n| n.contains("did not run: no app, folder or web address")), "{notes:?}");
     });
 }
 
