@@ -620,7 +620,7 @@ impl Brain {
                 }
             };
             let mut verdict = self.gate.finalize(&cmd, verdict).await;
-            if verdict.action == "confirm" && !(self.cfg.dry_run && !self.gate.live) {
+            if verdict.action == "confirm" && (!self.cfg.dry_run || self.gate.live) {
                 // Nobody was asked, yet this run is not a pure dry run (the
                 // planner and the gate disagree on live): fail closed.
                 verdict.action = "deny".into();
