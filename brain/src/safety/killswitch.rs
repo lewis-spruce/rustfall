@@ -2,6 +2,9 @@
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use tokio::sync::Notify;
 
 #[derive(Debug)]
 pub struct KillSwitch {
@@ -9,6 +12,8 @@ pub struct KillSwitch {
     last_esc: Mutex<Option<f64>>,
     stopped: AtomicBool,
     reason: Mutex<Option<String>>,
+    /// Wakes [`KillSwitch::sleep`] the moment the switch trips.
+    tripped: Notify,
 }
 
 impl Default for KillSwitch {
@@ -19,7 +24,13 @@ impl Default for KillSwitch {
 
 impl KillSwitch {
     pub fn new(window_s: f64) -> Self {
-        KillSwitch { window_s, last_esc: Mutex::new(None), stopped: AtomicBool::new(false), reason: Mutex::new(None) }
+        KillSwitch {
+            window_s,
+            last_esc: Mutex::new(None),
+            stopped: AtomicBool::new(false),
+            reason: Mutex::new(None),
+            tripped: Notify::new(),
+        }
     }
 
     /// Feed an Esc key-down at time t (seconds). True if this triggers the stop.
@@ -41,6 +52,22 @@ impl KillSwitch {
         if !self.stopped.load(Ordering::SeqCst) {
             *self.reason.lock().unwrap() = Some(reason.to_string());
             self.stopped.store(true, Ordering::SeqCst);
+            self.tripped.notify_waiters();
+        }
+    }
+
+    /// Sleep for `d`, waking early when the switch trips. False if it tripped
+    /// (before or during the sleep), so held input is never kept waiting.
+    pub async fn sleep(&self, d: Duration) -> bool {
+        let tripped = self.tripped.notified();
+        tokio::pin!(tripped);
+        tripped.as_mut().enable(); // registered before the check: a trip in between still wakes us
+        if self.stopped() {
+            return false;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(d) => !self.stopped(),
+            _ = tripped => false,
         }
     }
 
@@ -65,5 +92,23 @@ mod tests {
         assert!(ks.on_escape(12.0));
         assert!(ks.stopped());
         assert_eq!(ks.reason().as_deref(), Some("Esc pressed twice"));
+    }
+
+    #[test]
+    fn sleep_wakes_when_the_switch_trips() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let ks = std::sync::Arc::new(KillSwitch::default());
+            let k2 = ks.clone();
+            let start = std::time::Instant::now();
+            let (slept, ()) = tokio::join!(ks.sleep(Duration::from_secs(10)), async move {
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                k2.trigger("test");
+            });
+            assert!(!slept);
+            assert!(start.elapsed() < Duration::from_secs(2));
+            assert!(!ks.sleep(Duration::from_secs(10)).await, "already tripped: returns at once");
+            assert!(KillSwitch::default().sleep(Duration::from_millis(1)).await);
+        });
     }
 }

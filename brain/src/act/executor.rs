@@ -103,11 +103,15 @@ impl Executor {
                 break;
             }
             if ev.kind == "sleep" {
-                tokio::time::sleep(Duration::from_millis(ev.ms.max(0) as u64)).await;
+                // Wakes on Esc twice, so held input is released at once.
+                if !self.killswitch.sleep(Duration::from_millis(ev.ms.max(0) as u64)).await {
+                    res.error = Some("stopped by kill switch".into());
+                    break;
+                }
                 continue;
             }
             if self.live && prev == Some("mouse_move") && ev.kind == "mouse_down" {
-                tokio::time::sleep(Duration::from_millis(15)).await; // let the target see hover
+                self.killswitch.sleep(Duration::from_millis(15)).await; // let the target see hover
             }
             if self.killswitch.stopped() {
                 res.error = Some("stopped by kill switch".into());
@@ -187,5 +191,40 @@ impl CommandSink for Executor {
     }
     fn release_all(&self) -> Vec<OsEvent> {
         self.release_all_events()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::{LineOpts, parse_line};
+
+    fn cmd(line: &str) -> Command {
+        parse_line(line, LineOpts::default()).unwrap().command().unwrap().clone()
+    }
+
+    /// Esc twice during `wait` ends the wait at once and lets go of held keys.
+    #[test]
+    fn wait_wakes_on_the_kill_switch_and_releases_held_input() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let rec = DryRunBackend::new();
+            let ks = Arc::new(KillSwitch::default());
+            let ex = Executor::new(Box::new(rec.clone()), SessionClock::new(), Some(ks.clone()), false);
+            assert!(ex.run(&cmd("hold shift"), None).await.unwrap().error.is_none());
+            assert_eq!(ex.held().keys, ["shift"]);
+            let start = std::time::Instant::now();
+            let k2 = ks.clone();
+            let wait = cmd("wait 5000");
+            let (res, ()) = tokio::join!(ex.run(&wait, None), async move {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                k2.trigger("Esc pressed twice");
+            });
+            assert!(start.elapsed() < Duration::from_millis(500), "the wait ran on: {:?}", start.elapsed());
+            assert_eq!(res.unwrap().error.as_deref(), Some("stopped by kill switch"));
+            assert!(ex.held().keys.is_empty());
+            let last = rec.posted().last().cloned().unwrap();
+            assert_eq!((last.kind, last.key.as_deref()), ("key_up", Some("shift")));
+        });
     }
 }
