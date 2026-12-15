@@ -3,7 +3,7 @@
 //! `ProcessIdentity+Darwin.swift` (the kernel's `p_starttime`, read here with
 //! `proc_pidinfo(PROC_PIDTBSDINFO)`).
 
-use freefall_client_core::privacy::{ProcessProbe, TargetBinding};
+use rustfall_client_core::privacy::{ProcessProbe, TargetBinding};
 
 /// One process instance: pid plus kernel start time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

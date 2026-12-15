@@ -1,28 +1,29 @@
 #!/bin/sh
-# Build Freefall.app and FixtureApp.app from the Rust crates into
-# clients/macos-app/build/.
+# Build rustfall.app, FixtureApp.app, the brain (rustfall) and the headless
+# client (rustfall-macos) from the Rust crates into clients/macos-app/build/.
+# The app starts the brain next to it when brain.json names none.
 #
 #   scripts/bundle.sh                     release build, ad-hoc signature
-#   FREEFALL_CONFIG=debug scripts/bundle.sh
-#   FREEFALL_SIGN_ID="Developer ID Application: Name (TEAMID)" scripts/bundle.sh
+#   RUSTFALL_CONFIG=debug scripts/bundle.sh
+#   RUSTFALL_SIGN_ID="Developer ID Application: Name (TEAMID)" scripts/bundle.sh
 #                                         Developer ID, hardened runtime, timestamp
 #
-# The bundle id is ai.freefall.app (the same as the Swift app): quit any
-# other Freefall.app before launching this one. Notarizing is a separate,
+# The bundle id is io.github.lewis-spruce.rustfall: quit any other
+# rustfall.app before launching this one. Notarizing is a separate,
 # manual step (xcrun notarytool); this script never uploads anything.
 set -eu
 cd "$(dirname "$0")/.."
 CRATE="$(pwd)"
 ROOT="$(cd ../.. && pwd)"
-CONFIG="${FREEFALL_CONFIG:-release}"
-SIGN_ID="${FREEFALL_SIGN_ID:-}"
+CONFIG="${RUSTFALL_CONFIG:-release}"
+SIGN_ID="${RUSTFALL_SIGN_ID:-}"
 OUT="$CRATE/build"
 TARGET="${CARGO_TARGET_DIR:-$ROOT/target}"
 
 FLAG=""
 [ "$CONFIG" = release ] && FLAG="--release"
-echo "==> cargo build $CONFIG (freefall-app, fixture-app, freefall-macos)"
-(cd "$ROOT" && cargo build --locked $FLAG -p freefall-app -p freefall-macos)
+echo "==> cargo build $CONFIG (rustfall-app, fixture-app, rustfall-macos, rustfall)"
+(cd "$ROOT" && cargo build --locked $FLAG -p rustfall-app -p rustfall-macos -p rustfall-brain)
 BIN="$TARGET/$CONFIG"
 
 sign() {  # path [entitlements]
@@ -47,10 +48,12 @@ make_app() {  # name exe plist entitlements [icon]
 }
 
 mkdir -p "$OUT"
-make_app Freefall freefall-app resources/Freefall-Info.plist resources/Freefall.entitlements resources/AppIcon.icns
+make_app rustfall rustfall-app resources/rustfall-Info.plist resources/rustfall.entitlements resources/AppIcon.icns
 make_app FixtureApp fixture-app resources/FixtureApp-Info.plist resources/FixtureApp.entitlements
-# The headless client next to the apps, same signature.
-cp "$BIN/freefall-macos" "$OUT/freefall-macos"
-sign "$OUT/freefall-macos"
-plutil -lint "$OUT/Freefall.app/Contents/Info.plist" "$OUT/FixtureApp.app/Contents/Info.plist" >/dev/null
-echo "==> done: $OUT/Freefall.app $OUT/FixtureApp.app $OUT/freefall-macos"
+# The brain and the headless client next to the apps, same signature.
+for exe in rustfall rustfall-macos; do
+  cp "$BIN/$exe" "$OUT/$exe"
+  sign "$OUT/$exe"
+done
+plutil -lint "$OUT/rustfall.app/Contents/Info.plist" "$OUT/FixtureApp.app/Contents/Info.plist" >/dev/null
+echo "==> done: $OUT/rustfall.app $OUT/FixtureApp.app $OUT/rustfall $OUT/rustfall-macos"

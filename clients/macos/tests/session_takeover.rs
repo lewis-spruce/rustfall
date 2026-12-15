@@ -6,12 +6,12 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use freefall_client_core::fakes::{self, Block};
-use freefall_client_core::protocol::Mode;
-use freefall_client_core::transport::{Incoming, MemTransport, Transport, mem_pair};
-use freefall_macos::keys::ESCAPE_KEY_CODE;
-use freefall_macos::session::{self, SessionEvent, SessionHandle, SessionOptions};
-use freefall_macos::takeover::{InputKind, ObservedInput};
+use rustfall_client_core::fakes::{self, Block};
+use rustfall_client_core::protocol::Mode;
+use rustfall_client_core::transport::{Incoming, MemTransport, Transport, mem_pair};
+use rustfall_macos::keys::ESCAPE_KEY_CODE;
+use rustfall_macos::session::{self, SessionEvent, SessionHandle, SessionOptions};
+use rustfall_macos::takeover::{InputKind, ObservedInput};
 use serde_json::{Value, json};
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -51,7 +51,7 @@ fn drive_session(after: usize) -> (Brain, Sender<ObservedInput>, Receiver<()>, S
         ..Default::default()
     };
     let h = session::start_with_input(
-        "freefall-test/0.1",
+        "rustfall-test/0.1",
         opts,
         move |_| Ok(client_end),
         move || {
@@ -68,7 +68,7 @@ fn drive_session(after: usize) -> (Brain, Sender<ObservedInput>, Receiver<()>, S
     brain.wait_for("session.create");
     brain.say(
         "session.created",
-        json!({"session": "s_1", "brain": "freefall/0.2"}),
+        json!({"session": "s_1", "brain": "rustfall/0.2"}),
     );
     brain.wait_for("media.frame.meta");
     (brain, tap, inside, h)

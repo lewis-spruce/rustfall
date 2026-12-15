@@ -1,4 +1,4 @@
-//! freefall run | doctor | replay | serve | mcp | bench.
+//! rustfall run | doctor | replay | serve | mcp | bench.
 
 pub mod bench;
 pub mod doctor;
@@ -22,7 +22,7 @@ pub struct Io<'a> {
 }
 
 #[derive(Parser, Debug)]
-#[command(name = "freefall", about = "Voice-and-screen computer-use agent for macOS and Windows", version = None, disable_version_flag = true)]
+#[command(name = "rustfall", about = "Voice-and-screen computer-use agent for macOS and Windows", version = None, disable_version_flag = true)]
 pub struct Cli {
     /// show the version and exit
     #[arg(long = "version")]
@@ -138,10 +138,10 @@ pub struct BenchArgs {
     /// speech-to-text for the planner path
     #[arg(long)]
     pub stt: Option<String>,
-    /// path to the native client (default app/build/freefall-client)
+    /// path to the native client (default clients/macos-app/build/rustfall-macos)
     #[arg(long)]
-    pub freefall: Option<String>,
-    /// path to FixtureApp.app (default app/build/FixtureApp.app)
+    pub rustfall: Option<String>,
+    /// path to FixtureApp.app (default clients/macos-app/build/FixtureApp.app)
     #[arg(long)]
     pub fixture: Option<String>,
     /// request WAV (16-bit mono); default: generated with `say`
@@ -267,12 +267,12 @@ pub fn run_cli(argv: Vec<String>, io: &mut Io) -> i32 {
         }
     };
     if cli.version {
-        let _ = writeln!(io.out, "freefall {}", crate::VERSION);
+        let _ = writeln!(io.out, "rustfall {}", crate::VERSION);
         return 0;
     }
     let result = match cli.cmd {
         None => {
-            let _ = writeln!(io.err, "freefall: error: the following arguments are required: cmd");
+            let _ = writeln!(io.err, "rustfall: error: the following arguments are required: cmd");
             return 2;
         }
         Some(Cmd::Run(a)) => run::cmd_run(&a, io),
@@ -317,7 +317,7 @@ pub(crate) mod testio {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let answer = answer.map(str::to_string);
         let mut input = move |_p: &str| answer.clone();
-        let mut argv = vec!["freefall".to_string()];
+        let mut argv = vec!["rustfall".to_string()];
         argv.extend(args.iter().map(|s| s.to_string()));
         let code = {
             let mut io = Io { out: &mut out, err: &mut err, input: &mut input };
@@ -334,7 +334,7 @@ mod tests {
     #[test]
     fn version_flag() {
         let (code, out, _) = run(&["--version"], None);
-        assert_eq!((code, out.as_str()), (0, "freefall 0.1.0\n"));
+        assert_eq!((code, out.as_str()), (0, "rustfall 0.1.0\n"));
     }
 
     #[test]

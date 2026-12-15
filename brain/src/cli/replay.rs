@@ -1,4 +1,4 @@
-//! `freefall replay`: print a recorded run with its timing table.
+//! `rustfall replay`: print a recorded run with its timing table.
 
 use std::path::{Path, PathBuf};
 

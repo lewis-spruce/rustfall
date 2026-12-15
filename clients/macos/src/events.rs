@@ -11,13 +11,13 @@
 
 use std::fmt;
 
-use freefall_client_core::lines::Button;
-use freefall_client_core::plan::PlannedEvent;
+use rustfall_client_core::lines::Button;
+use rustfall_client_core::plan::PlannedEvent;
 
 use crate::keys;
 
 /// Pixels of the frame per scroll line (`act/events.py`).
-pub use freefall_client_core::plan::SCROLL_PX_PER_LINE;
+pub use rustfall_client_core::plan::SCROLL_PX_PER_LINE;
 /// `CGEventKeyboardSetUnicodeString` takes up to 20 UTF-16 units.
 pub const TYPE_CHUNK: usize = 20;
 
@@ -239,9 +239,9 @@ pub fn release_all(held: &mut HeldState) -> Vec<OsEvent> {
 }
 
 /// Scroll pixels (positive = down the page) to CGEvent lines (negative = down),
-/// the core's [`freefall_client_core::plan::scroll_lines`] in CGEvent's range.
+/// the core's [`rustfall_client_core::plan::scroll_lines`] in CGEvent's range.
 pub fn scroll_lines(d: i64) -> i32 {
-    freefall_client_core::plan::scroll_lines(d).clamp(i32::MIN as i64, i32::MAX as i64) as i32
+    rustfall_client_core::plan::scroll_lines(d).clamp(i32::MIN as i64, i32::MAX as i64) as i32
 }
 
 /// Text in chunks of at most `TYPE_CHUNK` UTF-16 units, never splitting a character.
@@ -362,8 +362,8 @@ pub fn to_os(events: &[PlannedEvent], held: &HeldState) -> Result<Vec<OsEvent>, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use freefall_client_core::lines::parse;
-    use freefall_client_core::plan::{Mapping, plan_held};
+    use rustfall_client_core::lines::parse;
+    use rustfall_client_core::plan::{Mapping, plan_held};
 
     const MAP: Mapping = Mapping {
         region: [0.0, 0.0, 1512.0, 982.0],

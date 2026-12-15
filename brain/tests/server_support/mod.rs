@@ -1,6 +1,6 @@
 //! Shared helpers for the server tests: an in-memory WebSocket client (no
 //! TCP), test frames, and a JSON Schema check of every frame the brain sends
-//! against protocol/freefall-protocol.v1.json.
+//! against protocol/rustfall-protocol.v1.json.
 #![allow(dead_code)]
 
 pub mod schema;
@@ -14,20 +14,20 @@ use tokio::io::DuplexStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
-use freefall_brain::capture::gate::encode_jpeg;
-use freefall_brain::config::Config;
-use freefall_brain::decide::base::Decider;
-use freefall_brain::env::MapEnv;
-use freefall_brain::error::Result;
-use freefall_brain::providers::base::Provider;
-use freefall_brain::providers::fake::FakeProvider;
-use freefall_brain::server::session::header;
-use freefall_brain::server::{Factories, Hub, Session};
+use rustfall_brain::capture::gate::encode_jpeg;
+use rustfall_brain::config::Config;
+use rustfall_brain::decide::base::Decider;
+use rustfall_brain::env::MapEnv;
+use rustfall_brain::error::Result;
+use rustfall_brain::providers::base::Provider;
+use rustfall_brain::providers::fake::FakeProvider;
+use rustfall_brain::server::session::header;
+use rustfall_brain::server::{Factories, Hub, Session};
 
 pub const W: u32 = 128;
 pub const H: u32 = 96;
 
-/// A config with no keys and no home: nothing reaches the network or ~/.freefall.
+/// A config with no keys and no home: nothing reaches the network or ~/.rustfall.
 pub fn config(provider: &str, decider: &str, stt: &str) -> Config {
     let mut cfg = Config::with_env(MapEnv::new(&[]).arc());
     cfg.provider = provider.into();
@@ -168,7 +168,7 @@ pub async fn client(cfg: Config, factories: Factories, create: Value) -> (Client
     let ws = connect(&hub, request("/v1/session")).await.unwrap();
     let mut c = Client { ws, hub, seen: vec![] };
     c.send("session.create", create).await;
-    c.until("session.created", json!({"brain": "freefall/0.2"})).await;
+    c.until("session.created", json!({"brain": "rustfall/0.2"})).await;
     c.until("computer.label.updated", json!({"label": "Listening"})).await;
     c.send_bytes(frame(17, WHITE)).await;
     c.send("media.frame.meta", json!({"seq": 17, "display": 7})).await;
@@ -206,7 +206,7 @@ pub fn temp_dir(name: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!(
         "ff-{name}-{}-{}",
         std::process::id(),
-        freefall_brain::telemetry::random_hex(8)
+        rustfall_brain::telemetry::random_hex(8)
     ));
     std::fs::create_dir_all(&d).unwrap();
     d

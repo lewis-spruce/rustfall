@@ -1,16 +1,16 @@
 [
   {
-    "name": "freefall_observe",
+    "name": "rustfall_observe",
     "description": "Return the latest JPEG, frame sequence, mode, label and task states.",
     "inputSchema": {
       "properties": {},
-      "title": "freefall_observeArguments",
+      "title": "rustfall_observeArguments",
       "type": "object"
     }
   },
   {
-    "name": "freefall_run_task",
-    "description": "Start a task in `mode`, or in the app's current mode (Background by default; dry-run\nwithout the app). Poll freefall_task_status with task_id. Drive needs explicit app consent.",
+    "name": "rustfall_run_task",
+    "description": "Start a task in `mode`, or in the app's current mode (Background by default; dry-run\nwithout the app). Poll rustfall_task_status with task_id. Drive needs explicit app consent.",
     "inputSchema": {
       "properties": {
         "text": {
@@ -63,12 +63,12 @@
       "required": [
         "text"
       ],
-      "title": "freefall_run_taskArguments",
+      "title": "rustfall_run_taskArguments",
       "type": "object"
     }
   },
   {
-    "name": "freefall_task_status",
+    "name": "rustfall_task_status",
     "description": "Look up one task by numeric ID, including notes and completion state.",
     "inputSchema": {
       "properties": {
@@ -80,16 +80,16 @@
       "required": [
         "id"
       ],
-      "title": "freefall_task_statusArguments",
+      "title": "rustfall_task_statusArguments",
       "type": "object"
     }
   },
   {
-    "name": "freefall_tasks",
+    "name": "rustfall_tasks",
     "description": "List this session's active, queued, done and stopped tasks.",
     "inputSchema": {
       "properties": {},
-      "title": "freefall_tasksArguments",
+      "title": "rustfall_tasksArguments",
       "type": "object"
     },
     "outputSchema": {
@@ -106,12 +106,12 @@
       "required": [
         "result"
       ],
-      "title": "freefall_tasksOutput",
+      "title": "rustfall_tasksOutput",
       "type": "object"
     }
   },
   {
-    "name": "freefall_act",
+    "name": "rustfall_act",
     "description": "Run validated command lines in order through safety in the current mode. Coordinates are JPEG pixels.",
     "inputSchema": {
       "properties": {
@@ -126,7 +126,7 @@
       "required": [
         "lines"
       ],
-      "title": "freefall_actArguments",
+      "title": "rustfall_actArguments",
       "type": "object"
     },
     "outputSchema": {
@@ -142,13 +142,13 @@
       "required": [
         "result"
       ],
-      "title": "freefall_actOutput",
+      "title": "rustfall_actOutput",
       "type": "object"
     }
   },
   {
-    "name": "freefall_point",
-    "description": "Hand one short mouse step, e.g. 'Click the \"Apply\" button', to the pointer lane (Dexter).\nIts clicks, moves and scrolls run through safety in the current mode. Needs FREEFALL_POINTER\nand a client capturing one target app.",
+    "name": "rustfall_point",
+    "description": "Hand one short mouse step, e.g. 'Click the \"Apply\" button', to the pointer lane (Dexter).\nIts clicks, moves and scrolls run through safety in the current mode. Needs RUSTFALL_POINTER\nand a client capturing one target app.",
     "inputSchema": {
       "properties": {
         "instruction": {
@@ -159,7 +159,7 @@
       "required": [
         "instruction"
       ],
-      "title": "freefall_pointArguments",
+      "title": "rustfall_pointArguments",
       "type": "object"
     },
     "outputSchema": {
@@ -175,12 +175,12 @@
       "required": [
         "result"
       ],
-      "title": "freefall_pointOutput",
+      "title": "rustfall_pointOutput",
       "type": "object"
     }
   },
   {
-    "name": "freefall_decide",
+    "name": "rustfall_decide",
     "description": "Ask predicate, choice (options) or score (levels) questions about the screen without acting.",
     "inputSchema": {
       "$defs": {
@@ -254,7 +254,7 @@
       "required": [
         "questions"
       ],
-      "title": "freefall_decideArguments",
+      "title": "rustfall_decideArguments",
       "type": "object"
     },
     "outputSchema": {
@@ -271,21 +271,21 @@
       "required": [
         "result"
       ],
-      "title": "freefall_decideOutput",
+      "title": "rustfall_decideOutput",
       "type": "object"
     }
   },
   {
-    "name": "freefall_stop",
+    "name": "rustfall_stop",
     "description": "Cancel the current task and pending commands. A fresh frame is required to resume.",
     "inputSchema": {
       "properties": {},
-      "title": "freefall_stopArguments",
+      "title": "rustfall_stopArguments",
       "type": "object"
     }
   },
   {
-    "name": "freefall_set_mode",
+    "name": "rustfall_set_mode",
     "description": "Select a supported input mode while idle. Only the app can grant drive consent.",
     "inputSchema": {
       "properties": {
@@ -303,7 +303,7 @@
       "required": [
         "mode"
       ],
-      "title": "freefall_set_modeArguments",
+      "title": "rustfall_set_modeArguments",
       "type": "object"
     }
   }

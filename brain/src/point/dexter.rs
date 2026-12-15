@@ -3,7 +3,7 @@
 //! The planner hands over one short instruction (`Click the "Apply" button`).
 //! This client streams the target app's frames and a virtual cursor to a
 //! dexter-server (local MLX on a Mac, or a GPU box) at the server's control
-//! rate, asks for a step every few frames, and turns each step into Freefall
+//! rate, asks for a step every few frames, and turns each step into rustfall
 //! command lines that the caller dispatches through the safety gate and the
 //! client.
 //!
@@ -148,7 +148,7 @@ pub fn connect_ws(url: &str, key: Option<String>) -> BoxFuture<'static, Result<W
         let mut req = url.as_str().into_client_request().map_err(ws_error)?;
         if let Some(k) = key {
             let v =
-                format!("Bearer {k}").parse().map_err(|_| pointer_error("FREEFALL_DEXTER_KEY is not a valid header value"))?;
+                format!("Bearer {k}").parse().map_err(|_| pointer_error("RUSTFALL_DEXTER_KEY is not a valid header value"))?;
             req.headers_mut().insert("authorization", v);
         }
         let config = WebSocketConfig::default().max_message_size(Some(1 << 20));
@@ -171,7 +171,7 @@ pub fn check_url(url: &str) -> Result<String> {
     }
     // First, so no later error can print a URL that carries a key.
     if parts.has_userinfo || parts.netloc.contains('@') || url.split("/ws").next().unwrap_or("").contains('@') {
-        return Err(pointer_error("dexter url must not carry a user or password; set FREEFALL_DEXTER_KEY instead"));
+        return Err(pointer_error("dexter url must not carry a user or password; set RUSTFALL_DEXTER_KEY instead"));
     }
     if !matches!(parts.scheme.as_str(), "ws" | "wss") || parts.host.is_none() {
         let scheme = if parts.scheme.is_empty() { "none".to_string() } else { parts.scheme.clone() };
@@ -382,7 +382,7 @@ impl DexterPointer {
             max_scrolls: 10,
             guard: None,
             draw_cursor: true,
-            package_version: "freefall".into(),
+            package_version: "rustfall".into(),
             connect: None,
         })
     }

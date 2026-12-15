@@ -1,4 +1,4 @@
-//! Builds CGEvents tagged with the Freefall event tag and posts them. Ported
+//! Builds CGEvents tagged with the rustfall event tag and posts them. Ported
 //! from `CGEventPoster` (EventPoster.swift).
 //!
 //! `PostTarget::System` posts to the HID stream (drive mode: moves the real
@@ -14,8 +14,8 @@ use objc2_core_graphics::{
     CGEventType, CGMouseButton, CGPreflightPostEventAccess, CGScrollEventUnit,
 };
 
-use freefall_client_core::lines::Button;
-use freefall_client_core::safety::EVENT_TAG;
+use rustfall_client_core::lines::Button;
+use rustfall_client_core::safety::EVENT_TAG;
 
 use crate::events::{Kind, OsEvent};
 use crate::keyboard_layout::{self, KeyStroke};

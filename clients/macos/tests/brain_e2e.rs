@@ -1,27 +1,32 @@
-//! The macOS client's session against the real Python brain with the
-//! scripted fake model (`fake:demo`), over a loopback WebSocket, with the
-//! core's fake OS backends: nothing on this machine is captured or touched,
+//! The macOS client's session against the real brain (`rustfall serve
+//! --test-brain`, the scripted `fake:demo` model) over a loopback WebSocket,
+//! with the core's fake OS backends: nothing on this machine is captured or touched,
 //! and no event tap is installed (`listen: false`).
 //!
 //! Every frame the client sends is recorded: text frames are validated
-//! against `protocol/freefall-protocol.v1.json` with the brain venv's
-//! jsonschema (Draft 2020-12), binary frames against the 13-byte media header.
+//! against `protocol/rustfall-protocol.v1.json` with the brain tests' JSON
+//! Schema validator, binary frames against the 13-byte media header.
 //!
-//! Runs when FREEFALL_PYTHON points at a Python with the brain installed
-//! (`make test-clients` sets it); skipped otherwise.
+//! The brain is `RUSTFALL_BRAIN_BIN`, else built by cargo (see `native_brain`).
 
-use std::io::{BufRead, BufReader, Write};
+#[path = "../../core/tests/native_brain/mod.rs"]
+mod native_brain;
+#[allow(dead_code)]
+#[path = "../../../brain/tests/server_support/schema.rs"]
+mod schema;
+
+use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use freefall_client_core::media::{self, MediaKind};
-use freefall_client_core::privacy::CaptureScope;
-use freefall_client_core::protocol::Mode;
-use freefall_client_core::runner::FAKE_TARGET;
-use freefall_client_core::transport::{Incoming, Transport, WsTransport};
-use freefall_macos::session::{self, SessionEvent, SessionOptions};
+use rustfall_client_core::media::{self, MediaKind};
+use rustfall_client_core::privacy::CaptureScope;
+use rustfall_client_core::protocol::Mode;
+use rustfall_client_core::runner::FAKE_TARGET;
+use rustfall_client_core::transport::{Incoming, Transport, WsTransport};
+use rustfall_macos::session::{self, SessionEvent, SessionOptions};
 
 struct FakeBrain {
     child: Child,
@@ -30,7 +35,7 @@ struct FakeBrain {
 
 impl Drop for FakeBrain {
     fn drop(&mut self) {
-        drop(self.child.stdin.take()); // the script exits when stdin closes
+        drop(self.child.stdin.take()); // the brain exits when stdin closes
         let deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < deadline {
             if let Ok(Some(_)) = self.child.try_wait() {
@@ -49,29 +54,12 @@ fn repo() -> PathBuf {
         .join("..")
 }
 
-fn python() -> Option<String> {
-    let p = std::env::var("FREEFALL_PYTHON").ok();
-    if p.is_none() {
-        eprintln!("skipped: set FREEFALL_PYTHON to a Python with the brain installed");
-    }
-    p
-}
-
 fn brain() -> Option<FakeBrain> {
-    let python = python()?;
     let root = repo();
     let data = root.join(".scratch/macos-fake-brain");
     std::fs::create_dir_all(&data).unwrap();
-    // FREEFALL_BRAIN_BIN: the Rust brain's `freefall` binary instead of the Python brain.
-    let mut cmd = if let Ok(bin) = std::env::var("FREEFALL_BRAIN_BIN") {
-        let mut c = Command::new(bin);
-        c.args(["serve", "--test-brain"]);
-        c
-    } else {
-        let mut c = Command::new(python);
-        c.arg(root.join("clients/scripts/fake_brain.py"));
-        c
-    };
+    let mut cmd = Command::new(native_brain::brain_bin()?);
+    cmd.args(["serve", "--test-brain"]);
     let mut child = cmd
         .arg("--data-dir")
         .arg(&data)
@@ -125,51 +113,20 @@ impl Transport for Recording {
     }
 }
 
-const VALIDATE: &str = r#"
-import json, sys
-from jsonschema import Draft202012Validator
-spec = json.load(open(sys.argv[1], encoding="utf-8"))
-v = Draft202012Validator(spec)
-bad = 0
-for i, line in enumerate(open(sys.argv[2], encoding="utf-8")):
-    msg = json.loads(line)
-    errs = sorted(v.iter_errors(msg), key=lambda e: list(e.path))
-    if errs:
-        bad += 1
-        print(f"frame {i} {msg.get('type')}: {errs[0].message[:300]}")
-print(f"checked {i + 1} frames, {bad} invalid")
-sys.exit(1 if bad else 0)
-"#;
-
 /// Run the spec validator over text frames: (all valid, report).
-fn check(texts: &[String], name: &str) -> (bool, String) {
-    let python = python().expect("FREEFALL_PYTHON");
-    let dir = repo().join(".scratch/macos-e2e");
-    std::fs::create_dir_all(&dir).unwrap();
-    let frames = dir.join(format!("{name}-{}.jsonl", std::process::id()));
-    let mut f = std::fs::File::create(&frames).unwrap();
-    for t in texts {
-        writeln!(f, "{t}").unwrap();
+fn check(texts: &[String], _name: &str) -> (bool, String) {
+    let mut report = String::new();
+    let mut bad = 0;
+    for (i, t) in texts.iter().enumerate() {
+        let msg: serde_json::Value = serde_json::from_str(t).unwrap();
+        let errs = schema::errors(&schema::SPEC["$defs"]["Envelope"], &msg, "$");
+        if let Some(e) = errs.first() {
+            bad += 1;
+            report.push_str(&format!("frame {i} {}: {}\n", msg["type"], e.chars().take(300).collect::<String>()));
+        }
     }
-    drop(f);
-    let out = Command::new(python)
-        .arg("-c")
-        .arg(VALIDATE)
-        .arg(repo().join("protocol/freefall-protocol.v1.json"))
-        .arg(&frames)
-        .output()
-        .expect("run the validator");
-    let _ = std::fs::remove_file(&frames);
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    (
-        out.status.success()
-            && report.contains(&format!("checked {} frames, 0 invalid", texts.len())),
-        report,
-    )
+    report.push_str(&format!("checked {} frames, {bad} invalid", texts.len()));
+    (bad == 0, report)
 }
 
 /// Validate every recorded frame: text against the spec, binary against the media header.
@@ -205,7 +162,7 @@ fn run(
     let sent = Arc::new(Mutex::new(Sent::default()));
     let rec = sent.clone();
     let h = session::start(
-        freefall_macos::CLIENT_NAME,
+        rustfall_macos::CLIENT_NAME,
         SessionOptions {
             brain_url: url.into(),
             listen: false,
@@ -218,7 +175,7 @@ fn run(
                 sent: rec,
             })
         },
-        move || Ok(freefall_macos::fake_backends(target.then_some(FAKE_TARGET))),
+        move || Ok(rustfall_macos::fake_backends(target.then_some(FAKE_TARGET))),
     );
     let mut events = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(25);
@@ -251,7 +208,7 @@ fn dry_run_demo_through_the_session_fits_the_spec() {
     };
     let (events, sent) = run(&b.url, opts, false, false);
     assert!(
-        matches!(&events[0], SessionEvent::Started { session, brain } if session.starts_with("s_") && brain == "freefall/0.2"),
+        matches!(&events[0], SessionEvent::Started { session, brain } if session.starts_with("s_") && brain == "rustfall/0.2"),
         "{events:?}"
     );
     let results: Vec<_> = events
@@ -291,7 +248,7 @@ fn dry_run_demo_through_the_session_fits_the_spec() {
         "{t:?}"
     );
     let create: serde_json::Value = serde_json::from_str(&sent.text[0]).unwrap();
-    assert_eq!(create["data"]["client"], freefall_macos::CLIENT_NAME);
+    assert_eq!(create["data"]["client"], rustfall_macos::CLIENT_NAME);
     assert!(!sent.binary.is_empty());
     validate(&sent, "dry-run");
 }
@@ -357,11 +314,11 @@ fn stop_sends_an_escape_nack_that_fits_the_spec() {
     validate(&sent, "stop");
 }
 
-/// The binary's `connect --fake` finishes the demo, as freefall-windows and freefall-linux do.
+/// The binary's `connect --fake` finishes the demo, as rustfall-windows and rustfall-linux do.
 #[test]
 fn the_binary_finishes_the_demo_with_fake_backends() {
     let Some(b) = brain() else { return };
-    let out = Command::new(env!("CARGO_BIN_EXE_freefall-macos"))
+    let out = Command::new(env!("CARGO_BIN_EXE_rustfall-macos"))
         .args([
             "connect",
             "--fake",
@@ -390,9 +347,6 @@ fn the_binary_finishes_the_demo_with_fake_backends() {
 /// The validator is not a rubber stamp: a frame outside the spec fails.
 #[test]
 fn the_validator_rejects_a_frame_outside_the_spec() {
-    if python().is_none() {
-        return;
-    }
     let bad =
         r#"{"v":1,"type":"session.create","id":"m1","ts":0.1,"data":{"mode":"turbo","modes":[]}}"#
             .to_string();
@@ -405,7 +359,7 @@ fn the_validator_rejects_a_frame_outside_the_spec() {
 #[test]
 fn macos_observed_via_values_are_in_the_spec() {
     let spec: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(repo().join("protocol/freefall-protocol.v1.json")).unwrap(),
+        &std::fs::read_to_string(repo().join("protocol/rustfall-protocol.v1.json")).unwrap(),
     )
     .unwrap();
     let listed: Vec<&str> = spec["x-observed-via"]

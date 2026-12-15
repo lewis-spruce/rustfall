@@ -1,8 +1,8 @@
 //! Port of the pure cases in tests/test_firstrun.py (the rest needs the server).
 
-use freefall_brain::commands::{Parsed, parse_all};
-use freefall_brain::config::Config;
-use freefall_brain::providers::fake::{DEMO_SCRIPT, create};
+use rustfall_brain::commands::{Parsed, parse_all};
+use rustfall_brain::config::Config;
+use rustfall_brain::providers::fake::{DEMO_SCRIPT, create};
 
 #[test]
 fn demo_script_is_valid_and_harmless() {

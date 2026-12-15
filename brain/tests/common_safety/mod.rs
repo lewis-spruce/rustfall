@@ -3,11 +3,11 @@
 
 use std::path::PathBuf;
 
-use freefall_brain::commands::{Command, LineOpts, Parsed, parse_line};
+use rustfall_brain::commands::{Command, LineOpts, Parsed, parse_line};
 
 /// A fresh, unique temp directory (left for the OS to clean).
 pub fn tmp_dir(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("ff-{tag}-{}", freefall_brain::telemetry::random_hex(8)));
+    let d = std::env::temp_dir().join(format!("ff-{tag}-{}", rustfall_brain::telemetry::random_hex(8)));
     std::fs::create_dir_all(&d).unwrap();
     d
 }

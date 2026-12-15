@@ -1,19 +1,17 @@
 //! Which brain to start, with which provider and keys, and what to tell the
-//! user when it fails. Pure: ported from `FreefallCore/BrainLaunch.swift`.
+//! user when it fails. Pure: ported from Freefall's `FreefallCore/BrainLaunch.swift`.
 //! The process itself is [`crate::brain_process`].
 //!
-//! Today the app starts the Python brain that `brain.json` points at
-//! (`python -m freefall.cli serve ...`). `brain.json` may also name a native
-//! brain binary (`"brain": "/path/to/freefall"`), which is started as
-//! `freefall serve --host H --port P --provider SPEC`, and an app bundle that
-//! ships one at `Contents/MacOS/freefall` uses it when nothing else is found.
+//! The app starts the native brain binary: the one `brain.json` names
+//! (`"brain": "/path/to/rustfall"`), else `rustfall` next to the app bundle,
+//! as `rustfall serve --host H --port P --provider SPEC`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::path::Path;
 use std::sync::OnceLock;
 
-use freefall_client_core::protocol::Mode;
+use rustfall_client_core::protocol::Mode;
 use serde::{Deserialize, Serialize};
 
 /// A provider the app offers.
@@ -162,15 +160,14 @@ pub fn child_environment(
         env.insert((*k).clone(), keys[*k].clone());
     }
     env.insert(
-        "FREEFALL_APP_KEYS".into(),
+        "RUSTFALL_APP_KEYS".into(),
         names
             .iter()
             .map(|s| s.as_str())
             .collect::<Vec<_>>()
             .join(","),
     );
-    env.insert("FREEFALL_EXIT_WITH_APP".into(), "1".into());
-    env.insert("PYTHONUNBUFFERED".into(), "1".into());
+    env.insert("RUSTFALL_EXIT_WITH_APP".into(), "1".into());
     env
 }
 
@@ -193,7 +190,7 @@ pub fn external_brain_note(brain_url: &str, provider_name: &str, key_saved: bool
     let mut note = format!("Using the brain already running at {brain_url}.");
     if let (Some(account), true) = (p.key_account, key_saved) {
         note += &format!(
-            " Your {} key is saved in Freefall, but this brain was started outside the app and uses its own environment ({account}).",
+            " Your {} key is saved in rustfall, but this brain was started outside the app and uses its own environment ({account}).",
             p.name
         );
     }
@@ -379,13 +376,10 @@ pub fn local_endpoint(url: &str) -> Option<(String, u16)> {
 }
 
 /// Where `make app` / `scripts/install.sh` recorded the brain (`brain.json`).
+/// Unknown keys (an older `python` or `root`) are ignored.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Install {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub python: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub root: Option<String>,
-    /// A native brain binary (`freefall serve`), preferred when present.
+    /// The native brain binary (`rustfall serve`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brain: Option<String>,
 }
@@ -397,128 +391,52 @@ pub struct Command {
 }
 
 pub const NOT_INSTALLED_MESSAGE: &str =
-    "Freefall could not find its brain. In the Freefall folder, run: make app";
+    "rustfall could not find its brain. In the rustfall folder, run: make app";
 
-/// The repo root when the app runs from `<root>/app/build/Freefall.app`.
-pub fn root_next_to(bundle_path: &str) -> String {
-    let p = Path::new(bundle_path);
-    p.parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent)
-        .map(|r| r.to_string_lossy().into_owned())
-        .unwrap_or_default()
+/// The brain binary next to the app bundle (`<dir>/rustfall.app` ->
+/// `<dir>/rustfall`), where `clients/macos-app/scripts/bundle.sh` puts it.
+pub fn brain_next_to(bundle_path: &str) -> Option<String> {
+    Path::new(bundle_path)
+        .parent()
+        .map(|d| d.join("rustfall").to_string_lossy().into_owned())
 }
 
-/// Pick the command: the native brain `brain.json` names, then the recorded
-/// venv Python, then the venv next to the app, then `uv run` in the repo,
-/// then a native brain inside the app bundle. `exists` is injected for tests.
+/// Pick the command: the native brain `brain.json` names, else the one next
+/// to the app bundle. Both run `rustfall serve --host H --port P --provider
+/// SPEC`. `exists` is injected for tests.
 pub fn command(
     install: Option<&Install>,
     bundle_path: &str,
-    uv_candidates: &[String],
     host: &str,
     port: u16,
     provider_spec: &str,
     exists: &dyn Fn(&str) -> bool,
 ) -> Result<Command, String> {
-    let serve_args = |prefix: &[&str]| -> Vec<String> {
-        prefix
-            .iter()
-            .map(|s| s.to_string())
-            .chain(
-                [
-                    "serve",
-                    "--host",
-                    host,
-                    "--port",
-                    &port.to_string(),
-                    "--provider",
-                    provider_spec,
-                ]
-                .map(String::from),
-            )
-            .collect()
-    };
-    if let Some(bin) = install
-        .and_then(|i| i.brain.as_deref())
-        .filter(|b| exists(b))
-    {
-        return Ok(Command {
-            executable: bin.into(),
-            arguments: serve_args(&[]),
-        });
-    }
-    let near = root_next_to(bundle_path);
-    let roots: Vec<String> = [install.and_then(|i| i.root.clone()), Some(near)]
+    let arguments: Vec<String> = ["serve", "--host", host, "--port", &port.to_string(), "--provider", provider_spec]
+        .map(String::from)
+        .into();
+    install
+        .and_then(|i| i.brain.clone())
         .into_iter()
-        .flatten()
-        .filter(|r| exists(&format!("{r}/pyproject.toml")))
-        .collect();
-    let pythons = install
-        .and_then(|i| i.python.clone())
-        .into_iter()
-        .chain(roots.iter().map(|r| format!("{r}/.venv/bin/python")));
-    for py in pythons {
-        if exists(&py) {
-            return Ok(Command {
-                executable: py,
-                arguments: serve_args(&["-m", "freefall.cli"]),
-            });
-        }
-    }
-    if let (Some(root), Some(uv)) = (roots.first(), uv_candidates.iter().find(|u| exists(u))) {
-        return Ok(Command {
-            executable: uv.clone(),
-            arguments: serve_args(&[
-                "run",
-                "--quiet",
-                "--project",
-                root,
-                "python",
-                "-m",
-                "freefall.cli",
-            ]),
-        });
-    }
-    let bundled = format!("{bundle_path}/Contents/MacOS/freefall");
-    if exists(&bundled) {
-        return Ok(Command {
-            executable: bundled,
-            arguments: serve_args(&[]),
-        });
-    }
-    Err(NOT_INSTALLED_MESSAGE.into())
+        .chain(brain_next_to(bundle_path))
+        .find(|b| exists(b))
+        .map(|executable| Command { executable, arguments })
+        .ok_or_else(|| NOT_INSTALLED_MESSAGE.into())
 }
 
 /// The tail of the brain's log as one plain sentence.
 pub fn explain(log_tail: &str, port: u16) -> String {
     let t = log_tail;
-    if t.contains("No module named") || t.contains("ModuleNotFoundError") {
-        return "The brain's Python setup is incomplete. In the Freefall folder, run: make app"
-            .into();
-    }
-    if t.contains("already in use")
-        || t.contains("Address already in use")
-        || t.contains("Errno 48")
-    {
-        return format!(
-            "Port {port} is taken by another program. Quit it, or change the brain URL in Settings."
-        );
+    if t.contains("already in use") || t.contains("Address already in use") || t.contains("Errno 48") {
+        return format!("Port {port} is taken by another program. Quit it, or change the brain URL in Settings.");
     }
     if t.contains("must be private") {
-        return "The folder ~/.freefall is shared with other users. Run: chmod 700 ~/.freefall"
-            .into();
-    }
-    if t.contains("requires a different Python") || t.contains("SyntaxError") {
-        return "The brain needs Python 3.11 or newer. Run: make app".into();
+        return "The folder ~/.rustfall is shared with other users. Run: chmod 700 ~/.rustfall".into();
     }
     if let Some(last) = t.lines().map(str::trim).rfind(|l| !l.is_empty()) {
-        return format!(
-            "The brain stopped: {}",
-            last.chars().take(160).collect::<String>()
-        );
+        return format!("The brain stopped: {}", last.chars().take(160).collect::<String>());
     }
-    "The brain did not start. See ~/Library/Logs/Freefall/brain.log".into()
+    "The brain did not start. See ~/Library/Logs/rustfall/brain.log".into()
 }
 
 #[cfg(test)]
@@ -583,17 +501,14 @@ mod tests {
             env["OPENAI_API_KEY"], "inherited",
             "an empty Keychain value never blanks the environment"
         );
-        assert_eq!(env["FREEFALL_APP_KEYS"], "OPENROUTER_API_KEY");
+        assert_eq!(env["RUSTFALL_APP_KEYS"], "OPENROUTER_API_KEY");
         assert_eq!(
             (
-                env["FREEFALL_EXIT_WITH_APP"].as_str(),
-                env["PYTHONUNBUFFERED"].as_str(),
-                env["PATH"].as_str()
-            ),
-            ("1", "1", "/usr/bin")
+                env["RUSTFALL_EXIT_WITH_APP"].as_str(), env["PATH"].as_str()),
+            ("1", "/usr/bin")
         );
         assert_eq!(
-            child_environment(&HashMap::new(), &HashMap::new())["FREEFALL_APP_KEYS"],
+            child_environment(&HashMap::new(), &HashMap::new())["RUSTFALL_APP_KEYS"],
             ""
         );
     }
@@ -713,151 +628,40 @@ mod tests {
         }
     }
 
-    const APP: &str = "/src/freefall/app/build/Freefall.app";
+    const APP: &str = "/src/rustfall/clients/macos-app/build/rustfall.app";
 
     fn cmd(install: Option<Install>, files: &[&str]) -> Result<Command, String> {
-        let uv = [
-            "/u/.local/bin/uv".to_string(),
-            "/opt/homebrew/bin/uv".to_string(),
-        ];
-        command(
-            install.as_ref(),
-            APP,
-            &uv,
-            "127.0.0.1",
-            8765,
-            "fake:demo",
-            &|p| files.contains(&p),
-        )
+        command(install.as_ref(), APP, "127.0.0.1", 8765, "fake:demo", &|p| files.contains(&p))
     }
 
     #[test]
-    fn prefers_recorded_venv_then_venv_next_to_the_app() {
-        assert_eq!(root_next_to(APP), "/src/freefall");
-        let recorded = cmd(
-            Some(Install {
-                python: Some("/x/.venv/bin/python".into()),
-                root: Some("/x".into()),
-                brain: None,
-            }),
-            &["/x/.venv/bin/python", "/x/pyproject.toml"],
-        )
-        .unwrap();
-        assert_eq!(recorded.executable, "/x/.venv/bin/python");
-        assert_eq!(
-            recorded.arguments,
-            [
-                "-m",
-                "freefall.cli",
-                "serve",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                "8765",
-                "--provider",
-                "fake:demo"
-            ]
-        );
-        let near = cmd(
-            None,
-            &[
-                "/src/freefall/pyproject.toml",
-                "/src/freefall/.venv/bin/python",
-            ],
-        )
-        .unwrap();
-        assert_eq!(near.executable, "/src/freefall/.venv/bin/python");
-    }
-
-    #[test]
-    fn falls_back_to_uv_then_explains() {
-        let uv = cmd(
-            None,
-            &["/src/freefall/pyproject.toml", "/opt/homebrew/bin/uv"],
-        )
-        .unwrap();
-        assert_eq!(uv.executable, "/opt/homebrew/bin/uv");
-        assert_eq!(
-            &uv.arguments[..5],
-            ["run", "--quiet", "--project", "/src/freefall", "python"]
-        );
-        assert_eq!(
-            cmd(None, &["/opt/homebrew/bin/uv"]),
-            Err(NOT_INSTALLED_MESSAGE.into())
-        );
-        assert_eq!(
-            cmd(
-                Some(Install {
-                    python: Some("/gone/python".into()),
-                    ..Default::default()
-                }),
-                &[]
-            ),
-            Err(NOT_INSTALLED_MESSAGE.into())
-        );
-    }
-
-    #[test]
-    fn a_native_brain_is_launched_as_freefall_serve() {
-        let native = Install {
-            brain: Some("/opt/freefall/bin/freefall".into()),
-            python: Some("/x/.venv/bin/python".into()),
-            root: None,
-        };
-        let c = cmd(
-            Some(native.clone()),
-            &["/opt/freefall/bin/freefall", "/x/.venv/bin/python"],
-        )
-        .unwrap();
-        assert_eq!(c.executable, "/opt/freefall/bin/freefall");
-        assert_eq!(
-            c.arguments,
-            [
-                "serve",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                "8765",
-                "--provider",
-                "fake:demo"
-            ]
-        );
-        // Named but missing: the Python brain as before.
-        assert_eq!(
-            cmd(Some(native), &["/x/.venv/bin/python"])
-                .unwrap()
-                .executable,
-            "/x/.venv/bin/python"
-        );
-        // Nothing recorded, a bundle that ships one.
-        let bundled = format!("{APP}/Contents/MacOS/freefall");
-        assert_eq!(cmd(None, &[&bundled]).unwrap().executable, bundled);
+    fn the_recorded_brain_is_launched_as_rustfall_serve() {
+        let native = Install { brain: Some("/opt/rustfall/bin/rustfall".into()) };
+        let c = cmd(Some(native.clone()), &["/opt/rustfall/bin/rustfall"]).unwrap();
+        assert_eq!(c.executable, "/opt/rustfall/bin/rustfall");
+        assert_eq!(c.arguments, ["serve", "--host", "127.0.0.1", "--port", "8765", "--provider", "fake:demo"]);
+        // Named but missing, and nothing next to the app: not installed.
+        assert_eq!(cmd(Some(native), &[]), Err(NOT_INSTALLED_MESSAGE.into()));
+        // An older brain.json with Python fields still parses; they are ignored.
         let json: Install = serde_json::from_str(r#"{"python":"/p","root":"/r"}"#).unwrap();
-        assert_eq!(
-            json,
-            Install {
-                python: Some("/p".into()),
-                root: Some("/r".into()),
-                brain: None
-            }
-        );
+        assert_eq!(json, Install::default());
+    }
+
+    #[test]
+    fn falls_back_to_the_brain_next_to_the_app() {
+        let near = "/src/rustfall/clients/macos-app/build/rustfall";
+        assert_eq!(brain_next_to(APP).as_deref(), Some(near));
+        assert_eq!(cmd(None, &[near]).unwrap().executable, near);
+        let gone = Install { brain: Some("/gone/rustfall".into()) };
+        assert_eq!(cmd(Some(gone), &[near]).unwrap().executable, near);
+        assert_eq!(cmd(None, &[]), Err(NOT_INSTALLED_MESSAGE.into()));
     }
 
     #[test]
     fn explains_common_failures_in_plain_words() {
-        assert!(
-            explain("ModuleNotFoundError: No module named 'websockets'", 8765).contains("make app")
-        );
-        assert!(
-            explain("error: port 8765 is already in use.", 8765).starts_with("Port 8765 is taken")
-        );
-        assert!(
-            explain("PermissionError: ~/.freefall must be private (0700)", 1).contains("chmod 700")
-        );
-        assert_eq!(
-            explain("boom\nValueError: bad provider\n\n", 1),
-            "The brain stopped: ValueError: bad provider"
-        );
+        assert!(explain("error: port 8765 is already in use.", 8765).starts_with("Port 8765 is taken"));
+        assert!(explain("error: ~/.rustfall must be private (0700)", 1).contains("chmod 700"));
+        assert_eq!(explain("boom\nerror: bad provider\n\n", 1), "The brain stopped: error: bad provider");
         assert!(explain("", 1).contains("brain.log"));
     }
 }

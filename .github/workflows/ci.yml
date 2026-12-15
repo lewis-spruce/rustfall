@@ -41,7 +41,7 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
       - name: Build brain and app (release)
-        run: cargo build --release --locked -p freefall-brain -p freefall-app
+        run: cargo build --release --locked -p rustfall-brain -p rustfall-app
       - name: Bundle the app
         run: |
           if [ -x clients/macos-app/scripts/bundle.sh ]; then
@@ -61,7 +61,7 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup default "$RUST_TOOLCHAIN"
       - name: Tests
-        run: cargo test -p freefall-client-core -p freefall-linux --locked
+        run: cargo test -p rustfall-client-core -p rustfall-linux --locked
 
   windows:
     name: Client tests (Windows)
@@ -75,7 +75,7 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup default "$RUST_TOOLCHAIN"
       - name: Tests
-        run: cargo test -p freefall-client-core -p freefall-windows --locked
+        run: cargo test -p rustfall-client-core -p rustfall-windows --locked
 
   secrets:
     name: Secret scan (gitleaks)

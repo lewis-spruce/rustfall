@@ -7,21 +7,21 @@ use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use freefall_brain::capture::ring::FrameRing;
-use freefall_brain::config::Config;
-use freefall_brain::decide::get_decider;
-use freefall_brain::env::MapEnv;
-use freefall_brain::error::Result;
-use freefall_brain::live::agent::{AgentOpts, LiveAgent, LiveFrames, LiveHost, voiced};
-use freefall_brain::live::base::{LiveBackend, Usage, resample_pcm16};
-use freefall_brain::live::fake::FakeLiveBackend;
-use freefall_brain::live::gemini::{GeminiLiveBackend, GeminiLiveOpts, MessageSource, usage_from};
-use freefall_brain::live::openai::{Flavor, OpenAIRealtimeBackend, usage_from as oa_usage};
-use freefall_brain::live::resolve::{AxQuery, Candidate, ProviderGrounder, Resolver};
-use freefall_brain::live::{make_backend, match_ax, tools};
-use freefall_brain::providers::base::{Provider, StreamRequest, TextStream};
-use freefall_brain::providers::ws::{MockRecv, MockWs};
-use freefall_brain::types::Frame;
+use rustfall_brain::capture::ring::FrameRing;
+use rustfall_brain::config::Config;
+use rustfall_brain::decide::get_decider;
+use rustfall_brain::env::MapEnv;
+use rustfall_brain::error::Result;
+use rustfall_brain::live::agent::{AgentOpts, LiveAgent, LiveFrames, LiveHost, voiced};
+use rustfall_brain::live::base::{LiveBackend, Usage, resample_pcm16};
+use rustfall_brain::live::fake::FakeLiveBackend;
+use rustfall_brain::live::gemini::{GeminiLiveBackend, GeminiLiveOpts, MessageSource, usage_from};
+use rustfall_brain::live::openai::{Flavor, OpenAIRealtimeBackend, usage_from as oa_usage};
+use rustfall_brain::live::resolve::{AxQuery, Candidate, ProviderGrounder, Resolver};
+use rustfall_brain::live::{make_backend, match_ax, tools};
+use rustfall_brain::providers::base::{Provider, StreamRequest, TextStream};
+use rustfall_brain::providers::ws::{MockRecv, MockWs};
+use rustfall_brain::types::Frame;
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use image::{Rgb, RgbImage};
@@ -128,7 +128,7 @@ impl MessageSource for StubGeminiSession {
         Box::pin(async move {
             match next {
                 Some(v) => Ok(v.as_object().unwrap().clone()),
-                None => Err(freefall_brain::error::Error::provider("closed")),
+                None => Err(rustfall_brain::error::Error::provider("closed")),
             }
         })
     }
@@ -411,7 +411,7 @@ fn local_agent() -> (Arc<LiveAgent>, Arc<FakeLiveBackend>, Arc<Mutex<usize>>) {
     let resolver = Resolver::new(
         Some(ax),
         None,
-        Arc::new(move || freefall_brain::capture::ring::FrameSource::newest(&*r2)),
+        Arc::new(move || rustfall_brain::capture::ring::FrameSource::newest(&*r2)),
         None,
     );
     let backend = Arc::new(FakeLiveBackend::new("fixture", None, 300, 0.0));

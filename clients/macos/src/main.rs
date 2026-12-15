@@ -1,15 +1,15 @@
-//! freefall-macos: the headless macOS client. Same stack as the menu-bar app,
+//! rustfall-macos: the headless macOS client. Same stack as the menu-bar app,
 //! no UI.
 //!
 //! ```text
-//! freefall-macos connect --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N]
-//! freefall-macos connect [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private APP] [--seconds N] [--fps N] [--no-listen]
-//! freefall-macos act [--mode dry-run|background] [--app APP] LINE...   run lines locally (no brain)
-//! freefall-macos ax --app APP [--depth N]                              print the app's accessibility tree
-//! freefall-macos elements --app APP                                    the element table the client sends
-//! freefall-macos grab --out FILE.jpg [--app APP]                       one frame, as the brain would get it
-//! freefall-macos doctor                                                permissions and displays
-//! freefall-macos overlay-demo                                          (part of the menu-bar app)
+//! rustfall-macos connect --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N]
+//! rustfall-macos connect [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private APP] [--seconds N] [--fps N] [--no-listen]
+//! rustfall-macos act [--mode dry-run|background] [--app APP] LINE...   run lines locally (no brain)
+//! rustfall-macos ax --app APP [--depth N]                              print the app's accessibility tree
+//! rustfall-macos elements --app APP                                    the element table the client sends
+//! rustfall-macos grab --out FILE.jpg [--app APP]                       one frame, as the brain would get it
+//! rustfall-macos doctor                                                permissions and displays
+//! rustfall-macos overlay-demo                                          (part of the menu-bar app)
 //! ```
 //!
 //! Dry-run is the default everywhere. Drive mode needs the app's consent
@@ -21,14 +21,14 @@ use std::collections::HashMap;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use freefall_client_core::backend::Backends;
-use freefall_client_core::privacy::CaptureScope;
-use freefall_client_core::protocol::{DEFAULT_BRAIN_URL, Mode};
-use freefall_client_core::runner::FAKE_TARGET;
-use freefall_client_core::transport::WsTransport;
-use freefall_macos::session::{self, SessionEvent, SessionOptions};
+use rustfall_client_core::backend::Backends;
+use rustfall_client_core::privacy::CaptureScope;
+use rustfall_client_core::protocol::{DEFAULT_BRAIN_URL, Mode};
+use rustfall_client_core::runner::FAKE_TARGET;
+use rustfall_client_core::transport::WsTransport;
+use rustfall_macos::session::{self, SessionEvent, SessionOptions};
 
-const USAGE: &str = "usage: freefall-macos <command> [options]
+const USAGE: &str = "usage: rustfall-macos <command> [options]
   connect       stream to a brain and execute its commands (--fake: fake backends)
   act           run command lines locally, no brain
   ax            print an app's accessibility tree
@@ -148,7 +148,7 @@ fn connect(args: &[String]) -> ExitCode {
             listen: false,
             ..options(&o, m, scope)
         };
-        return connect_with(&o, opts, move || Ok(freefall_macos::fake_backends(target)));
+        return connect_with(&o, opts, move || Ok(rustfall_macos::fake_backends(target)));
     }
     mac::connect_real(&o, m)
 }
@@ -192,7 +192,7 @@ fn connect_with(
         .unwrap_or(30);
     let ends_on_task = opts.text.is_some();
     let h = session::start(
-        freefall_macos::CLIENT_NAME,
+        rustfall_macos::CLIENT_NAME,
         opts,
         |url| WsTransport::connect(url, Duration::from_secs(5)),
         build,
@@ -267,12 +267,12 @@ mod mac {
 #[cfg(target_os = "macos")]
 mod mac {
 
-    use freefall_client_core::backend::{Accessibility, Capture, Input};
-    use freefall_client_core::lines;
-    use freefall_client_core::plan::{self, Mapping};
-    use freefall_client_core::privacy;
-    use freefall_client_core::safety::Cancel;
-    use freefall_macos::{Target, ax, capture, permissions, resolve_target, sys};
+    use rustfall_client_core::backend::{Accessibility, Capture, Input};
+    use rustfall_client_core::lines;
+    use rustfall_client_core::plan::{self, Mapping};
+    use rustfall_client_core::privacy;
+    use rustfall_client_core::safety::Cancel;
+    use rustfall_macos::{Target, ax, capture, permissions, resolve_target, sys};
 
     use super::*;
 
@@ -288,9 +288,9 @@ mod mac {
         let scope = target
             .as_ref()
             .map(Target::scope)
-            .unwrap_or_else(freefall_macos::full_screen);
+            .unwrap_or_else(rustfall_macos::full_screen);
         connect_with(o, options(o, m, scope), move || {
-            freefall_macos::real_backends(m, target.as_ref())
+            rustfall_macos::real_backends(m, target.as_ref())
         })
     }
 
@@ -299,11 +299,11 @@ mod mac {
         let d = t
             .and_then(|t| sys::display(t.display))
             .unwrap_or_else(sys::main_display);
-        let (w, h) = freefall_macos::geometry::frame_size(
+        let (w, h) = rustfall_macos::geometry::frame_size(
             d.width_pt,
             d.height_pt,
             d.scale,
-            freefall_macos::geometry::MAX_EDGE,
+            rustfall_macos::geometry::MAX_EDGE,
         );
         Mapping {
             region: d.rect(),
@@ -327,7 +327,7 @@ mod mac {
             return fail("background mode needs --app APP");
         }
         let map = mapping(t.as_ref());
-        let mut input = freefall_macos::input::MacInput::new(
+        let mut input = rustfall_macos::input::MacInput::new(
             m,
             false,
             t.as_ref().map(|t| t.name.as_str()).unwrap_or(""),
@@ -344,8 +344,8 @@ mod mac {
                 }
             };
             if m == Mode::DryRun {
-                let held = freefall_macos::events::HeldState::default();
-                match freefall_macos::events::to_os(&planned, &held) {
+                let held = rustfall_macos::events::HeldState::default();
+                match rustfall_macos::events::to_os(&planned, &held) {
                     Ok(evs) => println!(
                         "{l}: {}",
                         evs.iter()
@@ -381,7 +381,7 @@ mod mac {
             .unwrap_or(12);
         let app = ax::AxNode::application(t.binding.pid as i32);
         let (tree, _) = ax::read_tree(&app.all_windows(), ax::MAX_NODES);
-        fn dump(n: &freefall_macos::ax_map::AxRaw, d: usize, max: usize) {
+        fn dump(n: &rustfall_macos::ax_map::AxRaw, d: usize, max: usize) {
             if d > max {
                 return;
             }
@@ -445,7 +445,7 @@ mod mac {
         let scope = t
             .as_ref()
             .map(Target::scope)
-            .unwrap_or_else(freefall_macos::full_screen);
+            .unwrap_or_else(rustfall_macos::full_screen);
         let mut c = capture::MacCapture::new(t.as_ref().map(|t| t.binding));
         let display = match &scope {
             CaptureScope::FullScreen { display } | CaptureScope::Private { display, .. } => {

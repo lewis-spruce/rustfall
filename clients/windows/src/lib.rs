@@ -1,7 +1,7 @@
-//! Freefall client for Windows.
+//! rustfall client for Windows.
 //!
 //! The session, protocol, safety and privacy rules come from
-//! `freefall-client-core`. This crate adds the Windows backends:
+//! `rustfall-client-core`. This crate adds the Windows backends:
 //!
 //! - capture: Windows.Graphics.Capture. Full screen: one monitor item.
 //!   Private mode: one item per top-level window of the bound process
@@ -16,9 +16,9 @@
 pub mod keys;
 pub mod uia;
 
-use freefall_client_core::runner::{Args, Setup};
+use rustfall_client_core::runner::{Args, Setup};
 
-pub const CLIENT_NAME: &str = "freefall-windows/0.1";
+pub const CLIENT_NAME: &str = "rustfall-windows/0.1";
 
 /// The Windows backends. Not built yet: the Windows client's first task.
 /// They must resolve `--private` to a running app instance (pid plus start

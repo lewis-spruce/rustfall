@@ -38,13 +38,13 @@ impl FakeDecider {
         self.calls.lock().unwrap().clone()
     }
 
-    /// Offline benchmarks can set FREEFALL_FAKE_ANSWERS (JSON, question name
-    /// -> answer) and FREEFALL_FAKE_DECIDE_MS (simulated latency).
+    /// Offline benchmarks can set RUSTFALL_FAKE_ANSWERS (JSON, question name
+    /// -> answer) and RUSTFALL_FAKE_DECIDE_MS (simulated latency).
     pub fn from_env(env: &dyn Fn(&str) -> Option<String>) -> Result<Self> {
-        let raw = env("FREEFALL_FAKE_ANSWERS").filter(|s| !s.is_empty()).unwrap_or_else(|| "{}".into());
+        let raw = env("RUSTFALL_FAKE_ANSWERS").filter(|s| !s.is_empty()).unwrap_or_else(|| "{}".into());
         let answers: HashMap<String, Value> =
-            serde_json::from_str(&raw).map_err(|e| Error::value(format!("FREEFALL_FAKE_ANSWERS: {e}")))?;
-        let ms: f64 = env("FREEFALL_FAKE_DECIDE_MS").filter(|s| !s.is_empty()).map(|s| s.parse().unwrap_or(0.0)).unwrap_or(0.0);
+            serde_json::from_str(&raw).map_err(|e| Error::value(format!("RUSTFALL_FAKE_ANSWERS: {e}")))?;
+        let ms: f64 = env("RUSTFALL_FAKE_DECIDE_MS").filter(|s| !s.is_empty()).map(|s| s.parse().unwrap_or(0.0)).unwrap_or(0.0);
         Ok(FakeDecider { answers, delay_s: ms / 1000.0, calls: Mutex::new(Vec::new()) })
     }
 }

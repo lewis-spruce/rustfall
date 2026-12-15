@@ -4,19 +4,19 @@
 
 use std::sync::{Arc, Mutex};
 
-use freefall_brain::act::events::OsEvent;
-use freefall_brain::act::executor::{CommandSink, DryRunBackend, Executor};
-use freefall_brain::brain::{Brain, BrainConfig};
-use freefall_brain::capture::ring::{FrameRing, FrameSource};
-use freefall_brain::clock::SessionClock;
-use freefall_brain::decide::base::Decider;
-use freefall_brain::decide::fake::FakeDecider;
-use freefall_brain::point::Pointer;
-use freefall_brain::providers::base::TimingCell;
-use freefall_brain::providers::fake::{FakeCall, FakeProvider};
-use freefall_brain::safety::gate::SafetyGate;
-use freefall_brain::safety::killswitch::KillSwitch;
-use freefall_brain::types::{DisplayGeometry, Frame};
+use rustfall_brain::act::events::OsEvent;
+use rustfall_brain::act::executor::{CommandSink, DryRunBackend, Executor};
+use rustfall_brain::brain::{Brain, BrainConfig};
+use rustfall_brain::capture::ring::{FrameRing, FrameSource};
+use rustfall_brain::clock::SessionClock;
+use rustfall_brain::decide::base::Decider;
+use rustfall_brain::decide::fake::FakeDecider;
+use rustfall_brain::point::Pointer;
+use rustfall_brain::providers::base::TimingCell;
+use rustfall_brain::providers::fake::{FakeCall, FakeProvider};
+use rustfall_brain::safety::gate::SafetyGate;
+use rustfall_brain::safety::killswitch::KillSwitch;
+use rustfall_brain::types::{DisplayGeometry, Frame};
 use serde_json::json;
 
 pub fn display() -> DisplayGeometry {

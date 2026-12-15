@@ -8,19 +8,19 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use freefall_brain::capture::gate::{decode_jpeg, encode_jpeg};
-use freefall_brain::capture::ring::{FrameRing, FrameSource};
-use freefall_brain::cli::doctor::pointer_check_with;
-use freefall_brain::commands::{LineOpts, Parsed, parse_line};
-use freefall_brain::config::{Config, Overrides, load_config_env};
-use freefall_brain::env::MapEnv;
-use freefall_brain::error::{Error, Result};
-use freefall_brain::point::dexter::{Connect, DexterPointer, WsConn, check_url, cleartext_remote, connect_ws, probe};
-use freefall_brain::point::gestures::{Gesture, GestureKind, Lane, classify_default};
-use freefall_brain::point::wire::{Rect, ServerMsg, decode, pack};
-use freefall_brain::point::{PointDispatch, PointResult, Pointer, get_pointer, guard_for, pointer_url};
-use freefall_brain::privacy::box_around;
-use freefall_brain::types::Frame;
+use rustfall_brain::capture::gate::{decode_jpeg, encode_jpeg};
+use rustfall_brain::capture::ring::{FrameRing, FrameSource};
+use rustfall_brain::cli::doctor::pointer_check_with;
+use rustfall_brain::commands::{LineOpts, Parsed, parse_line};
+use rustfall_brain::config::{Config, Overrides, load_config_env};
+use rustfall_brain::env::MapEnv;
+use rustfall_brain::error::{Error, Result};
+use rustfall_brain::point::dexter::{Connect, DexterPointer, WsConn, check_url, cleartext_remote, connect_ws, probe};
+use rustfall_brain::point::gestures::{Gesture, GestureKind, Lane, classify_default};
+use rustfall_brain::point::wire::{Rect, ServerMsg, decode, pack};
+use rustfall_brain::point::{PointDispatch, PointResult, Pointer, get_pointer, guard_for, pointer_url};
+use rustfall_brain::privacy::box_around;
+use rustfall_brain::types::Frame;
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use image::{Rgb, RgbImage};
@@ -215,7 +215,7 @@ impl PointDispatch for Rec {
     }
 }
 
-fn pointer(connect: Connect, guard: Option<freefall_brain::point::dexter::Guard>) -> DexterPointer {
+fn pointer(connect: Connect, guard: Option<rustfall_brain::point::dexter::Guard>) -> DexterPointer {
     let mut p = DexterPointer::new("ws://127.0.0.1:8770/ws").unwrap();
     p.guard = guard;
     p.max_seconds = 3.0;
@@ -225,7 +225,7 @@ fn pointer(connect: Connect, guard: Option<freefall_brain::point::dexter::Guard>
 
 struct Run {
     steps: Vec<(Rows, Option<&'static str>)>,
-    guard: Option<freefall_brain::point::dexter::Guard>,
+    guard: Option<rustfall_brain::point::dexter::Guard>,
     jpeg: Option<Vec<u8>>,
     ok: bool,
     stop_after_press: bool,
@@ -248,7 +248,7 @@ impl Run {
     }
 }
 
-fn app_guard() -> freefall_brain::point::dexter::Guard {
+fn app_guard() -> rustfall_brain::point::dexter::Guard {
     let b = box_around(&[(APP.0 as i64, APP.1 as i64, (APP.2 - APP.0) as i64, (APP.3 - APP.1) as i64)], 0, 0);
     let cfg = Config { pointer_guard_box: format!("{},{},{},{}", b.0, b.1, b.2, b.3), ..Config::default() };
     guard_for(&cfg).unwrap().unwrap()
@@ -311,7 +311,7 @@ fn classify_reads_each_dexter_gesture() {
 }
 
 #[test]
-fn lane_maps_gestures_to_gated_freefall_lines() {
+fn lane_maps_gestures_to_gated_rustfall_lines() {
     use GestureKind::*;
     let mut lane = Lane::new(Rect::new(50, 40, 300, 200));
     let g = Gesture::new;
@@ -461,7 +461,7 @@ async fn unreachable_server_is_an_error_not_a_crash() {
 
 // ------------------------------------------------------ config and urls
 fn empty_config(env: &[(&str, &str)]) -> Config {
-    let dir: PathBuf = std::env::temp_dir().join(format!("ff-dexter-{}", freefall_brain::telemetry::random_hex(8)));
+    let dir: PathBuf = std::env::temp_dir().join(format!("ff-dexter-{}", rustfall_brain::telemetry::random_hex(8)));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("empty.toml");
     std::fs::write(&path, "").unwrap();
@@ -472,7 +472,7 @@ fn empty_config(env: &[(&str, &str)]) -> Config {
 
 #[test]
 fn pointer_config_and_url_rules() {
-    let cfg = empty_config(&[("FREEFALL_POINTER", "dexter"), ("FREEFALL_DEXTER_URL", "ws://127.0.0.1:8770/ws")]);
+    let cfg = empty_config(&[("RUSTFALL_POINTER", "dexter"), ("RUSTFALL_DEXTER_URL", "ws://127.0.0.1:8770/ws")]);
     assert_eq!(pointer_url(&cfg.pointer, &cfg).unwrap(), "ws://127.0.0.1:8770/ws");
     assert_eq!(pointer_url("dexter:wss://gpu.example:443/ws", &cfg).unwrap(), "wss://gpu.example:443/ws");
     for bad in ["dexter:http://x/ws", "dexter:ws://x/other", "dexter:ws://x/ws?a=1", "other"] {
@@ -520,7 +520,7 @@ fn remote_cleartext_needs_an_explicit_opt_in() {
     let cfg = empty_config(&[]);
     assert!(pointer_url("dexter:ws://10.0.0.5:8765/ws", &cfg).unwrap_err().message.contains("unencrypted"));
     assert!(pointer_url("dexter:ws://gpu.example:8765/ws", &cfg).unwrap_err().message.contains("unencrypted"));
-    let cfg = empty_config(&[("FREEFALL_DEXTER_ALLOW_CLEARTEXT", "1")]);
+    let cfg = empty_config(&[("RUSTFALL_DEXTER_ALLOW_CLEARTEXT", "1")]);
     assert!(cfg.dexter_allow_cleartext);
     assert_eq!(pointer_url("dexter:ws://10.0.0.5:8765/ws", &cfg).unwrap(), "ws://10.0.0.5:8765/ws");
 }
@@ -533,7 +533,7 @@ fn doctor_pointer_check() {
     let (line, fix) = pointer_check_with(&Config::default(), &up);
     assert!(line.starts_with("off") && fix.is_none());
     let (line, fix) = pointer_check_with(&with("dexter"), &up);
-    assert!(line.contains("MISCONFIGURED") && fix.unwrap().contains("FREEFALL_DEXTER_URL"));
+    assert!(line.contains("MISCONFIGURED") && fix.unwrap().contains("RUSTFALL_DEXTER_URL"));
     let (line, fix) = pointer_check_with(&with("dexter:ws://127.0.0.1:8770/ws"), &up);
     assert!(line.contains("ok, model dexter-1-0.8b") && fix.is_none(), "{line}");
     let (line, fix) = pointer_check_with(&with("dexter:ws://10.1.2.3:8765/ws"), &up);

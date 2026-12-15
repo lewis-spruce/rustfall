@@ -124,8 +124,8 @@ mod mac {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
-    use freefall_client_core::backend::{OpenHow, OpenKind, Opener};
-    use freefall_client_core::privacy::TargetBinding;
+    use rustfall_client_core::backend::{OpenHow, OpenKind, Opener};
+    use rustfall_client_core::privacy::TargetBinding;
 
     use super::*;
     use crate::sys;

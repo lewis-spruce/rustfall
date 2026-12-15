@@ -271,14 +271,14 @@ fn voice_pipeline_ignores_speech_when_the_decider_fails() {
 fn cli_parser_accepts_voice_flags() {
     use clap::Parser;
     let cli =
-        crate::cli::Cli::try_parse_from(["freefall", "run", "--text", "x", "--provider", "fake:s"])
+        crate::cli::Cli::try_parse_from(["rustfall", "run", "--text", "x", "--provider", "fake:s"])
             .unwrap();
     let Some(crate::cli::Cmd::Run(a)) = cli.cmd else {
         panic!()
     };
     assert!(!a.live && a.text.as_deref() == Some("x"));
     let cli = crate::cli::Cli::try_parse_from([
-        "freefall",
+        "rustfall",
         "run",
         "--voice-file",
         "a.wav",

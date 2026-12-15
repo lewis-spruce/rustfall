@@ -36,7 +36,7 @@ use crate::types::Frame;
 /// Binary media header: kind (u8), client timestamp (f64), sequence (u32), big-endian.
 pub const HEADER_LEN: usize = 13;
 pub const MODES: [&str; 4] = ["dry-run", "background", "drive", "guide"];
-pub const BRAIN: &str = "freefall/0.2";
+pub const BRAIN: &str = "rustfall/0.2";
 /// Earlier question/answer pairs a Guide follow-up sees.
 const GUIDE_HISTORY: usize = 6;
 const MAX_AUDIO: usize = 24000 * 2 * 120;
@@ -1164,7 +1164,7 @@ impl Session {
                 None => self.ring.wait_first(5.0).await,
             };
             let Some(frame) = frame else {
-                return Out::Instant("No screen frame yet: Freefall needs Screen Recording to act.".into());
+                return Out::Instant("No screen frame yet: rustfall needs Screen Recording to act.".into());
             };
             let pointer = self.pointer_px(&frame);
             let lines = match instant::plan(&intent, frame.width as i64, frame.height as i64, pointer) {

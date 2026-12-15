@@ -1,7 +1,7 @@
-//! Freefall client for Linux.
+//! rustfall client for Linux.
 //!
 //! The session, protocol, safety and privacy rules come from
-//! `freefall-client-core`. This crate adds the Linux backends:
+//! `rustfall-client-core`. This crate adds the Linux backends:
 //!
 //! - X11: full screen from the root window; Private mode composites only the
 //!   bound process's top-level windows (XComposite, `_NET_WM_PID` plus the
@@ -21,9 +21,9 @@ pub mod atspi;
 pub mod display;
 pub mod proc;
 
-use freefall_client_core::runner::{Args, Setup};
+use rustfall_client_core::runner::{Args, Setup};
 
-pub const CLIENT_NAME: &str = "freefall-linux/0.1";
+pub const CLIENT_NAME: &str = "rustfall-linux/0.1";
 
 /// The Linux backends. Not built yet: the Linux client's first task.
 /// They must resolve `--private` to a running app instance (pid plus start

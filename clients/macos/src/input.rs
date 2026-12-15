@@ -20,11 +20,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use freefall_client_core::backend::Input;
-use freefall_client_core::plan::PlannedEvent;
-use freefall_client_core::privacy::{ProcessProbe, TargetBinding};
-use freefall_client_core::protocol::Mode;
-use freefall_client_core::safety::Cancel;
+use rustfall_client_core::backend::Input;
+use rustfall_client_core::plan::PlannedEvent;
+use rustfall_client_core::privacy::{ProcessProbe, TargetBinding};
+use rustfall_client_core::protocol::Mode;
+use rustfall_client_core::safety::Cancel;
 
 use crate::ax::{AxNode, ax_click, ax_confirm, ax_insert};
 use crate::events::{self, HeldState, Kind, OsEvent};
@@ -52,7 +52,7 @@ pub fn ax_shortcut(evs: &[OsEvent]) -> Option<AxShortcut> {
             if m.kind == Kind::MouseMove
                 && d.kind == Kind::MouseDown
                 && u.kind == Kind::MouseUp
-                && d.button == freefall_client_core::lines::Button::Left
+                && d.button == rustfall_client_core::lines::Button::Left
                 && d.click_state == 1
                 && d.flags == 0 =>
         {
@@ -266,8 +266,8 @@ impl Input for MacInput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use freefall_client_core::lines::parse;
-    use freefall_client_core::plan::{Mapping, plan};
+    use rustfall_client_core::lines::parse;
+    use rustfall_client_core::plan::{Mapping, plan};
 
     use crate::poster::RecordingPoster;
 
@@ -340,7 +340,7 @@ mod tests {
         let click = [
             PlannedEvent::MouseMove { x: 1.0, y: 1.0 },
             PlannedEvent::MouseDown {
-                button: freefall_client_core::lines::Button::Left,
+                button: rustfall_client_core::lines::Button::Left,
             },
         ];
         assert_eq!(
@@ -362,12 +362,12 @@ mod tests {
         let drag = [
             PlannedEvent::MouseMove { x: 1.0, y: 1.0 },
             PlannedEvent::MouseDown {
-                button: freefall_client_core::lines::Button::Left,
+                button: rustfall_client_core::lines::Button::Left,
             },
             PlannedEvent::Sleep { ms: 5_000 },
             PlannedEvent::MouseMove { x: 50.0, y: 50.0 },
         ];
-        let safety = freefall_client_core::safety::Safety::new(true);
+        let safety = rustfall_client_core::safety::Safety::new(true);
         let cancel = safety.begin();
         let stopper = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(30));
@@ -376,7 +376,7 @@ mod tests {
         let started = std::time::Instant::now();
         assert_eq!(
             drive.post(&drag, Mode::Drive, None, &cancel).unwrap_err(),
-            freefall_client_core::safety::INTERRUPTED
+            rustfall_client_core::safety::INTERRUPTED
         );
         stopper.join().unwrap();
         assert!(started.elapsed() < std::time::Duration::from_secs(2));

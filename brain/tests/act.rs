@@ -5,17 +5,17 @@
 
 use std::sync::{Arc, Mutex};
 
-use freefall_brain::act::events::{HeldState, OsEvent, plan_events, release_all};
-use freefall_brain::act::executor::{CommandSink, DryRunBackend, Executor, InputBackend};
-use freefall_brain::act::keys::{key_code, modifier_flag, parse_combo};
-use freefall_brain::act::mapping::Mapping;
-use freefall_brain::clock::SessionClock;
-use freefall_brain::commands::{Command, LineOpts, Parsed, parse_line};
-use freefall_brain::decide::fake::FakeDecider;
-use freefall_brain::error::{Error, Result};
-use freefall_brain::safety::gate::SafetyGate;
-use freefall_brain::safety::killswitch::KillSwitch;
-use freefall_brain::types::{DisplayGeometry, Frame};
+use rustfall_brain::act::events::{HeldState, OsEvent, plan_events, release_all};
+use rustfall_brain::act::executor::{CommandSink, DryRunBackend, Executor, InputBackend};
+use rustfall_brain::act::keys::{key_code, modifier_flag, parse_combo};
+use rustfall_brain::act::mapping::Mapping;
+use rustfall_brain::clock::SessionClock;
+use rustfall_brain::commands::{Command, LineOpts, Parsed, parse_line};
+use rustfall_brain::decide::fake::FakeDecider;
+use rustfall_brain::error::{Error, Result};
+use rustfall_brain::safety::gate::SafetyGate;
+use rustfall_brain::safety::killswitch::KillSwitch;
+use rustfall_brain::types::{DisplayGeometry, Frame};
 
 fn retina() -> Mapping {
     Mapping::new(1280, 831, 0.0, 0.0, 1512.0, 982.0)

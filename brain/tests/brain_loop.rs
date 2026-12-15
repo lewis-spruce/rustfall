@@ -6,13 +6,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common_brain::{Opts, make};
-use freefall_brain::brain::{BrainConfig, timing_table};
-use freefall_brain::capture::ring::FrameRing;
-use freefall_brain::decide::base::{Answer, DecideInput, Decider, Kind, Question};
-use freefall_brain::decide::fake::FakeDecider;
-use freefall_brain::error::{Error, Result};
-use freefall_brain::pyfmt::J;
-use freefall_brain::types::Frame;
+use rustfall_brain::brain::{BrainConfig, timing_table};
+use rustfall_brain::capture::ring::FrameRing;
+use rustfall_brain::decide::base::{Answer, DecideInput, Decider, Kind, Question};
+use rustfall_brain::decide::fake::FakeDecider;
+use rustfall_brain::error::{Error, Result};
+use rustfall_brain::pyfmt::J;
+use rustfall_brain::types::Frame;
 use futures_util::future::BoxFuture;
 use serde_json::json;
 

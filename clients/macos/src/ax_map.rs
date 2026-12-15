@@ -5,7 +5,7 @@
 //! Ported from `AXSearch` (LiveSupport.swift), `ElementReader` (Elements.swift)
 //! and `ElementSnapshot`/`ElementCheck` (ElementTable.swift).
 
-use freefall_client_core::privacy::{AxNode, TargetBinding};
+use rustfall_client_core::privacy::{AxNode, TargetBinding};
 
 use crate::geometry::ShotMapping;
 
@@ -212,7 +212,7 @@ pub fn changed(then: &ElementSnapshot, now: Option<&ElementSnapshot>) -> Option<
 mod tests {
     use super::*;
     use crate::geometry::DisplayGeometry;
-    use freefall_client_core::privacy::element_table;
+    use rustfall_client_core::privacy::element_table;
 
     const APP: TargetBinding = TargetBinding {
         pid: 10,

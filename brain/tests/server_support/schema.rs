@@ -7,8 +7,8 @@ use std::sync::LazyLock;
 use serde_json::Value;
 
 pub static SPEC: LazyLock<Value> = LazyLock::new(|| {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../protocol/freefall-protocol.v1.json");
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    // Relative to this file, so other crates can include it with #[path].
+    serde_json::from_str(include_str!("../../../protocol/rustfall-protocol.v1.json")).unwrap()
 });
 
 fn resolve<'a>(root: &'a Value, r: &str) -> &'a Value {

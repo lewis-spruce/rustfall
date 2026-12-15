@@ -1,4 +1,4 @@
-//! Freefall brain: planner, decision model, safety gate, task list and servers.
+//! rustfall brain: planner, decision model, safety gate, task list and servers.
 //!
 //! Module map (each mirrors the module of the same name in the Python brain):
 //! commands (line grammar), safety (gate, kill switch), decide (deciders),

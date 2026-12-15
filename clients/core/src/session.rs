@@ -30,7 +30,7 @@ use crate::ui::{GuideKind, GuideMark, NoUi, Ui, UiEvent};
 
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
-    /// `client` in session.create, e.g. "freefall-windows/0.1".
+    /// `client` in session.create, e.g. "rustfall-windows/0.1".
     pub client_name: String,
     pub mode: Mode,
     pub scope: CaptureScope,

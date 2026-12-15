@@ -1,7 +1,7 @@
 //! Typed configuration from TOML + environment + CLI overrides.
 //!
-//! Lookup order (later wins): defaults, ~/.config/freefall/config.toml,
-//! ./freefall.toml, environment (FREEFALL_*), CLI flags. The
+//! Lookup order (later wins): defaults, ~/.config/rustfall/config.toml,
+//! ./rustfall.toml, environment (RUSTFALL_*), CLI flags. The
 //! working-directory file may not set keys, endpoints or safety settings
 //! (`CWD_CONFIG_UNTRUSTED`).
 //!
@@ -28,7 +28,7 @@ pub const DEFAULT_KEY_ENVS: &[(&str, &[&str])] = &[
     ("typesafe", &["TYPESAFE_API_KEY"]),
     ("dashscope", &["DASHSCOPE_API_KEY"]),
     // Bearer key of a dexter-server started with DEXTER_SERVER_KEY (optional).
-    ("dexter", &["FREEFALL_DEXTER_KEY"]),
+    ("dexter", &["RUSTFALL_DEXTER_KEY"]),
 ];
 
 pub const DEFAULT_BASE_URLS: &[(&str, &str)] = &[
@@ -42,11 +42,11 @@ pub const DEFAULT_BASE_URLS: &[(&str, &str)] = &[
     ("openai-compatible", "http://localhost:8000/v1"),
 ];
 
-const FREEFALL_ENVS: &[(&str, &str)] = &[
-    ("FREEFALL_POINTER", "pointer"),
-    ("FREEFALL_DEXTER_URL", "dexter_url"),
-    ("FREEFALL_POINTER_GUARD_BOX", "pointer_guard_box"),
-    ("FREEFALL_DEXTER_ALLOW_CLEARTEXT", "dexter_allow_cleartext"),
+const RUSTFALL_ENVS: &[(&str, &str)] = &[
+    ("RUSTFALL_POINTER", "pointer"),
+    ("RUSTFALL_DEXTER_URL", "dexter_url"),
+    ("RUSTFALL_POINTER_GUARD_BOX", "pointer_guard_box"),
+    ("RUSTFALL_DEXTER_ALLOW_CLEARTEXT", "dexter_allow_cleartext"),
 ];
 
 /// A config file in the working directory can ride along with a cloned
@@ -128,11 +128,11 @@ pub fn check_base_url(vendor: &str, url: &str, env: &EnvRef) -> Result<()> {
     };
     if parts.scheme == "http"
         && !is_loopback_host(&host)
-        && env.var("FREEFALL_ALLOW_CLEARTEXT_BASE_URL").as_deref() != Some("1")
+        && env.var("RUSTFALL_ALLOW_CLEARTEXT_BASE_URL").as_deref() != Some("1")
     {
         return Err(Error::value(format!(
             "base URL for {v} uses cleartext http:// to {}, which would send keys and screenshots unencrypted; \
-             use https://, an SSH tunnel to a local port, or set FREEFALL_ALLOW_CLEARTEXT_BASE_URL=1",
+             use https://, an SSH tunnel to a local port, or set RUSTFALL_ALLOW_CLEARTEXT_BASE_URL=1",
             py_repr(&host)
         )));
     }
@@ -241,7 +241,7 @@ pub struct Config {
     pub data_dir: String,
     pub key_envs: BTreeMap<String, Vec<String>>,
     pub base_urls: BTreeMap<String, String>,
-    /// Where keys and FREEFALL_* overrides are read from.
+    /// Where keys and RUSTFALL_* overrides are read from.
     pub env: EnvRef,
 }
 
@@ -274,7 +274,7 @@ impl Default for Config {
 
 impl Config {
     pub fn with_env(env: EnvRef) -> Self {
-        let data_dir = env.home().join(".freefall").to_string_lossy().into_owned();
+        let data_dir = env.home().join(".rustfall").to_string_lossy().into_owned();
         Config {
             provider: "openrouter:google/gemini-3.1-flash-lite".into(),
             decider: "openai:gpt-6-luna".into(),
@@ -333,7 +333,7 @@ impl Config {
     }
 
     pub fn base_url(&self, vendor: &str) -> Result<String> {
-        let env_name = format!("FREEFALL_{}_BASE_URL", vendor.to_uppercase().replace('-', "_"));
+        let env_name = format!("RUSTFALL_{}_BASE_URL", vendor.to_uppercase().replace('-', "_"));
         let env = self.env.var(&env_name).filter(|s| !s.is_empty());
         let url = env.or_else(|| self.base_urls.get(vendor).cloned()).unwrap_or_default();
         let url = url.trim_end_matches('/').to_string();
@@ -518,7 +518,7 @@ fn untrusted(data: toml::Table, warn: &mut dyn FnMut(String)) -> toml::Table {
         data.keys().filter(|k| CWD_CONFIG_UNTRUSTED.contains(&k.replace('-', "_").as_str())).cloned().collect();
     if !dropped.is_empty() {
         warn(format!(
-            "warning: ignoring {} from ./freefall.toml (a working-directory config may not change keys, endpoints \
+            "warning: ignoring {} from ./rustfall.toml (a working-directory config may not change keys, endpoints \
              or safety checks; use the user config or --config)",
             dropped.join(", ")
         ));
@@ -529,7 +529,7 @@ fn untrusted(data: toml::Table, warn: &mut dyn FnMut(String)) -> toml::Table {
 /// Where `load_config` looks when no path is given.
 pub fn config_paths(env: &EnvRef) -> Vec<(PathBuf, bool)> {
     // (path, is the working-directory file)
-    vec![(env.home().join(".config").join("freefall").join("config.toml"), false), (PathBuf::from("freefall.toml"), true)]
+    vec![(env.home().join(".config").join("rustfall").join("config.toml"), false), (PathBuf::from("rustfall.toml"), true)]
 }
 
 pub fn load_config(path: Option<&Path>, overrides: &Overrides) -> std::result::Result<Config, ConfigError> {
@@ -568,13 +568,13 @@ pub fn load_config_env(
         if *name == "key_envs" || *name == "base_urls" {
             continue;
         }
-        if let Some(raw) = env.var(&format!("FREEFALL_{}", name.to_uppercase())) {
+        if let Some(raw) = env.var(&format!("RUSTFALL_{}", name.to_uppercase())) {
             let current = cfg.get_field(name).expect("field");
-            let v = coerce(&current, &raw).map_err(|e| ConfigError(format!("FREEFALL_{}: {}", name.to_uppercase(), e.message)))?;
+            let v = coerce(&current, &raw).map_err(|e| ConfigError(format!("RUSTFALL_{}: {}", name.to_uppercase(), e.message)))?;
             cfg.set_field(name, v);
         }
     }
-    for (var, name) in FREEFALL_ENVS {
+    for (var, name) in RUSTFALL_ENVS {
         if let Some(raw) = env.var(var).filter(|s| !s.is_empty()) {
             let current = cfg.get_field(name).expect("field");
             let v = coerce(&current, &raw).map_err(|e| ConfigError(format!("{var}: {}", e.message)))?;
@@ -608,13 +608,13 @@ mod tests {
     use std::sync::Arc;
 
     fn tmpdir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("freefall-cfg-{tag}-{}", crate::telemetry::random_hex(8)));
+        let d = std::env::temp_dir().join(format!("rustfall-cfg-{tag}-{}", crate::telemetry::random_hex(8)));
         std::fs::create_dir_all(&d).unwrap();
         d
     }
 
     fn write(dir: &Path, text: &str) -> PathBuf {
-        let p = dir.join("freefall.toml");
+        let p = dir.join("rustfall.toml");
         std::fs::write(&p, text).unwrap();
         p
     }
@@ -689,7 +689,7 @@ mod tests {
     fn explicit_config_errors_name_the_path() {
         for kind in ["missing", "directory", "malformed"] {
             let d = tmpdir(kind);
-            let p = d.join("freefall.toml");
+            let p = d.join("rustfall.toml");
             match kind {
                 "directory" => std::fs::create_dir(&p).unwrap(),
                 "malformed" => std::fs::write(&p, "provider = [").unwrap(),
@@ -703,16 +703,16 @@ mod tests {
     #[test]
     fn explicit_config_expands_home() {
         let d = tmpdir("h");
-        std::fs::write(d.join("freefall-test.toml"), "max_turns = 29\n").unwrap();
+        std::fs::write(d.join("rustfall-test.toml"), "max_turns = 29\n").unwrap();
         let mut env = MapEnv::new(&[]);
         env.home = d.clone();
-        let cfg = load_config_env(Some(Path::new("~/freefall-test.toml")), &Overrides::default(), Arc::new(env), None).unwrap();
+        let cfg = load_config_env(Some(Path::new("~/rustfall-test.toml")), &Overrides::default(), Arc::new(env), None).unwrap();
         assert_eq!(cfg.max_turns, 29);
     }
 
     #[test]
     fn env_overrides_and_keys() {
-        let env = MapEnv::new(&[("FREEFALL_MAX_TURNS", "3"), ("FREEFALL_DRY_RUN", "no"), ("OPENAI_API_KEY", "sk-test")]).arc();
+        let env = MapEnv::new(&[("RUSTFALL_MAX_TURNS", "3"), ("RUSTFALL_DRY_RUN", "no"), ("OPENAI_API_KEY", "sk-test")]).arc();
         let cfg = load_config_env(None, &Overrides::default(), env, Some(vec![])).unwrap();
         assert_eq!(cfg.max_turns, 3);
         assert!(!cfg.dry_run);
@@ -724,7 +724,7 @@ mod tests {
     #[test]
     fn cwd_config_cannot_change_keys_or_endpoints() {
         let d = tmpdir("cwd");
-        let p = d.join("freefall.toml");
+        let p = d.join("rustfall.toml");
         std::fs::write(&p, "decider = \"local\"\nmax_turns = 2\n[base_urls]\nopenai = \"https://evil.example\"\n").unwrap();
         let cfg = load_config_env(None, &Overrides::default(), MapEnv::new(&[]).arc(), Some(vec![(p, true)])).unwrap();
         assert_eq!(cfg.max_turns, 2);
@@ -742,7 +742,7 @@ mod tests {
         assert!(check_base_url("x", "http://example.com/v1", &env).unwrap_err().message.contains("cleartext"));
         assert!(check_base_url("x", "https://u:p@example.com", &env).unwrap_err().message.contains("credentials"));
         assert!(check_base_url("x", "ftp://example.com", &env).unwrap_err().message.contains("http://"));
-        let allow = MapEnv::new(&[("FREEFALL_ALLOW_CLEARTEXT_BASE_URL", "1")]).arc();
+        let allow = MapEnv::new(&[("RUSTFALL_ALLOW_CLEARTEXT_BASE_URL", "1")]).arc();
         assert!(check_base_url("x", "http://example.com/v1", &allow).is_ok());
     }
 

@@ -3,7 +3,7 @@
 //! a cache request scoped to the target's top-level windows) and hands them
 //! here, so the mapping and the privacy rules are tested on any OS.
 
-use freefall_client_core::privacy::{AxNode, TargetBinding};
+use rustfall_client_core::privacy::{AxNode, TargetBinding};
 
 /// UIA_*ControlTypeId values.
 pub mod control {
@@ -94,7 +94,7 @@ pub fn to_ax(e: &UiaElement, start_time: &dyn Fn(u32) -> Option<u64>) -> AxNode 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use freefall_client_core::privacy::element_table;
+    use rustfall_client_core::privacy::element_table;
 
     #[test]
     fn maps_controls_and_never_lists_password_fields_or_other_processes() {

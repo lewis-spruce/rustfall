@@ -1,6 +1,6 @@
 fn main() {
-    std::process::exit(freefall_client_core::runner::main(
-        freefall_windows::CLIENT_NAME,
-        freefall_windows::real_backends,
+    std::process::exit(rustfall_client_core::runner::main(
+        rustfall_windows::CLIENT_NAME,
+        rustfall_windows::real_backends,
     ));
 }

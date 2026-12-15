@@ -1,6 +1,6 @@
 [package]
-name = "freefall-app"
-description = "Freefall menu-bar app for macOS"
+name = "rustfall-app"
+description = "rustfall menu-bar app for macOS"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "freefall-app"
+name = "rustfall-app"
 path = "src/main.rs"
 
 # The deterministic target app used by e2e and bench (port of FixtureApp).
@@ -17,8 +17,8 @@ name = "fixture-app"
 path = "src/bin/fixture_app.rs"
 
 [dependencies]
-freefall-client-core.workspace = true
-freefall-macos = { path = "../macos" }
+rustfall-client-core.workspace = true
+rustfall-macos = { path = "../macos" }
 serde.workspace = true
 serde_json.workspace = true
 

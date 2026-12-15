@@ -50,7 +50,7 @@ extern "C" fn callback(_proxy: *mut c_void, etype: u32, event: CGEventRef, refco
 pub fn start(monitor: Arc<UserInputMonitor>) {
     let (tx, rx) = std::sync::mpsc::channel::<Result<usize, String>>();
     let m = monitor.clone();
-    let spawned = std::thread::Builder::new().name("freefall-input-tap".into()).spawn(move || {
+    let spawned = std::thread::Builder::new().name("rustfall-input-tap".into()).spawn(move || {
         let mask: u64 = [
             kCGEventKeyDown,
             kCGEventLeftMouseDown,

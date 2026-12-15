@@ -1,4 +1,4 @@
-//! Freefall's own windows as the drive-mode click check sees them. Ported
+//! rustfall's own windows as the drive-mode click check sees them. Ported
 //! from `OwnWindows.swift`.
 //!
 //! AppKit state lives on the main thread, but commands run on the session

@@ -5,13 +5,13 @@
 
 use std::sync::Once;
 
-use freefall_brain::config::Config;
-use freefall_brain::error::Error;
-use freefall_brain::providers::base::{Provider, StreamRequest};
-use freefall_brain::providers::http::{MockTransport, safe_error_text};
-use freefall_brain::providers::openai_compatible;
-use freefall_brain::redact::MARK;
-use freefall_brain::types::{Frame, Message};
+use rustfall_brain::config::Config;
+use rustfall_brain::error::Error;
+use rustfall_brain::providers::base::{Provider, StreamRequest};
+use rustfall_brain::providers::http::{MockTransport, safe_error_text};
+use rustfall_brain::providers::openai_compatible;
+use rustfall_brain::redact::MARK;
+use rustfall_brain::types::{Frame, Message};
 use futures_util::StreamExt;
 use serde_json::json;
 

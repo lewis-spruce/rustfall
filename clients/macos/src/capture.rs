@@ -4,7 +4,7 @@
 //! The core pulls one frame at a time (`grab`), so each frame is one
 //! `SCScreenshotManager` capture of what the plan allows:
 //!
-//! - Full screen: the display, minus Freefall's own windows.
+//! - Full screen: the display, minus rustfall's own windows.
 //! - Private mode: a filter that includes only the bound app instance, cut
 //!   to the plan's region, then every pixel outside the target's window
 //!   rectangles is blacked out before encoding, whatever the filter
@@ -38,9 +38,9 @@ use objc2_screen_capture_kit::{
     SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
 };
 
-use freefall_client_core::backend::{Capture, Change, Frame};
-use freefall_client_core::privacy::{CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
-use freefall_client_core::protocol::DisplayInfo;
+use rustfall_client_core::backend::{Capture, Change, Frame};
+use rustfall_client_core::privacy::{CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
+use rustfall_client_core::protocol::DisplayInfo;
 
 use crate::frame::{FrameGate, Pixels};
 use crate::geometry::{MAX_EDGE, ShotMapping, frame_size, mask_rects};
@@ -190,7 +190,7 @@ pub struct MacCapture {
     pub target: Option<TargetBinding>,
     pub jpeg_quality: f64,
     pub max_edge: u32,
-    /// Let the model see Freefall's own windows (off by default).
+    /// Let the model see rustfall's own windows (off by default).
     pub include_own_windows: bool,
     gate: FrameGate,
     probe: MacProbe,

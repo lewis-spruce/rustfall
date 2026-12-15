@@ -431,12 +431,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "freefall-app"
+name = "rustfall-app"
 version = "0.1.0"
 dependencies = [
  "block2",
- "freefall-client-core",
- "freefall-macos",
+ "rustfall-client-core",
+ "rustfall-macos",
  "objc2",
  "objc2-app-kit",
  "objc2-av-foundation",
@@ -449,7 +449,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "freefall-brain"
+name = "rustfall-brain"
 version = "0.1.0"
 dependencies = [
  "async-stream",
@@ -478,7 +478,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "freefall-client-core"
+name = "rustfall-client-core"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -487,18 +487,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "freefall-linux"
+name = "rustfall-linux"
 version = "0.1.0"
 dependencies = [
- "freefall-client-core",
+ "rustfall-client-core",
 ]
 
 [[package]]
-name = "freefall-macos"
+name = "rustfall-macos"
 version = "0.1.0"
 dependencies = [
  "block2",
- "freefall-client-core",
+ "rustfall-client-core",
  "libc",
  "objc2",
  "objc2-app-kit",
@@ -516,10 +516,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "freefall-windows"
+name = "rustfall-windows"
 version = "0.1.0"
 dependencies = [
- "freefall-client-core",
+ "rustfall-client-core",
 ]
 
 [[package]]

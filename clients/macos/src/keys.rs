@@ -1,6 +1,6 @@
 //! Key names to macOS virtual key codes (ANSI positions) and CGEventFlags.
 //! Pure: ported from `FreefallCore/Keys.swift` (which mirrors
-//! `freefall/act/keys.py`). Character keys are resolved through the user's
+//! Freefall `freefall/act/keys.py`). Character keys are resolved through the user's
 //! keyboard layout at post time ([`crate::keyboard_layout`]); the codes here
 //! are the ANSI fallback and the fixed codes of named keys.
 

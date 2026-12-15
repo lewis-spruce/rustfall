@@ -15,15 +15,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use common_safety::tmp_dir;
-use freefall_brain::cli::doctor::chatgpt_plan_check_with;
-use freefall_brain::cli::key_vendor;
-use freefall_brain::config::Config;
-use freefall_brain::env::MapEnv;
-use freefall_brain::error::Error;
-use freefall_brain::providers::base::{Provider, StreamRequest};
-use freefall_brain::providers::chatgpt::{self, ChatGPTProvider, RpcTransport, RunOut, TransportFactory};
-use freefall_brain::providers::get_provider;
-use freefall_brain::types::{Frame, Message};
+use rustfall_brain::cli::doctor::chatgpt_plan_check_with;
+use rustfall_brain::cli::key_vendor;
+use rustfall_brain::config::Config;
+use rustfall_brain::env::MapEnv;
+use rustfall_brain::error::Error;
+use rustfall_brain::providers::base::{Provider, StreamRequest};
+use rustfall_brain::providers::chatgpt::{self, ChatGPTProvider, RpcTransport, RunOut, TransportFactory};
+use rustfall_brain::providers::get_provider;
+use rustfall_brain::types::{Frame, Message};
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
@@ -44,9 +44,10 @@ fn frame() -> Frame {
     Frame::new(b"\xff\xd8jpeg".to_vec(), 64, 40, 0.0)
 }
 
+/// The Codex stub (`codex_stub.py`, next to this file) runs on the system
+/// python3; stub-process tests skip with a message when there is none.
 fn python() -> Option<PathBuf> {
-    let venv = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.venv/bin/python");
-    [venv, PathBuf::from("/usr/bin/python3"), PathBuf::from("/opt/homebrew/bin/python3")].into_iter().find(|p| p.exists())
+    [PathBuf::from("/usr/bin/python3"), PathBuf::from("/opt/homebrew/bin/python3")].into_iter().find(|p| p.exists())
 }
 
 /// A `codex` executable that is the stub, plus its JSONL log. Codex gets a
@@ -65,7 +66,7 @@ impl Codex {
         let exe = home.join("bin/codex");
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         let settings = home.join("stub-settings.json");
-        let stub = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/codex_stub.py");
+        let stub = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/codex_stub.py");
         std::fs::write(
             &exe,
             format!(
@@ -179,7 +180,7 @@ fn find_codex_uses_trusted_folders_and_never_installs() {
     // An explicit absolute path wins and must be a trusted executable file.
     assert_eq!(find(&s(&exe), &env_with(&[], &home)), Some(s(&exe)));
     assert_eq!(find(&s(&tmp.join("missing")), &env_with(&[], &home)), None);
-    assert_eq!(find("", &env_with(&[("FREEFALL_CODEX_BIN", &s(&exe))], &tmp.join("x"))), Some(s(&exe)));
+    assert_eq!(find("", &env_with(&[("RUSTFALL_CODEX_BIN", &s(&exe))], &tmp.join("x"))), Some(s(&exe)));
 }
 
 #[test]
@@ -200,7 +201,7 @@ fn relative_empty_and_current_folder_path_entries_never_run() {
     // A relative explicit choice is refused too, even though ./codex exists.
     assert_eq!(find("codex", &in_work(&[])), None);
     assert_eq!(find("./codex", &in_work(&[])), None);
-    assert_eq!(find("", &in_work(&[("FREEFALL_CODEX_BIN", "codex")])), None);
+    assert_eq!(find("", &in_work(&[("RUSTFALL_CODEX_BIN", "codex")])), None);
     // An absolute PATH folder that is not the current folder is fine.
     let other = make_exe(&tmp.join("tools/codex"), 0o755);
     let path = format!(".:{}", s(other.parent().unwrap()));
@@ -301,6 +302,8 @@ fn keep_env(env: &[String]) -> bool {
             || k == "PWD"
             || k == "SHLVL"
             || k == "_"
+            // set by the /usr/bin/python3 shim (xcrun) the stub runs on
+            || ["CPATH", "LIBRARY_PATH", "MANPATH", "SDKROOT"].contains(&k.as_str())
     })
 }
 
@@ -321,7 +324,7 @@ fn plan_cfg(provider: &str, codex_bin: &str) -> Config {
 fn doctor_reports_presence_and_sign_in_without_tokens() {
     let codex = codex_or_skip!();
     let cfg = plan_cfg("chatgpt:", &codex.exe);
-    let check = |cfg: &Config| freefall_brain::cli::doctor::chatgpt_plan_check(cfg);
+    let check = |cfg: &Config| rustfall_brain::cli::doctor::chatgpt_plan_check(cfg);
     let (line, fix) = check(&cfg);
     assert!(line.contains("signed in with ChatGPT") && line.contains(&codex.exe) && fix.is_none(), "{line}");
     codex.mode("api-key");
@@ -481,7 +484,7 @@ fn codex_gets_a_trimmed_environment_and_no_api_keys() {
         &[
             ("OPENAI_API_KEY", "sk-test-not-for-codex-0000"),
             ("OPENROUTER_API_KEY", "sk-or-test-0000"),
-            ("FREEFALL_APP_KEYS", "OPENAI_API_KEY"),
+            ("RUSTFALL_APP_KEYS", "OPENAI_API_KEY"),
             ("PATH", ".:/usr/bin"),
             ("HOME", "/h"),
             ("LC_ALL", "C"),
@@ -503,7 +506,7 @@ fn codex_gets_a_trimmed_environment_and_no_api_keys() {
     let workdir = std::fs::canonicalize(codex.home.join("data/chatgpt-workdir")).unwrap();
     for e in &runs {
         let env: Vec<String> = e["env"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().into()).collect();
-        assert!(!env.iter().any(|k| k.ends_with("_API_KEY") || k == "FREEFALL_APP_KEYS"), "{env:?}");
+        assert!(!env.iter().any(|k| k.ends_with("_API_KEY") || k == "RUSTFALL_APP_KEYS"), "{env:?}");
         assert!(keep_env(&env), "{env:?}");
         assert!(e["path"].as_str().unwrap().split(':').all(|d| Path::new(d).is_absolute()));
         let cwd = PathBuf::from(e["cwd"].as_str().unwrap());
@@ -598,7 +601,7 @@ async fn fake_codex(mut rx: mpsc::UnboundedReceiver<Msg>, out: Out, on_turn: Arc
 }
 
 /// Run `consume` against a provider wired to an in-memory Codex; returns its
-/// result and every message Freefall sent.
+/// result and every message rustfall sent.
 fn run_memory<T, F>(on_turn: impl Fn(&Out) + Send + Sync + 'static, consume: F) -> (T, Vec<Value>)
 where
     F: for<'a> FnOnce(&'a ChatGPTProvider) -> BoxFuture<'a, T>,
@@ -641,7 +644,7 @@ fn tool_call_lines_stream_out_and_codex_gets_an_answer() {
         let _ = out.send(obj(note("item/started", json!({"item": {"type": "reasoning", "id": "r"}}))));
         let call = note(
             "item/tool/call",
-            json!({"callId": "c", "tool": "freefall_commands", "arguments": {"lines": ["press cmd+t", "done \"ok\""]}}),
+            json!({"callId": "c", "tool": "rustfall_commands", "arguments": {"lines": ["press cmd+t", "done \"ok\""]}}),
         );
         let _ = out.send(obj(with_id(7, call)));
         let _ = out.send(obj(note("item/agentMessage/delta", json!({"itemId": "a", "delta": "All queued."}))));
@@ -659,7 +662,7 @@ fn tool_call_lines_stream_out_and_codex_gets_an_answer() {
     );
     assert_eq!(
         start["dynamicTools"].as_array().unwrap().iter().map(|t| t["name"].clone()).collect::<Vec<_>>(),
-        [json!("freefall_commands")]
+        [json!("rustfall_commands")]
     );
     let init = &sent.iter().find(|m| m["method"] == "initialize").unwrap()["params"];
     assert_eq!(init["capabilities"], json!({"experimentalApi": true}));
@@ -705,7 +708,7 @@ fn stopping_mid_turn_interrupts_codex() {
     // Esc twice drops the brain's stream while Codex is still thinking.
     let turn = |out: &Out| {
         let call =
-            note("item/tool/call", json!({"callId": "c", "tool": "freefall_commands", "arguments": {"lines": ["press cmd+t"]}}));
+            note("item/tool/call", json!({"callId": "c", "tool": "rustfall_commands", "arguments": {"lines": ["press cmd+t"]}}));
         let _ = out.send(obj(with_id(7, call)));
     };
     let (first, sent) = run_memory(turn, |p| {

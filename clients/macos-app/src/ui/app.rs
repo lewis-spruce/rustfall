@@ -27,17 +27,17 @@ use objc2_foundation::{
 use objc2_web_kit::WKWebView;
 use serde_json::{Value, json};
 
-use freefall_client_core::protocol::Mode;
-use freefall_client_core::transport::WsTransport;
-use freefall_client_core::ui::{GuideKind, UiEvent};
-use freefall_macos::audio::MicStreamer;
-use freefall_macos::brain_launch;
-use freefall_macos::brain_process::{BrainProcess, Outcome};
-use freefall_macos::keychain::KeychainStore;
-use freefall_macos::permissions::{self, MicStatus, Permission};
-use freefall_macos::session::{self, SessionEvent, SessionHandle, SessionOptions};
-use freefall_macos::speech::{self, SpeechEngine, SpeechSettings};
-use freefall_macos::takeover::PointerTolerance;
+use rustfall_client_core::protocol::Mode;
+use rustfall_client_core::transport::WsTransport;
+use rustfall_client_core::ui::{GuideKind, UiEvent};
+use rustfall_macos::audio::MicStreamer;
+use rustfall_macos::brain_launch;
+use rustfall_macos::brain_process::{BrainProcess, Outcome};
+use rustfall_macos::keychain::KeychainStore;
+use rustfall_macos::permissions::{self, MicStatus, Permission};
+use rustfall_macos::session::{self, SessionEvent, SessionHandle, SessionOptions};
+use rustfall_macos::speech::{self, SpeechEngine, SpeechSettings};
+use rustfall_macos::takeover::PointerTolerance;
 
 use super::hotkey::{self, Hotkey};
 use super::overlay::{self, Overlay};
@@ -174,7 +174,7 @@ pub fn install(app: App) {
 /// Start the menu-bar app and run until quit.
 pub fn run(launch: Launch) {
     let mtm = MainThreadMarker::new().expect("the app runs on the main thread");
-    let _ = freefall_macos::keyboard_layout::warm_up();
+    let _ = rustfall_macos::keyboard_layout::warm_up();
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     install(App::new(mtm, launch));
@@ -186,7 +186,7 @@ pub fn run(launch: Launch) {
 impl App {
     pub fn new(mtm: MainThreadMarker, launch: Launch) -> App {
         let (store, history_path, keychain) = if launch.demo {
-            (Store::Memory, None, KeychainStore::new("ai.freefall.app.demo"))
+            (Store::Memory, None, KeychainStore::new("io.github.lewis-spruce.rustfall.demo"))
         } else {
             (Store::default_file(), Some(settings::support_dir().join("app-history.json")), KeychainStore::default())
         };
@@ -254,7 +254,7 @@ impl App {
                 b.setTarget(Some(delegate));
                 b.setAction(Some(sel!(togglePopover:)));
             }
-            b.setToolTip(Some(&NSString::from_str(&format!("Freefall: hold {TALK_SHORTCUT} to talk"))));
+            b.setToolTip(Some(&NSString::from_str(&format!("rustfall: hold {TALK_SHORTCUT} to talk"))));
         }
         self.status_item = Some(item);
         self.popover.setBehavior(NSPopoverBehavior::Transient);
@@ -265,7 +265,7 @@ impl App {
         self.popover.setContentSize(NSSize::new(360.0, 560.0));
         self.popover_web = Some(web);
         self.overlay.show(mtm);
-        self.overlay.set_visible_to_capture(self.settings.let_model_see_freefall);
+        self.overlay.set_visible_to_capture(self.settings.let_model_see_rustfall);
         self.speech = speech::make(&self.speech_settings());
         self.hotkey = Hotkey::install(hotkey::SPACE, hotkey::CONTROL, |down| {
             with(|a| if down { a.start_listening() } else { a.stop_listening() });
@@ -340,10 +340,10 @@ impl App {
             return;
         }
         let (size, title) = match name {
-            "onboarding" => ((540.0, 470.0), "Freefall"),
+            "onboarding" => ((540.0, 470.0), "rustfall"),
             "settings" => ((700.0, 520.0), "Settings"),
             "history" => ((780.0, 520.0), "History"),
-            _ => ((480.0, 260.0), "What Freefall sends"),
+            _ => ((480.0, 260.0), "What rustfall sends"),
         };
         let w = make_window(self.mtm, size, title);
         let web = web::make(self.mtm, name, size, on_action);
@@ -418,7 +418,7 @@ impl App {
         let attempt = self.attempt;
         let service = self.launch.demo;
         std::thread::spawn(move || {
-            let keys = if service { KeychainStore::new("ai.freefall.app.demo") } else { KeychainStore::default() };
+            let keys = if service { KeychainStore::new("io.github.lewis-spruce.rustfall.demo") } else { KeychainStore::default() };
             let outcome = match brain.lock() {
                 Ok(mut b) => b.ensure(&url, &spec, || keys.keys(&accounts)),
                 Err(_) => Outcome::Failed("The brain process is unavailable.".into()),
@@ -444,7 +444,7 @@ impl App {
         let opts = SessionOptions {
             brain_url: url.into(),
             mode,
-            scope: freefall_macos::full_screen(),
+            scope: rustfall_macos::full_screen(),
             drive_consent: s.drive_consent,
             confirmations: s.confirm_risky,
             ui_confirms: true,
@@ -453,13 +453,13 @@ impl App {
             speak_live: true,
             ..Default::default()
         };
-        self.overlay.set_visible_to_capture(s.let_model_see_freefall);
+        self.overlay.set_visible_to_capture(s.let_model_see_rustfall);
         self.status = Status::Connecting;
         self.session = Some(session::start(
-            freefall_macos::CLIENT_NAME,
+            rustfall_macos::CLIENT_NAME,
             opts,
             |u| WsTransport::connect(u, Duration::from_secs(5)),
-            move || freefall_macos::real_backends(mode, None),
+            move || rustfall_macos::real_backends(mode, None),
         ));
     }
 
@@ -531,7 +531,7 @@ impl App {
 
     fn start_listening(&mut self) {
         if let Some(s) = &self.speech {
-            s.stop(); // the talk shortcut silences Freefall at once
+            s.stop(); // the talk shortcut silences rustfall at once
         }
         if self.listening {
             return;
@@ -726,7 +726,7 @@ impl App {
                 let secs = if r.countdown_s > 0.0 { r.countdown_s } else { self.settings.countdown as f64 };
                 self.buddy.borrow_mut().request_confirm(&r.confirm_id, &r.summary, secs);
             }
-            SessionEvent::Note(n) => eprintln!("freefall: {n}"),
+            SessionEvent::Note(n) => eprintln!("rustfall: {n}"),
             SessionEvent::Error(e) => self.fail(e),
             SessionEvent::Ended => {
                 self.session = None;
@@ -952,7 +952,7 @@ impl App {
             "model" => self.brain_settings_changed(),
             "show_buddy" => self.buddy.borrow_mut().visible = self.settings.show_buddy,
             "follow_cursor" => self.buddy.borrow_mut().follow_pointer = self.settings.follow_cursor,
-            "let_model_see_freefall" => self.overlay.set_visible_to_capture(self.settings.let_model_see_freefall),
+            "let_model_see_rustfall" => self.overlay.set_visible_to_capture(self.settings.let_model_see_rustfall),
             "voice_on" | "voice_rate" => self.speech = speech::make(&self.speech_settings()),
             _ => {}
         }
@@ -1034,7 +1034,7 @@ fn install_menu(mtm: MainThreadMarker) {
     let main = NSMenu::new(mtm);
     let app_item = NSMenuItem::new(mtm);
     let app_menu = NSMenu::new(mtm);
-    app_menu.addItem(&item("Quit Freefall", sel!(terminate:), "q"));
+    app_menu.addItem(&item("Quit rustfall", sel!(terminate:), "q"));
     app_item.setSubmenu(Some(&app_menu));
     main.addItem(&app_item);
     let edit_item = NSMenuItem::new(mtm);
@@ -1138,7 +1138,7 @@ impl App {
     pub fn shot_window(&mut self, name: &str) -> isize {
         let mtm = self.mtm;
         if name == "popover" {
-            let w = make_window(mtm, (360.0, 560.0), "Freefall");
+            let w = make_window(mtm, (360.0, 560.0), "rustfall");
             w.setStyleMask(NSWindowStyleMask::Borderless);
             let web = web::make(mtm, "popover", (360.0, 560.0), on_action);
             w.setContentView(Some(&web));

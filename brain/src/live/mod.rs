@@ -1,5 +1,5 @@
 //! Live mode: one always-on realtime session (voice + screen) that acts
-//! through Freefall line commands (tools act/find/check/say/task).
+//! through rustfall line commands (tools act/find/check/say/task).
 
 pub mod agent;
 pub mod base;

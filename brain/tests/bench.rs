@@ -7,14 +7,14 @@ mod common_safety;
 use std::sync::{Arc, Mutex};
 
 use common_safety::tmp_dir;
-use freefall_brain::bench_live::{
+use rustfall_brain::bench_live::{
     self, Bench, EXPECT_SEARCH, Runner, default_paths, parse_wav, voiced_span,
 };
-use freefall_brain::cli::doctor::local_servers;
-use freefall_brain::commands::{Parsed, parse_all};
-use freefall_brain::config::Config;
-use freefall_brain::env::MapEnv;
-use freefall_brain::providers::http::MockTransport;
+use rustfall_brain::cli::doctor::local_servers;
+use rustfall_brain::commands::{Parsed, parse_all};
+use rustfall_brain::config::Config;
+use rustfall_brain::env::MapEnv;
+use rustfall_brain::providers::http::MockTransport;
 
 type Calls = Arc<Mutex<Vec<Vec<String>>>>;
 
@@ -33,7 +33,7 @@ fn runner(answer: impl Fn(&[String]) -> (i32, String) + Send + Sync + 'static) -
 
 fn bench(r: Runner) -> Bench {
     let d = tmp_dir("bench");
-    let mut b = Bench::new(d.join("freefall"), d.join("fixture"), d);
+    let mut b = Bench::new(d.join("rustfall"), d.join("fixture"), d);
     b.runner = r;
     b.skip_fixture_up = true;
     b.poll_s = 0.0;
@@ -167,8 +167,8 @@ fn bench_picks_bundled_native_client_or_override() {
     assert_eq!(
         default_paths(root, None, None),
         (
-            root.join("app/build/freefall-client"),
-            root.join("app/build/FixtureApp.app")
+            root.join("clients/macos-app/build/rustfall-macos"),
+            root.join("clients/macos-app/build/FixtureApp.app")
         )
     );
     assert_eq!(
@@ -180,7 +180,7 @@ fn bench_picks_bundled_native_client_or_override() {
 #[tokio::test(flavor = "current_thread")]
 async fn client_up_reaps_the_child_when_it_never_connects() {
     let d = tmp_dir("bench-client");
-    let fake = d.join("freefall");
+    let fake = d.join("rustfall");
     std::fs::write(&fake, "#!/bin/sh\nexit 3\n").unwrap();
     #[cfg(unix)]
     {

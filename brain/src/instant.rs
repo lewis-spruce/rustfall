@@ -44,7 +44,7 @@ static TASKY: LazyLock<Regex> = LazyLock::new(|| {
 static ARTICLE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(a|an|the|my|some|this|that|new)\b"));
 static OPEN_NAME: LazyLock<Regex> = LazyLock::new(|| re(r"^[\w .'&+~/-]+$"));
 static POLITE: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?i)^(?:please\s+|hey\s+freefall[,\s]+|freefall[,\s]+|can you\s+|could you\s+)+"));
+    LazyLock::new(|| re(r"(?i)^(?:please\s+|hey\s+rustfall[,\s]+|rustfall[,\s]+|can you\s+|could you\s+)+"));
 static PLEASE_END: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\s+please$"));
 static SCROLL: LazyLock<Regex> = LazyLock::new(|| {
     re(r"(?i)^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$")
@@ -250,7 +250,7 @@ pub fn plan(intent: &Intent, width: i64, height: i64, pointer: Option<(i64, i64)
         "click" => {
             if pointer.is_none() {
                 return Err(InstantError(
-                    "Point at what to click, then hold the talk keys and say \u{201c}click\u{201d}: the pointer is not over the screen Freefall sees."
+                    "Point at what to click, then hold the talk keys and say \u{201c}click\u{201d}: the pointer is not over the screen rustfall sees."
                         .into(),
                 ));
             }

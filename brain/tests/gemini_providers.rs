@@ -6,25 +6,25 @@
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
-use freefall_brain::commands::{LineOpts, Parsed, parse_line};
-use freefall_brain::config::Config;
-use freefall_brain::env::MapEnv;
-use freefall_brain::error::Error;
-use freefall_brain::providers::base::{Provider, StreamRequest};
-use freefall_brain::providers::gemini_computer_use::{
+use rustfall_brain::commands::{LineOpts, Parsed, parse_line};
+use rustfall_brain::config::Config;
+use rustfall_brain::env::MapEnv;
+use rustfall_brain::error::Error;
+use rustfall_brain::providers::base::{Provider, StreamRequest};
+use rustfall_brain::providers::gemini_computer_use::{
     self as cu, DEFAULT_ENVIRONMENT, GeminiComputerUseProvider, PayloadOpts, action_to_lines,
     build_payload, denormalize_coord, denormalize_magnitude, denormalize_point, denormalize_value,
     normalize_gemini_key,
 };
-use freefall_brain::providers::gemini_live::{
+use rustfall_brain::providers::gemini_live::{
     self as live, Clock, GeminiLiveProvider, LiveSessionConfig, LiveTurnInput,
     RESUMPTION_HANDLE_TTL_S, build_setup_message, build_ws_url,
 };
-use freefall_brain::providers::get_provider;
-use freefall_brain::providers::http::{MockTransport, sse_body};
-use freefall_brain::providers::openai_realtime::OpenAIRealtime;
-use freefall_brain::providers::ws::{MockRecv, MockWs, WsRecv, default_connector};
-use freefall_brain::types::{Frame, Message, ToolSpec};
+use rustfall_brain::providers::get_provider;
+use rustfall_brain::providers::http::{MockTransport, sse_body};
+use rustfall_brain::providers::openai_realtime::OpenAIRealtime;
+use rustfall_brain::providers::ws::{MockRecv, MockWs, WsRecv, default_connector};
+use rustfall_brain::types::{Frame, Message, ToolSpec};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 
@@ -65,7 +65,7 @@ impl FakeClock {
     }
 }
 
-async fn drain(mut s: freefall_brain::providers::TextStream) -> Result<Vec<String>, Error> {
+async fn drain(mut s: rustfall_brain::providers::TextStream) -> Result<Vec<String>, Error> {
     let mut out = vec![];
     while let Some(c) = s.next().await {
         out.push(c?);
@@ -274,8 +274,8 @@ fn action_to_lines_supported_actions() {
         ),
         (
             "type",
-            json!({"x": 500, "y": 100, "text": "Freefall", "clear_before_typing": true}),
-            vec!["click 640 80", cmd_a, "press delete", "type \"Freefall\""],
+            json!({"x": 500, "y": 100, "text": "rustfall", "clear_before_typing": true}),
+            vec!["click 640 80", cmd_a, "press delete", "type \"rustfall\""],
         ),
         ("press_key", json!({"key": "Enter"}), vec!["press return"]),
         ("press_key", json!({"key": "BackSpace"}), vec![backspace]),
@@ -413,7 +413,7 @@ async fn computer_use_stream_sse_and_request_shape() {
             {"functionCall": {"name": "click", "args": {"x": 500, "y": 250, "intent": "Focus search"}}}
         ]}}]}),
         json!({"candidates": [{"content": {"parts": [
-            {"functionCall": {"name": "type", "args": {"text": "Freefall", "press_enter": true}}},
+            {"functionCall": {"name": "type", "args": {"text": "rustfall", "press_enter": true}}},
             {"functionCall": {"name": "teleport_cursor", "args": {"intent": "Unknown tool test"}}}
         ]}}], "usageMetadata": {"promptTokenCount": 1200, "candidatesTokenCount": 45}}),
     ];
@@ -429,7 +429,7 @@ async fn computer_use_stream_sse_and_request_shape() {
     let req = StreamRequest {
         messages: vec![
             Message::system("Act safely."),
-            Message::user("Search for Freefall"),
+            Message::user("Search for rustfall"),
         ],
         images: vec![frame(1440, 900)],
         tools: vec![ToolSpec {
@@ -469,7 +469,7 @@ async fn computer_use_stream_sse_and_request_shape() {
     assert!(!joined.contains("Internal reasoning"));
     let ls: Vec<&str> = joined.lines().filter(|l| !l.trim().is_empty()).collect();
     assert_eq!(ls[0], "click 720 225");
-    assert_eq!(ls[1], "type \"Freefall\"");
+    assert_eq!(ls[1], "type \"rustfall\"");
     assert_eq!(ls[2], "press return");
     assert!(ls[3].starts_with("say \"Unsupported Gemini action teleport_cursor"));
     for l in &ls {

@@ -1,10 +1,10 @@
-//! `freefall bench live`: Live mode vs the planner loop on FixtureApp.
+//! `rustfall bench live`: Live mode vs the planner loop on FixtureApp.
 //!
 //! Each run: fresh FixtureApp (opened in the background, never activated),
 //! the headless native client in background mode limited to FixtureApp, an
 //! in-process brain, and a scripted spoken request from a WAV generated with
 //! macOS `say` (no microphone). Completion is verified independently by
-//! reading FixtureApp's labels over AX with `freefall read`.
+//! reading FixtureApp's labels over AX with `rustfall read`.
 //!
 //! This module holds the parts that stand alone (audio, calibration, the
 //! FixtureApp and client helpers, accounting and the results table). The
@@ -292,7 +292,7 @@ pub fn process_runner() -> Runner {
 }
 
 pub struct Bench {
-    pub freefall: PathBuf,
+    pub rustfall: PathBuf,
     pub fixture: PathBuf,
     pub out_dir: PathBuf,
     pub runner: Runner,
@@ -303,9 +303,9 @@ pub struct Bench {
 }
 
 impl Bench {
-    pub fn new(freefall: PathBuf, fixture: PathBuf, out_dir: PathBuf) -> Self {
+    pub fn new(rustfall: PathBuf, fixture: PathBuf, out_dir: PathBuf) -> Self {
         Bench {
-            freefall,
+            rustfall,
             fixture,
             out_dir,
             runner: process_runner(),
@@ -321,7 +321,7 @@ impl Bench {
     }
 
     async fn client(&self, args: &[&str]) -> (i32, String) {
-        let mut argv = vec![self.freefall.to_string_lossy().into_owned()];
+        let mut argv = vec![self.rustfall.to_string_lossy().into_owned()];
         argv.extend(args.iter().map(|s| s.to_string()));
         (self.runner)(argv).await
     }
@@ -356,7 +356,7 @@ impl Bench {
 
     /// Scripts for the offline planner (`fake:fixture`): the fake model cannot
     /// see, so its two turns use FixtureApp's real AX positions, measured once
-    /// by searching locally (freefall act, background mode).
+    /// by searching locally (rustfall act, background mode).
     pub async fn calibrate(&self) -> Result<Vec<String>> {
         self.fixture_up().await?;
         // Local act uses display pixels. The brain receives a crop of FixtureApp.
@@ -437,7 +437,7 @@ impl Bench {
         let err = fh
             .try_clone()
             .map_err(|e| Error::new("OSError", e.to_string()))?;
-        let mut child = std::process::Command::new(&self.freefall)
+        let mut child = std::process::Command::new(&self.rustfall)
             .args([
                 "connect",
                 "--brain",
@@ -456,7 +456,7 @@ impl Bench {
             .map_err(|e| {
                 Error::new(
                     "OSError",
-                    format!("cannot start {}: {e}", self.freefall.display()),
+                    format!("cannot start {}: {e}", self.rustfall.display()),
                 )
             })?;
         for _ in 0..100 {
@@ -474,7 +474,7 @@ impl Bench {
             ));
         }
         Err(Error::runtime(format!(
-            "freefall did not connect or send frames (see {})",
+            "rustfall did not connect or send frames (see {})",
             log_path.display()
         )))
     }
@@ -484,16 +484,16 @@ impl Bench {
 /// under `root`.
 pub fn default_paths(
     root: &Path,
-    freefall: Option<&str>,
+    rustfall: Option<&str>,
     fixture: Option<&str>,
 ) -> (PathBuf, PathBuf) {
     (
-        freefall
+        rustfall
             .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("app/build/freefall-client")),
+            .unwrap_or_else(|| root.join("clients/macos-app/build/rustfall-macos")),
         fixture
             .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("app/build/FixtureApp.app")),
+            .unwrap_or_else(|| root.join("clients/macos-app/build/FixtureApp.app")),
     )
 }
 

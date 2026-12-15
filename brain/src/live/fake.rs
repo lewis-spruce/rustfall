@@ -4,7 +4,7 @@
 //! it is sent (energy VAD), and when an utterance ends (`silence_ms` of quiet
 //! after speech) it waits `think_s` and calls the next scripted tool.
 //! Everything around it is real: audio path, frame pacing, tools, resolver,
-//! safety gate. Use it to measure Freefall's own overhead.
+//! safety gate. Use it to measure rustfall's own overhead.
 //!
 //! Spec: `fake:fixture` (the FixtureApp request: search for Jev, then open
 //! the second result) or `fake:<anything>` with a script passed in code.

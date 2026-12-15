@@ -10,13 +10,13 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
 
-use freefall_brain::capture::backends::StaticCapture;
-use freefall_brain::capture::capturer::Capturer;
-use freefall_brain::config::Config;
-use freefall_brain::mcp::{Bridge, Server, http};
-use freefall_brain::server::session::{LocalCapture, capturer_for};
-use freefall_brain::server::{Factories, Session};
-use freefall_brain::types::DisplayGeometry;
+use rustfall_brain::capture::backends::StaticCapture;
+use rustfall_brain::capture::capturer::Capturer;
+use rustfall_brain::config::Config;
+use rustfall_brain::mcp::{Bridge, Server, http};
+use rustfall_brain::server::session::{LocalCapture, capturer_for};
+use rustfall_brain::server::{Factories, Session};
+use rustfall_brain::types::DisplayGeometry;
 use server_support::*;
 
 async fn rpc(server: &Server, id: i64, method: &str, params: Value) -> Value {
@@ -44,23 +44,23 @@ fn sdk_tools() {
         let tools = rpc(&server, 2, "tools/list", json!({})).await["result"]["tools"].clone();
         let tools = tools.as_array().unwrap();
         assert!(tools.len() == 9 && tools.iter().all(|t| t["description"].is_string() && t["inputSchema"].is_object()));
-        let observe = tool(&server, "freefall_observe", json!({})).await;
+        let observe = tool(&server, "rustfall_observe", json!({})).await;
         assert_eq!(observe["content"][1]["mimeType"], "image/jpeg");
         assert!(text(&observe, 0).contains("\"mode\": \"dry-run\""));
-        assert_eq!(tool(&server, "freefall_set_mode", json!({"mode": "drive"})).await["isError"], true);
-        assert_eq!(tool(&server, "freefall_set_mode", json!({"mode": "turbo"})).await["isError"], true);
+        assert_eq!(tool(&server, "rustfall_set_mode", json!({"mode": "drive"})).await["isError"], true);
+        assert_eq!(tool(&server, "rustfall_set_mode", json!({"mode": "turbo"})).await["isError"], true);
         let q = json!({"name": "ok", "kind": "predicate", "instructions": "Ready?"});
-        assert!(text(&tool(&server, "freefall_decide", json!({"questions": [q]})).await, 0).contains("probability"));
+        assert!(text(&tool(&server, "rustfall_decide", json!({"questions": [q]})).await, 0).contains("probability"));
         assert!(
-            text(&tool(&server, "freefall_act", json!({"lines": ["type \"sudo test\""]})).await, 0).contains("denied")
+            text(&tool(&server, "rustfall_act", json!({"lines": ["type \"sudo test\""]})).await, 0).contains("denied")
         );
-        assert_eq!(tool(&server, "freefall_act", json!({"lines": ["click 500 500"]})).await["isError"], true);
-        let started = tool(&server, "freefall_run_task", json!({"text": "hello"})).await;
+        assert_eq!(tool(&server, "rustfall_act", json!({"lines": ["click 500 500"]})).await["isError"], true);
+        let started = tool(&server, "rustfall_run_task", json!({"text": "hello"})).await;
         let key = serde_json::from_str::<Value>(&text(&started, 0)).unwrap()["task_id"].clone();
         ws.command().await;
-        assert_eq!(tool(&server, "freefall_stop", json!({})).await["isError"], false);
-        assert!(text(&tool(&server, "freefall_task_status", json!({"id": key})).await, 0).contains("stopped"));
-        let tasks = tool(&server, "freefall_tasks", json!({})).await;
+        assert_eq!(tool(&server, "rustfall_stop", json!({})).await["isError"], false);
+        assert!(text(&tool(&server, "rustfall_task_status", json!({"id": key})).await, 0).contains("stopped"));
+        let tasks = tool(&server, "rustfall_tasks", json!({})).await;
         assert!(text(&tasks, 0).contains("hello") && tasks["structuredContent"]["result"].is_array());
         let unknown = rpc(&server, 3, "tools/call", json!({"name": "nope", "arguments": {}})).await;
         assert_eq!(unknown["error"]["code"], -32602);
@@ -71,7 +71,7 @@ fn sdk_tools() {
 #[test]
 fn http_auth() {
     run(async {
-        assert!(http::check_token(None).unwrap_err().message.contains("FREEFALL_MCP_TOKEN"));
+        assert!(http::check_token(None).unwrap_err().message.contains("RUSTFALL_MCP_TOKEN"));
         assert!(http::check_token(Some("short")).is_err());
         assert!(http::check_token(Some(&format!("{} x", "a".repeat(40)))).is_err());
         let token = "0123456789abcdef".repeat(4);
@@ -97,7 +97,7 @@ fn http_auth() {
         let r = http::handle(server.clone(), expected.clone(), post(vec![good.clone()])).await;
         assert_eq!(r.status(), 200);
         let text = String::from_utf8(r.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
-        assert!(text.contains("freefall_observe"));
+        assert!(text.contains("rustfall_observe"));
         let get =
             hyper::Request::builder().uri("/mcp").header("authorization", good).body(Full::new(Bytes::new())).unwrap();
         assert_eq!(http::handle(server, expected, get).await.status(), 405);
@@ -135,7 +135,7 @@ fn local_observe_uses_capture_settings() {
         let seen = Arc::new(Mutex::new(vec![]));
         let session = Session::with_factories(cfg, None, one_shot(seen.clone()));
         let server = Server::new(Arc::new(session.clone()));
-        let result = tool(&server, "freefall_observe", json!({})).await;
+        let result = tool(&server, "rustfall_observe", json!({})).await;
         assert_eq!(result["isError"], false, "{result}");
         use base64::Engine as _;
         let jpeg =
@@ -161,7 +161,7 @@ fn fallback_starts_capture_and_simulates() {
         for mode in ["background", "drive"] {
             assert!(bridge.call("set_mode", args(json!({"mode": mode}))).await.is_err());
         }
-        freefall_brain::mcp::Backend::close(&bridge).await;
+        rustfall_brain::mcp::Backend::close(&bridge).await;
         let _ = std::fs::remove_dir_all(home);
     });
 }
@@ -175,15 +175,15 @@ fn bridge_reaches_the_app_session_through_the_control_socket() {
     use tokio_tungstenite::tungstenite::Message;
     run(async {
         // A short path: unix socket paths are limited to about 104 bytes.
-        let home = std::path::PathBuf::from(format!("/tmp/ffb-{}", freefall_brain::telemetry::random_hex(8)));
+        let home = std::path::PathBuf::from(format!("/tmp/ffb-{}", rustfall_brain::telemetry::random_hex(8)));
         std::fs::create_dir_all(&home).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let brain_home = home.clone();
         let brain = tokio::spawn(async move {
-            freefall_brain::server::serve(listener, port, config("fake", "fake", "fake:search"), &brain_home).await
+            rustfall_brain::server::serve(listener, port, config("fake", "fake", "fake:search"), &brain_home).await
         });
-        let sock = home.join(format!(".freefall/control-{port}.sock"));
+        let sock = home.join(format!(".rustfall/control-{port}.sock"));
         while !sock.exists() {
             tokio::task::yield_now().await;
         }
@@ -227,7 +227,7 @@ fn bridge_reaches_the_app_session_through_the_control_socket() {
 fn control_requests_need_the_token_on_the_windows_port() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     run(async {
-        let hub = freefall_brain::server::Hub::new(config("fake", "fake", "fake:search"));
+        let hub = rustfall_brain::server::Hub::new(config("fake", "fake", "fake:search"));
         for (line, token, want) in [
             ("{\"op\":\"tasks\"}\n", None, json!({"offline": true})),
             ("{\"op\":\"tasks\"}\n", Some("secret"), json!({"error": "unauthorized"})),
@@ -247,10 +247,10 @@ fn control_requests_need_the_token_on_the_windows_port() {
 
 #[cfg(unix)]
 mod data_dir {
-    //! ~/.freefall holds the brain's control socket, so it must stay private (0700).
+    //! ~/.rustfall holds the brain's control socket, so it must stay private (0700).
     use std::os::unix::fs::PermissionsExt;
 
-    use freefall_brain::server::socket_path;
+    use rustfall_brain::server::socket_path;
 
     use super::server_support::temp_dir;
 
@@ -261,36 +261,36 @@ mod data_dir {
     #[test]
     fn a_fresh_home_gets_a_private_dir() {
         let home = temp_dir("home");
-        assert_eq!(socket_path(&home, 8765).unwrap(), home.join(".freefall/control-8765.sock"));
-        assert_eq!(mode(&home.join(".freefall")), 0o700);
+        assert_eq!(socket_path(&home, 8765).unwrap(), home.join(".rustfall/control-8765.sock"));
+        assert_eq!(mode(&home.join(".rustfall")), 0o700);
     }
 
     #[test]
     fn task_store_then_brain_works_on_a_fresh_home() {
         let home = temp_dir("home");
-        freefall_brain::tasks::TaskStore::open(home.join(".freefall/tasks.sqlite"), "").unwrap();
-        assert_eq!(mode(&home.join(".freefall")), 0o700);
-        assert_eq!(socket_path(&home, 8765).unwrap(), home.join(".freefall/control-8765.sock"));
+        rustfall_brain::tasks::TaskStore::open(home.join(".rustfall/tasks.sqlite"), "").unwrap();
+        assert_eq!(mode(&home.join(".rustfall")), 0o700);
+        assert_eq!(socket_path(&home, 8765).unwrap(), home.join(".rustfall/control-8765.sock"));
     }
 
     #[test]
     fn brain_tightens_a_dir_others_could_only_read() {
         let home = temp_dir("home");
-        std::fs::create_dir(home.join(".freefall")).unwrap();
-        std::fs::set_permissions(home.join(".freefall"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir(home.join(".rustfall")).unwrap();
+        std::fs::set_permissions(home.join(".rustfall"), std::fs::Permissions::from_mode(0o755)).unwrap();
         socket_path(&home, 8765).unwrap();
-        assert_eq!(mode(&home.join(".freefall")), 0o700);
+        assert_eq!(mode(&home.join(".rustfall")), 0o700);
     }
 
     #[test]
     fn brain_still_refuses_a_dir_others_could_write() {
         for unsafe_mode in [0o775, 0o777, 0o757] {
             let home = temp_dir("home");
-            std::fs::create_dir(home.join(".freefall")).unwrap();
-            std::fs::set_permissions(home.join(".freefall"), std::fs::Permissions::from_mode(unsafe_mode)).unwrap();
+            std::fs::create_dir(home.join(".rustfall")).unwrap();
+            std::fs::set_permissions(home.join(".rustfall"), std::fs::Permissions::from_mode(unsafe_mode)).unwrap();
             let err = socket_path(&home, 8765).unwrap_err();
             assert_eq!(err.kind, "PermissionError");
-            assert_eq!(mode(&home.join(".freefall")), unsafe_mode);
+            assert_eq!(mode(&home.join(".rustfall")), unsafe_mode);
         }
     }
 }
@@ -299,10 +299,10 @@ mod data_dir {
 fn mcp_over_stdio_lists_and_calls_tools() {
     use std::io::{BufRead, BufReader, Write};
     let home = temp_dir("stdio");
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_freefall"))
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rustfall"))
         .arg("mcp")
         .env("HOME", &home)
-        .env("FREEFALL_PORT", "1")
+        .env("RUSTFALL_PORT", "1")
         .env_remove("OPENAI_API_KEY")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -318,11 +318,11 @@ fn mcp_over_stdio_lists_and_calls_tools() {
     };
     let init =
         ask(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}));
-    assert_eq!(init["result"]["serverInfo"]["name"], "freefall");
+    assert_eq!(init["result"]["serverInfo"]["name"], "rustfall");
     let tools = ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
     assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 9);
     let tasks = ask(
-        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "freefall_tasks", "arguments": {}}}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "rustfall_tasks", "arguments": {}}}),
     );
     assert_eq!(tasks["result"]["structuredContent"], json!({"result": []}), "{tasks}");
     drop(stdin);

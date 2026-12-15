@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use freefall_brain::capture::ring::FrameSource;
-use freefall_brain::privacy::FrameGuard;
-use freefall_brain::server::session::header;
-use freefall_brain::server::{Factories, Session};
+use rustfall_brain::capture::ring::FrameSource;
+use rustfall_brain::privacy::FrameGuard;
+use rustfall_brain::server::session::header;
+use rustfall_brain::server::{Factories, Session};
 use server_support::*;
 
 fn field() -> Value {
@@ -32,7 +32,7 @@ fn payload(els: &[Value]) -> Value {
     json!({"table": "t1", "frame_seq": 17, "frame": [W, H], "elements": els})
 }
 
-fn act(s: &Arc<Session>, lines: &[&str]) -> tokio::task::JoinHandle<freefall_brain::error::Result<Value>> {
+fn act(s: &Arc<Session>, lines: &[&str]) -> tokio::task::JoinHandle<rustfall_brain::error::Result<Value>> {
     let (s, a) = (s.clone(), args(json!({"lines": lines})));
     tokio::spawn(async move { s.call("act", &a).await })
 }
@@ -182,9 +182,9 @@ async fn instant_client(mode: &str, stt: &str) -> (Client, Arc<Session>, Arc<Mut
     let built = Arc::new(Mutex::new(vec![]));
     let seen = built.clone();
     let f = Factories {
-        provider: Arc::new(move |spec: &str, _: &freefall_brain::config::Config| {
+        provider: Arc::new(move |spec: &str, _: &rustfall_brain::config::Config| {
             seen.lock().unwrap().push(spec.to_string());
-            Err(freefall_brain::error::Error::value("a model was built"))
+            Err(rustfall_brain::error::Error::value("a model was built"))
         }),
         ..Factories::default()
     };
@@ -441,7 +441,7 @@ fn screen(rects: &[[u32; 4]]) -> Vec<u8> {
             }
         }
     }
-    freefall_brain::capture::gate::encode_jpeg(&img, 90).unwrap()
+    rustfall_brain::capture::gate::encode_jpeg(&img, 90).unwrap()
 }
 
 fn media(seq: u32, jpeg: &[u8]) -> Vec<u8> {

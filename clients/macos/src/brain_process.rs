@@ -1,9 +1,9 @@
-//! Starts the local brain the way Freefall.app does, and stops it. Ported
-//! from `BrainProcess.swift`.
+//! Starts the local brain the way rustfall.app does, and stops it. Ported
+//! from Freefall's `BrainProcess.swift`.
 //!
-//! What runs is chosen by [`crate::brain_launch::command`]: a native
-//! `freefall serve` binary when `brain.json` names one, else the recorded
-//! Python, the repo venv, `uv run`, or a binary in the app bundle. Keys reach
+//! What runs is chosen by [`crate::brain_launch::command`]: the native
+//! `rustfall serve` binary `brain.json` names, else the one next to the app
+//! bundle. Keys reach
 //! the child through its environment only (never arguments, never the log),
 //! and only for a brain this object starts: a brain someone else runs, or a
 //! remote one, is used as is and the keys are not even read.
@@ -36,14 +36,14 @@ fn home() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
-/// ~/Library/Logs/Freefall/brain.log
+/// ~/Library/Logs/rustfall/brain.log
 pub fn default_log_path() -> PathBuf {
-    home().join("Library/Logs/Freefall/brain.log")
+    home().join("Library/Logs/rustfall/brain.log")
 }
 
-/// ~/Library/Application Support/Freefall/brain.json, written by `make app`.
+/// ~/Library/Application Support/rustfall/brain.json, written by `make app`.
 pub fn install_path() -> PathBuf {
-    home().join("Library/Application Support/Freefall/brain.json")
+    home().join("Library/Application Support/rustfall/brain.json")
 }
 
 pub fn read_install() -> Option<Install> {
@@ -52,16 +52,6 @@ pub fn read_install() -> Option<Install> {
 
 pub fn read_install_from(path: &Path) -> Option<Install> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
-}
-
-pub fn uv_candidates() -> Vec<String> {
-    let h = home().to_string_lossy().into_owned();
-    vec![
-        format!("{h}/.local/bin/uv"),
-        "/opt/homebrew/bin/uv".into(),
-        "/usr/local/bin/uv".into(),
-        format!("{h}/.cargo/bin/uv"),
-    ]
 }
 
 /// True when something accepts TCP connections on host:port.
@@ -166,7 +156,6 @@ impl BrainProcess {
         let cmd = match brain_launch::command(
             install.as_ref(),
             &self.bundle_path,
-            &uv_candidates(),
             host,
             port,
             provider_spec,
@@ -284,23 +273,8 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
-    fn root() -> String {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned()
-    }
-
-    fn venv_python() -> String {
-        format!("{}/.venv/bin/python", root())
-    }
-
-    fn has_venv() -> bool {
-        Path::new(&venv_python()).exists()
-            && Path::new(&format!("{}/pyproject.toml", root())).exists()
+    mod native_brain {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../core/tests/native_brain/mod.rs"));
     }
 
     fn scratch_log(name: &str) -> PathBuf {
@@ -319,11 +293,8 @@ mod tests {
 
     fn repo_brain(name: &str) -> BrainProcess {
         let mut b = BrainProcess::new();
-        b.install = Some(Install {
-            python: Some(venv_python()),
-            root: Some(root()),
-            brain: None,
-        });
+        let bin = native_brain::brain_bin().expect("the brain binary").to_string_lossy().into_owned();
+        b.install = Some(Install { brain: Some(bin) });
         b.log_path = scratch_log(name);
         b.base_environment.retain(|k, _| !k.ends_with("_API_KEY"));
         b
@@ -332,12 +303,8 @@ mod tests {
     #[test]
     fn not_installed_says_what_to_run() {
         let mut b = BrainProcess::new();
-        b.install = Some(Install {
-            python: Some("/nonexistent/python".into()),
-            root: Some("/nonexistent".into()),
-            brain: None,
-        });
-        b.bundle_path = "/nonexistent/app/build/Freefall.app".into();
+        b.install = Some(Install { brain: Some("/nonexistent/rustfall".into()) });
+        b.bundle_path = "/nonexistent/build/rustfall.app".into();
         b.log_path = scratch_log("missing");
         assert_eq!(
             b.start("127.0.0.1", free_port(), "fake:demo", &HashMap::new()),
@@ -351,7 +318,6 @@ mod tests {
         let mut b = BrainProcess::new();
         b.install = Some(Install {
             brain: Some("/usr/bin/false".into()),
-            ..Default::default()
         });
         b.log_path = scratch_log("exits");
         b.start_timeout = Duration::from_secs(5);
@@ -411,14 +377,10 @@ mod tests {
         assert!(!listening("127.0.0.1", 1));
     }
 
-    /// The repo's Python brain with the scripted demo model: starts, answers,
+    /// The native brain with the scripted demo model: starts, answers,
     /// keeps keys out of its arguments, and exits when its stdin closes.
     #[test]
-    fn starts_the_repo_brain_and_it_exits_with_the_app() {
-        if !has_venv() {
-            eprintln!("skipped: no repo .venv");
-            return;
-        }
+    fn starts_the_native_brain_and_it_exits_with_the_app() {
         let mut b = repo_brain("live");
         let port = free_port();
         let key = format!("sk-or-v1-synthetic-{}", std::process::id());

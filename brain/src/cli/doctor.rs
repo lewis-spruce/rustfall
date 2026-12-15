@@ -1,4 +1,4 @@
-//! `freefall doctor`: permissions, displays, keys, local servers, fixes.
+//! `rustfall doctor`: permissions, displays, keys, local servers, fixes.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -27,8 +27,8 @@ pub const KEY_ENV_FOR: [(&str, &str); 4] = [
     ("openrouter", "OPENROUTER_API_KEY"),
 ];
 
-/// Freefall.app provider names in Settings -> brain vendor.
-pub const APP_ID: &str = "ai.freefall.app";
+/// rustfall.app provider names in Settings -> brain vendor.
+pub const APP_ID: &str = "io.github.lewis-spruce.rustfall";
 pub const APP_PROVIDERS: [(&str, &str); 6] = [
     ("openrouter", "openrouter"),
     ("openai", "openai"),
@@ -149,7 +149,7 @@ pub async fn local_servers(cfg: &Config, local: Arc<dyn Transport>, remote: Arc<
 }
 
 pub fn app_keychain_service(cfg: &Config) -> String {
-    cfg.env.var("FREEFALL_KEYCHAIN_SERVICE").filter(|s| !s.is_empty()).unwrap_or_else(|| APP_ID.to_string())
+    cfg.env.var("RUSTFALL_KEYCHAIN_SERVICE").filter(|s| !s.is_empty()).unwrap_or_else(|| APP_ID.to_string())
 }
 
 /// (exit code, stdout) of a quiet command, or None.
@@ -162,7 +162,7 @@ pub fn run_quiet(argv: &[&str]) -> Option<(i32, String)> {
     Some((o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned()))
 }
 
-/// (provider picked in Freefall.app, is its key saved in the Keychain). The
+/// (provider picked in rustfall.app, is its key saved in the Keychain). The
 /// Keychain query reads attributes only (no -g/-w): never the key itself.
 pub fn app_selection(cfg: &Config, run: RunQuiet) -> (Option<String>, Option<bool>) {
     let r = run(&["/usr/bin/defaults", "read", APP_ID, "provider"]);
@@ -193,15 +193,15 @@ pub fn selected_key_report(cfg: &Config, app_provider: Option<&str>, app_key_sav
     }
     if let Some(app) = app_provider.filter(|s| !s.is_empty()) {
         match (key_env_for_app(app), app_key_saved) {
-            (None, _) => lines.push(format!("Freefall.app uses {app}, which needs no key.")),
+            (None, _) => lines.push(format!("rustfall.app uses {app}, which needs no key.")),
             (Some(account), Some(true)) => lines.push(format!(
-                "Freefall.app uses {app}. Its key {account} is saved in the Keychain and goes only to the brain the app \
+                "rustfall.app uses {app}. Its key {account} is saved in the Keychain and goes only to the brain the app \
                  starts. A brain you start here reads this terminal instead."
             )),
             (Some(account), Some(false)) => lines.push(format!(
-                "Freefall.app uses {app}, but no {account} is saved in the app yet. Paste it in Freefall > Settings > Models."
+                "rustfall.app uses {app}, but no {account} is saved in the app yet. Paste it in rustfall > Settings > Models."
             )),
-            (Some(account), None) => lines.push(format!("Freefall.app uses {app}; could not check the Keychain for {account}.")),
+            (Some(account), None) => lines.push(format!("rustfall.app uses {app}; could not check the Keychain for {account}.")),
         }
     }
     lines
@@ -212,9 +212,9 @@ const PERM_PANES: [(&str, &str, &str, &str); 4] = [
         "Screen Recording",
         "Privacy_ScreenCapture",
         "Screen & System Audio Recording",
-        "Freefall cannot see the screen, so the model gets no frames.",
+        "rustfall cannot see the screen, so the model gets no frames.",
     ),
-    ("Accessibility", "Privacy_Accessibility", "Accessibility", "Freefall cannot press buttons or type in live mode."),
+    ("Accessibility", "Privacy_Accessibility", "Accessibility", "rustfall cannot press buttons or type in live mode."),
     ("Input Monitoring", "Privacy_ListenEvent", "Input Monitoring", "Esc twice (the stop key) and stop-on-touch do not work."),
     ("Post events", "Privacy_Accessibility", "Accessibility", "live mode cannot post clicks or keys."),
 ];
@@ -261,7 +261,7 @@ pub fn doctor_fixes(perms: &[Perm], key_vendors: &HashSet<String>, local_up: &Ha
     if !usable && cfg!(windows) {
         fixes.push(
             "No model is reachable. Set $env:OPENROUTER_API_KEY in PowerShell or start Ollama. For an offline demo run \
-             freefall run --provider fake:demo --text hi"
+             rustfall run --provider fake:demo --text hi"
                 .into(),
         );
     } else if !usable {
@@ -269,8 +269,8 @@ pub fn doctor_fixes(perms: &[Perm], key_vendors: &HashSet<String>, local_up: &Ha
             "No model is reachable: no API key in the environment and no local server running. Pick one: export \
              OPENROUTER_API_KEY=... (one key, many models), start Ollama (ollama serve), or use your ChatGPT plan: install \
              the Codex CLI, run codex login, then --provider chatgpt:. Using the app instead? Paste the key in \
-             Freefall.app > Settings > Models; the app hands it only to the brain it starts, not to this terminal. To try \
-             it with no model at all: freefall run --provider fake:demo --text hi"
+             rustfall.app > Settings > Models; the app hands it only to the brain it starts, not to this terminal. To try \
+             it with no model at all: rustfall run --provider fake:demo --text hi"
                 .into(),
         );
     } else if !vendor_has_key(cfg, &cfg.provider) {
@@ -290,7 +290,7 @@ pub fn doctor_notes(cfg: &Config) -> Vec<String> {
     let mut notes = vec![];
     if !vendor_has_key(cfg, &cfg.decider) {
         notes.push(format!(
-            "The safety checker {} has no key, so Freefall uses the offline 'local' checker. That works; set \
+            "The safety checker {} has no key, so rustfall uses the offline 'local' checker. That works; set \
              OPENAI_API_KEY for a smarter one.",
             cfg.decider
         ));
@@ -317,7 +317,7 @@ pub fn pointer_check_with(
 ) -> (String, Option<String>) {
     let p = cfg.pointer.trim().to_lowercase();
     if p.is_empty() || p == "off" || p == "none" {
-        return ("off (optional: FREEFALL_POINTER=dexter and FREEFALL_DEXTER_URL=ws://host:port/ws)".into(), None);
+        return ("off (optional: RUSTFALL_POINTER=dexter and RUSTFALL_DEXTER_URL=ws://host:port/ws)".into(), None);
     }
     let url = match crate::point::pointer_url(&cfg.pointer, cfg) {
         Ok(u) => u,
@@ -330,7 +330,7 @@ pub fn pointer_check_with(
                 format!("NOT REACHABLE: {e}"),
                 Some(format!(
                     "The pointer lane is on but no dexter-server answers at {url}. Start one (on a Mac: dexter-server \
-                     serve --host 127.0.0.1 --port 8770 --device mlx), fix FREEFALL_DEXTER_URL, or unset FREEFALL_POINTER."
+                     serve --host 127.0.0.1 --port 8770 --device mlx), fix RUSTFALL_DEXTER_URL, or unset RUSTFALL_POINTER."
                 )),
             );
         }
@@ -360,7 +360,7 @@ pub fn chatgpt_plan_check_with(
     let selected = matches!(split_spec(&cfg.provider).0.as_str(), "chatgpt" | "codex");
     let Some(codex) = find(cfg) else {
         return (
-            "Codex CLI not found (optional: lets Freefall use your ChatGPT plan, provider chatgpt:)".into(),
+            "Codex CLI not found (optional: lets rustfall use your ChatGPT plan, provider chatgpt:)".into(),
             selected.then(|| chatgpt::INSTALL_HINT.to_string()),
         );
     };
@@ -418,7 +418,7 @@ pub fn cmd_doctor(args: &DoctorArgs, io: &mut Io) -> Result<i32, ConfigError> {
     )?;
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
     let out = &mut *io.out;
-    let _ = writeln!(out, "freefall {} doctor\n", crate::VERSION);
+    let _ = writeln!(out, "rustfall {} doctor\n", crate::VERSION);
     let _ = writeln!(out, "Permissions (granted to the app that runs this terminal):");
     let perms = perm_checks();
     for (name, status, why) in &perms {
@@ -476,9 +476,9 @@ pub fn cmd_doctor(args: &DoctorArgs, io: &mut Io) -> Result<i32, ConfigError> {
         let _ = writeln!(out, "{line}");
     }
     let how = if cfg!(windows) {
-        "start with freefall serve"
+        "start with rustfall serve"
     } else {
-        "Freefall.app starts one by itself; by hand: freefall serve"
+        "rustfall.app starts one by itself; by hand: rustfall serve"
     };
     let brain = if port_open("127.0.0.1", 8765) { "running".to_string() } else { format!("not running ({how})") };
     let _ = writeln!(out, "Brain on 127.0.0.1:8765: {brain}");
@@ -511,7 +511,7 @@ pub fn cmd_doctor(args: &DoctorArgs, io: &mut Io) -> Result<i32, ConfigError> {
         let _ = writeln!(out, "\nNote: {note}");
     }
     if fixes.is_empty() {
-        let _ = writeln!(out, "\nAll good. Try a safe dry run: freefall run --text \"open the Downloads folder\"");
+        let _ = writeln!(out, "\nAll good. Try a safe dry run: rustfall run --text \"open the Downloads folder\"");
     } else {
         let _ = writeln!(out, "\nTo fix ({}):", fixes.len());
         for (i, fix) in fixes.iter().enumerate() {
@@ -606,7 +606,7 @@ mod tests {
     #[test]
     fn doctor_names_the_selected_model_and_its_key() {
         let fake_key = format!("sk-or-v1-{}", "x".repeat(24));
-        let mut c = cfg(&[("FREEFALL_KEYCHAIN_SERVICE", "ai.freefall.test")]);
+        let mut c = cfg(&[("RUSTFALL_KEYCHAIN_SERVICE", "io.github.lewis-spruce.rustfall.test")]);
         c.provider = "openrouter:x/y".into();
         let r = fake(Some("OpenRouter"), true);
         let app = app_selection(&c, &|a: &[&str]| r.call(a));
@@ -615,7 +615,7 @@ mod tests {
         assert_eq!(&kc[..2], &["/usr/bin/security", "find-generic-password"]);
         assert!(!kc.contains(&"-w".to_string()) && !kc.contains(&"-g".to_string()));
         let si = kc.iter().position(|s| s == "-s").unwrap();
-        assert_eq!(kc[si + 1], "ai.freefall.test");
+        assert_eq!(kc[si + 1], "io.github.lewis-spruce.rustfall.test");
         let lines = selected_key_report(&c, app.0.as_deref(), app.1);
         assert_eq!(lines[0], "Selected model: openrouter:x/y. Its key OPENROUTER_API_KEY is NOT set in this terminal.");
         assert!(lines[1].contains("saved in the Keychain") && lines[1].contains("only to the brain the app starts"));
@@ -635,7 +635,7 @@ mod tests {
         let app3 = app_selection(&c3, &|a: &[&str]| r3.call(a));
         assert_eq!(
             selected_key_report(&c3, app3.0.as_deref(), app3.1),
-            vec!["Selected model: fake:demo (needs no key)", "Freefall.app uses Demo, which needs no key."]
+            vec!["Selected model: fake:demo (needs no key)", "rustfall.app uses Demo, which needs no key."]
         );
         let r4 = fake(None, true);
         assert_eq!(app_selection(&c3, &|a: &[&str]| r4.call(a)), (None, None));

@@ -2,7 +2,7 @@
 //! walks the target application's accessible tree over D-Bus (only the
 //! application whose pid is the bound target) and hands the fields here.
 
-use freefall_client_core::privacy::{AxNode, TargetBinding};
+use rustfall_client_core::privacy::{AxNode, TargetBinding};
 
 /// AT-SPI role name (Accessible.GetRoleName) to a normalized role. The second
 /// value is true for protected text, which is never listed.
@@ -67,7 +67,7 @@ pub fn to_ax(a: &Accessible, app: TargetBinding) -> AxNode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use freefall_client_core::privacy::element_table;
+    use rustfall_client_core::privacy::element_table;
 
     #[test]
     fn protected_text_is_never_listed() {

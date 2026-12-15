@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:freefall:protocol:v1",
-  "title": "Freefall client-brain protocol v1",
+  "$id": "urn:rustfall:protocol:v1",
+  "title": "rustfall client-brain protocol v1",
   "description": "One WebSocket per session. Text frames carry one JSON envelope each and validate against this schema. Binary frames carry media (see x-media). Every client (macOS, Windows, Linux) and the brain are checked against this file by tests.",
   "x-version": 1,
   "x-endpoint": {
@@ -90,7 +90,7 @@
     "DisplayId": {"type": "integer", "minimum": 0, "maximum": 4294967295},
 
     "SessionCreate": {
-      "x-events": ["session.create"], "x-direction": "client-to-brain", "x-swift": "SessionCreate",
+      "x-events": ["session.create"], "x-direction": "client-to-brain",
       "description": "First event of every session. capture \"screen\" (the default) sends the full display; \"app\" (Private mode) only target_app's windows. Without capture, a client that names target_app is treated as \"app\" (older clients). confirmations false: the brain never asks for confirmation (deny rules still apply). Guide explains and points, never acts.",
       "type": "object",
       "required": ["mode", "modes"],
@@ -107,10 +107,10 @@
         "capture": {"enum": ["screen", "app"]},
         "confirmations": {"type": "boolean"}
       },
-      "examples": [{"client": "Freefall.app/0.2", "displays": [{"id": 1, "width_pt": 1512, "height_pt": 982, "scale": 2, "origin": [0, 0]}], "modes": ["dry-run"], "mode": "dry-run", "input_backend": "dry-run", "capabilities": ["ax.query", "ax.elements", "live", "voice.out"]}]
+      "examples": [{"client": "rustfall.app/0.2", "displays": [{"id": 1, "width_pt": 1512, "height_pt": 982, "scale": 2, "origin": [0, 0]}], "modes": ["dry-run"], "mode": "dry-run", "input_backend": "dry-run", "capabilities": ["ax.query", "ax.elements", "live", "voice.out"]}]
     },
     "Display": {
-      "x-swift": "DisplayInfo", "x-direction": "client-to-brain",
+      "x-direction": "client-to-brain",
       "type": "object",
       "required": ["id", "width_pt", "height_pt", "scale", "origin"],
       "additionalProperties": false,
@@ -130,13 +130,13 @@
       "examples": [{"text": "show me a dry run"}]
     },
     "CommandResults": {
-      "x-events": ["computer.command.results"], "x-direction": "client-to-brain", "x-swift": "CommandResults",
+      "x-events": ["computer.command.results"], "x-direction": "client-to-brain",
       "type": "object", "required": ["results"], "additionalProperties": false,
       "properties": {"results": {"type": "array", "items": {"$ref": "#/$defs/CommandResult"}}},
       "examples": [{"results": [{"cmd_id": "0001", "ok": true, "at": 1.25, "observed": {"via": "dry-run", "planned": ["mouse_move 640 360"]}}]}]
     },
     "CommandResult": {
-      "x-swift": "CommandResult", "x-direction": "client-to-brain",
+      "x-direction": "client-to-brain",
       "type": "object", "required": ["cmd_id", "ok", "at"], "additionalProperties": false,
       "properties": {
         "cmd_id": {"type": "string"},
@@ -148,7 +148,7 @@
       "examples": [{"cmd_id": "0002", "ok": false, "at": 2.5, "error": "stale_target"}]
     },
     "InputNack": {
-      "x-events": ["computer.input.nack"], "x-direction": "client-to-brain", "x-swift": "InputNack",
+      "x-events": ["computer.input.nack"], "x-direction": "client-to-brain",
       "type": "object", "required": ["scope", "cmd_ids", "released"], "additionalProperties": false,
       "properties": {
         "scope": {"enum": ["user-input", "escape", "permission"]},
@@ -164,13 +164,13 @@
       "examples": [{"task_id": 1}]
     },
     "ConfirmReply": {
-      "x-events": ["confirm.reply"], "x-direction": "client-to-brain", "x-swift": "ConfirmReply",
+      "x-events": ["confirm.reply"], "x-direction": "client-to-brain",
       "type": "object", "required": ["confirm_id", "approved"], "additionalProperties": false,
       "properties": {"confirm_id": {"type": "string"}, "approved": {"type": "boolean"}},
       "examples": [{"confirm_id": "0004", "approved": false}]
     },
     "ClientState": {
-      "x-events": ["client.state"], "x-direction": "client-to-brain", "x-swift": "ClientState",
+      "x-events": ["client.state"], "x-direction": "client-to-brain",
       "description": "Sent on change. With a target app, frontmost_app is the target's name or null: another app's name is never sent.",
       "type": "object", "required": ["held", "pointer"], "additionalProperties": false,
       "properties": {
@@ -185,7 +185,7 @@
       "examples": [{"held": [], "frontmost_app": null, "pointer": {"x": 600, "y": 400}}]
     },
     "FrameMeta": {
-      "x-events": ["media.frame.meta"], "x-direction": "client-to-brain", "x-swift": "FrameMeta",
+      "x-events": ["media.frame.meta"], "x-direction": "client-to-brain",
       "type": "object", "required": ["seq"], "additionalProperties": false,
       "properties": {
         "seq": {"type": "integer", "minimum": 0, "maximum": 4294967295},
@@ -200,13 +200,13 @@
       "examples": [{"seq": 17, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": []}]
     },
     "LiveStart": {
-      "x-events": ["live.start"], "x-direction": "client-to-brain", "x-swift": "LiveStart",
+      "x-events": ["live.start"], "x-direction": "client-to-brain",
       "type": "object", "additionalProperties": false,
       "properties": {"provider": {"type": ["string", "null"]}},
       "examples": [{}]
     },
     "AXElement": {
-      "x-swift": "AXElementInfo", "x-direction": "client-to-brain",
+      "x-direction": "client-to-brain",
       "description": "One element of the target app. Secure (password) fields and everything under them are never listed.",
       "type": "object", "required": ["role", "x", "y", "w", "h"], "additionalProperties": false,
       "properties": {
@@ -223,7 +223,7 @@
       "examples": [{"n": 2, "role": "field", "placeholder": "Search", "enabled": false, "x": 10, "y": 20, "w": 200, "h": 24}]
     },
     "AXResult": {
-      "x-events": ["ax.result"], "x-direction": "client-to-brain", "x-swift": "AXResult",
+      "x-events": ["ax.result"], "x-direction": "client-to-brain",
       "type": "object", "required": ["query_id", "elements"], "additionalProperties": false,
       "properties": {
         "query_id": {"type": "string"},
@@ -235,7 +235,7 @@
       "examples": [{"query_id": "ax_1", "app": "FixtureApp", "elements": [{"role": "button", "title": "Search", "x": 700, "y": 130, "w": 68, "h": 28}], "frame": [1280, 800]}]
     },
     "AXElements": {
-      "x-events": ["ax.elements"], "x-direction": "client-to-brain", "x-swift": "AXElements",
+      "x-events": ["ax.elements"], "x-direction": "client-to-brain",
       "description": "Only from a client bound to one target app (pid plus start time).",
       "type": "object", "required": ["table", "frame_seq", "frame"], "additionalProperties": false,
       "properties": {
@@ -250,7 +250,7 @@
     },
 
     "SessionCreated": {
-      "x-events": ["session.created"], "x-direction": "brain-to-client", "x-swift": "SessionCreated",
+      "x-events": ["session.created"], "x-direction": "brain-to-client",
       "type": "object", "required": ["session", "brain"], "additionalProperties": false,
       "properties": {
         "session": {"type": "string"},
@@ -258,10 +258,10 @@
         "provider": {"type": ["string", "null"]},
         "decider": {"type": ["string", "null"]}
       },
-      "examples": [{"session": "s_1", "brain": "freefall/0.2", "provider": "fake:demo", "decider": "local"}]
+      "examples": [{"session": "s_1", "brain": "rustfall/0.2", "provider": "fake:demo", "decider": "local"}]
     },
     "LabelUpdated": {
-      "x-events": ["computer.label.updated"], "x-direction": "brain-to-client", "x-swift": "LabelUpdated",
+      "x-events": ["computer.label.updated"], "x-direction": "brain-to-client",
       "type": "object", "required": ["label"], "additionalProperties": false,
       "properties": {
         "label": {"type": "string", "examples": ["Listening", "Thinking", "Working", "Paused", "Waiting for you", "Idle"]},
@@ -270,7 +270,7 @@
       "examples": [{"label": "Listening"}]
     },
     "Commands": {
-      "x-events": ["computer.commands"], "x-direction": "brain-to-client", "x-swift": "CommandsEvent",
+      "x-events": ["computer.commands"], "x-direction": "brain-to-client",
       "type": "object", "required": ["cmds"], "additionalProperties": false,
       "properties": {
         "cmds": {"type": "array", "items": {"$ref": "#/$defs/WireCommand"}},
@@ -280,7 +280,7 @@
       "examples": [{"cmds": [{"cmd_id": "0001", "line": "click 640 360", "seq": 17, "frame_seq": 17, "mode": "dry-run", "target": {"x": 640, "y": 360, "display": 1}}]}]
     },
     "WireCommand": {
-      "x-swift": "WireCommand", "x-direction": "brain-to-client",
+      "x-direction": "brain-to-client",
       "type": "object", "required": ["cmd_id", "line"], "additionalProperties": false,
       "properties": {
         "cmd_id": {"type": "string"},
@@ -296,7 +296,7 @@
       "examples": [{"cmd_id": "0003", "line": "press #2", "seq": 18, "frame_seq": 18, "mode": "background", "element": {"table": "t1", "n": 2}}]
     },
     "SafetyEvent": {
-      "x-events": ["computer.safety.started", "computer.safety.finished"], "x-direction": "brain-to-client", "x-swift": "SafetyEvent",
+      "x-events": ["computer.safety.started", "computer.safety.finished"], "x-direction": "brain-to-client",
       "type": "object", "required": ["cmd_id"], "additionalProperties": false,
       "properties": {
         "cmd_id": {"type": "string"},
@@ -307,7 +307,7 @@
       "examples": [{"cmd_id": "0001", "risk": 0.1, "outcome": "allow", "reason": "low risk"}]
     },
     "ConfirmRequest": {
-      "x-events": ["confirm.request"], "x-direction": "brain-to-client", "x-swift": "ConfirmRequest",
+      "x-events": ["confirm.request"], "x-direction": "brain-to-client",
       "description": "A client without UI answers from its policy; the default is deny. A timeout is a denial.",
       "type": "object", "required": ["confirm_id", "summary", "countdown_s"], "additionalProperties": false,
       "properties": {
@@ -319,7 +319,7 @@
       "examples": [{"confirm_id": "0004", "cmd_id": "0004", "summary": "press return (send)", "countdown_s": 60}]
     },
     "InkDraw": {
-      "x-events": ["ink.draw"], "x-direction": "brain-to-client", "x-swift": "InkDraw",
+      "x-events": ["ink.draw"], "x-direction": "brain-to-client",
       "type": "object", "required": ["shape", "params"], "additionalProperties": false,
       "properties": {
         "shape": {"enum": ["circle", "rect", "arrow", "line", "text", "clear"]},
@@ -330,13 +330,13 @@
       "examples": [{"shape": "rect", "params": {"x": 10, "y": 10, "w": 40, "h": 20}, "color": "#4285ff", "ttl_ms": 1200}]
     },
     "Say": {
-      "x-events": ["say"], "x-direction": "brain-to-client", "x-swift": "SayEvent",
+      "x-events": ["say"], "x-direction": "brain-to-client",
       "type": "object", "required": ["text"], "additionalProperties": false,
       "properties": {"text": {"type": "string"}},
       "examples": [{"text": "This is a dry run."}]
     },
     "TaskUpdated": {
-      "x-events": ["task.updated"], "x-direction": "brain-to-client", "x-swift": "TaskUpdated",
+      "x-events": ["task.updated"], "x-direction": "brain-to-client",
       "type": "object", "required": ["task_id", "state", "title"], "additionalProperties": false,
       "properties": {
         "task_id": {"type": ["integer", "string"]},
@@ -347,7 +347,7 @@
       "examples": [{"task_id": 1, "state": "active", "title": "show me a dry run", "notes": []}]
     },
     "ClockReport": {
-      "x-events": ["clock.report"], "x-direction": "brain-to-client", "x-swift": "ClockReport",
+      "x-events": ["clock.report"], "x-direction": "brain-to-client",
       "description": "The six clocks of one command, in ms. null when a clock was not measured.",
       "type": "object", "required": ["cmd_id"], "additionalProperties": false,
       "properties": {
@@ -359,13 +359,13 @@
       "examples": [{"cmd_id": "0001", "obs": 12.5, "net": 1.0, "inf": 300.0, "line": 20.0, "disp": 3.0, "app": null, "fb": null}]
     },
     "Error": {
-      "x-events": ["error"], "x-direction": "brain-to-client", "x-swift": "ErrorEvent",
+      "x-events": ["error"], "x-direction": "brain-to-client",
       "type": "object", "required": ["code", "message"], "additionalProperties": false,
       "properties": {"code": {"type": "string"}, "message": {"type": "string"}},
       "examples": [{"code": "dry_run_only", "message": "a scripted model plans in dry-run only"}]
     },
     "LiveState": {
-      "x-events": ["live.state"], "x-direction": "brain-to-client", "x-swift": "LiveState",
+      "x-events": ["live.state"], "x-direction": "brain-to-client",
       "type": "object", "required": ["on"], "additionalProperties": false,
       "properties": {
         "on": {"type": "boolean"},
@@ -377,19 +377,19 @@
       "examples": [{"on": true, "provider": "fake-live", "fps": 1, "audio_rate": 24000}]
     },
     "LiveTranscript": {
-      "x-events": ["live.transcript"], "x-direction": "brain-to-client", "x-swift": "LiveTranscript",
+      "x-events": ["live.transcript"], "x-direction": "brain-to-client",
       "type": "object", "required": ["role", "text"], "additionalProperties": false,
       "properties": {"role": {"enum": ["user", "agent"]}, "text": {"type": "string"}, "final": {"type": "boolean"}},
       "examples": [{"role": "agent", "text": "Opening the search field", "final": false}]
     },
     "LiveActivity": {
-      "x-events": ["live.activity"], "x-direction": "brain-to-client", "x-swift": "LiveActivity",
+      "x-events": ["live.activity"], "x-direction": "brain-to-client",
       "type": "object", "required": ["who", "active"], "additionalProperties": false,
       "properties": {"who": {"enum": ["user", "agent"]}, "active": {"type": "boolean"}, "interrupted": {"type": "boolean"}},
       "examples": [{"who": "agent", "active": false, "interrupted": true}]
     },
     "AXQuery": {
-      "x-events": ["ax.query"], "x-direction": "brain-to-client", "x-swift": "AXQuery",
+      "x-events": ["ax.query"], "x-direction": "brain-to-client",
       "description": "Only sent to clients whose session.create capabilities include ax.query. The answer holds only the bound target app's elements, or the frontmost app's in a session without a target.",
       "type": "object", "required": ["query_id"], "additionalProperties": false,
       "properties": {"query_id": {"type": "string"}, "app": {"type": ["string", "null"]}},

@@ -1,12 +1,12 @@
-# Freefall: one-word entry points. Everything builds inside this folder (target/).
+# rustfall: one-word entry points. Everything builds inside this folder (target/).
 CARGO   ?= cargo
-FREEFALL := $(CARGO) run --release --locked -p freefall-brain --
+RUSTFALL := $(CARGO) run --release --locked -p rustfall-brain --
 BUNDLE  := clients/macos-app/scripts/bundle.sh
 
 .PHONY: help app brain doctor demo test lint fmt clean
 
 help:
-	@echo "make app      build the brain and the Freefall menu-bar app"
+	@echo "make app      build the brain and the rustfall menu-bar app"
 	@echo "make brain    run the brain on ws://127.0.0.1:8765 (the app starts one by itself)"
 	@echo "make doctor   check permissions, keys and models, with fixes in plain words"
 	@echo "make demo     safe dry run in the terminal with the scripted demo model (no key)"
@@ -16,17 +16,17 @@ help:
 	@echo "make clean    remove build output"
 
 app:
-	$(CARGO) build --release --locked -p freefall-brain -p freefall-app
+	$(CARGO) build --release --locked -p rustfall-brain -p rustfall-app
 	@if [ -x $(BUNDLE) ]; then $(BUNDLE); else echo "note: $(BUNDLE) not found; binaries are built but not bundled"; fi
 
 brain:
-	$(FREEFALL) serve
+	$(RUSTFALL) serve
 
 doctor:
-	$(FREEFALL) doctor
+	$(RUSTFALL) doctor
 
 demo:
-	$(FREEFALL) run --provider fake:demo --decider local --text "show me a dry run"
+	$(RUSTFALL) run --provider fake:demo --decider local --text "show me a dry run"
 
 test:
 	$(CARGO) test --workspace --locked

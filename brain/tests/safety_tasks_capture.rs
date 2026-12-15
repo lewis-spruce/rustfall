@@ -6,16 +6,16 @@ mod common_safety;
 use std::sync::Arc;
 
 use common_safety::{cmd, mode, tmp_dir};
-use freefall_brain::capture::gate::{ChangeGate, downscale, encode_jpeg, fit_size};
-use freefall_brain::capture::ring::{FrameRing, FrameSource};
-use freefall_brain::clock::SessionClock;
-use freefall_brain::decide::fake::FakeDecider;
-use freefall_brain::pyfmt::J;
-use freefall_brain::safety::gate::{ConfirmFn, SafetyGate, Verdict};
-use freefall_brain::safety::killswitch::KillSwitch;
-use freefall_brain::tasks::TaskStore;
-use freefall_brain::telemetry::{Telemetry, read_run};
-use freefall_brain::types::Frame;
+use rustfall_brain::capture::gate::{ChangeGate, downscale, encode_jpeg, fit_size};
+use rustfall_brain::capture::ring::{FrameRing, FrameSource};
+use rustfall_brain::clock::SessionClock;
+use rustfall_brain::decide::fake::FakeDecider;
+use rustfall_brain::pyfmt::J;
+use rustfall_brain::safety::gate::{ConfirmFn, SafetyGate, Verdict};
+use rustfall_brain::safety::killswitch::KillSwitch;
+use rustfall_brain::tasks::TaskStore;
+use rustfall_brain::telemetry::{Telemetry, read_run};
+use rustfall_brain::types::Frame;
 use image::{Rgb, RgbImage};
 use serde_json::json;
 
@@ -247,7 +247,7 @@ async fn ring_wait_for_change() {
 #[test]
 fn task_store_creates_a_private_data_dir() {
     let home = tmp_dir("home");
-    let s = TaskStore::open(home.join(".freefall").join("tasks.sqlite"), "").unwrap();
+    let s = TaskStore::open(home.join(".rustfall").join("tasks.sqlite"), "").unwrap();
     drop(s);
-    assert_eq!(mode(&home.join(".freefall")), 0o700);
+    assert_eq!(mode(&home.join(".rustfall")), 0o700);
 }

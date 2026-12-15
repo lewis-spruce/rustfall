@@ -93,7 +93,7 @@ impl InputTap {
         let (tx, rx) = channel();
         let (ready_tx, ready_rx) = channel::<Result<SendLoop, String>>();
         let thread = std::thread::Builder::new()
-            .name("freefall-input-tap".into())
+            .name("rustfall-input-tap".into())
             .spawn(move || {
                 let ctx = Box::into_raw(Box::new(Ctx {
                     tx,

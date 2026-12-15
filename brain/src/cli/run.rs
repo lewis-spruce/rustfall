@@ -1,4 +1,4 @@
-//! `freefall run`: the agent loop on this computer. Dry-run by default.
+//! `rustfall run`: the agent loop on this computer. Dry-run by default.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -84,7 +84,7 @@ async fn run_async(args: &RunArgs, cfg: Config) -> i32 {
         }
     };
     let mode = if live { "LIVE" } else { "dry-run (nothing is injected)" };
-    out(&format!("freefall {} | mode={mode} | session {}", crate::VERSION, tele.session_id));
+    out(&format!("rustfall {} | mode={mode} | session {}", crate::VERSION, tele.session_id));
 
     let provider = match crate::providers::get_provider(&cfg.provider, &cfg) {
         Ok(p) => p,

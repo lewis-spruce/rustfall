@@ -17,10 +17,10 @@ use objc2_core_foundation::{
     CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CGPoint, CGSize,
 };
 
-use freefall_client_core::backend::{Accessibility, AxAction, ElementHandle};
-use freefall_client_core::privacy::{ProcessProbe, TargetBinding};
-use freefall_client_core::protocol::{AxElement, Mode};
-use freefall_client_core::safety::Cancel;
+use rustfall_client_core::backend::{Accessibility, AxAction, ElementHandle};
+use rustfall_client_core::privacy::{ProcessProbe, TargetBinding};
+use rustfall_client_core::protocol::{AxElement, Mode};
+use rustfall_client_core::safety::Cancel;
 
 use crate::ax_map::{self, AxRaw, ElementSnapshot, PRESS_ROLES};
 use crate::events::{HeldState, Kind, OsEvent, chunks};
@@ -482,7 +482,7 @@ impl MacAccessibility {
 /// text elements), and the handles are in the raw tree's depth-first order.
 fn attach(
     raw: &AxRaw,
-    node: &mut freefall_client_core::privacy::AxNode,
+    node: &mut rustfall_client_core::privacy::AxNode,
     handles: &[AxNode],
     next: &mut usize,
 ) {
@@ -505,7 +505,7 @@ impl Accessibility for MacAccessibility {
         target: TargetBinding,
         region: [f64; 4],
         frame: [u32; 2],
-    ) -> Result<Vec<freefall_client_core::privacy::AxNode>, String> {
+    ) -> Result<Vec<rustfall_client_core::privacy::AxNode>, String> {
         self.check_alive(target)?;
         let pid = target.pid as i32;
         let app = AxNode::application(pid);
@@ -712,7 +712,7 @@ mod tests {
         let mut ax =
             MacAccessibility::with_poster(Mode::DryRun, Box::new(RecordingPoster::default()));
         let tree = ax.tree(bound, d.rect(), [w, h]).unwrap();
-        let (rows, _) = freefall_client_core::privacy::element_rows(&tree, bound, [w, h]);
+        let (rows, _) = rustfall_client_core::privacy::element_rows(&tree, bound, [w, h]);
         let missing: Vec<_> = rows
             .iter()
             .filter(|(_, h)| h.as_ref().and_then(|h| h.get::<MacElement>()).is_none())

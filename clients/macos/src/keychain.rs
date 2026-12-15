@@ -1,10 +1,10 @@
 //! API keys in the login Keychain, and the credential form's draft. Ported
 //! from `KeychainDraft.swift` and `KeychainWrite.swift`.
 //!
-//! Keys are generic passwords (service `ai.freefall.app`, account = the env
+//! Keys are generic passwords (service `io.github.lewis-spruce.rustfall`, account = the env
 //! var name). They are never read back into the UI, only "Saved in
 //! Keychain", never written to files, and read only to hand them to the
-//! brain process the app starts. `FREEFALL_KEYCHAIN_SERVICE` points tests at
+//! brain process the app starts. `RUSTFALL_KEYCHAIN_SERVICE` points tests at
 //! a throwaway service.
 
 use std::collections::HashMap;
@@ -76,11 +76,11 @@ pub fn keys_for(
         .collect()
 }
 
-pub const DEFAULT_SERVICE: &str = "ai.freefall.app";
+pub const DEFAULT_SERVICE: &str = "io.github.lewis-spruce.rustfall";
 
-/// The Keychain service: `FREEFALL_KEYCHAIN_SERVICE` or the app's.
+/// The Keychain service: `RUSTFALL_KEYCHAIN_SERVICE` or the app's.
 pub fn default_service() -> String {
-    std::env::var("FREEFALL_KEYCHAIN_SERVICE")
+    std::env::var("RUSTFALL_KEYCHAIN_SERVICE")
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| DEFAULT_SERVICE.into())
@@ -195,19 +195,19 @@ mod tests {
     }
 
     /// Real login Keychain round trip on a throwaway service, deleted in the
-    /// same test. Opt in with FREEFALL_KEYCHAIN_TESTS=1.
+    /// same test. Opt in with RUSTFALL_KEYCHAIN_TESTS=1.
     #[cfg(target_os = "macos")]
     #[test]
     fn round_trip_on_a_test_service() {
-        if std::env::var("FREEFALL_KEYCHAIN_TESTS").as_deref() != Ok("1") {
-            eprintln!("skipped: set FREEFALL_KEYCHAIN_TESTS=1 to write to the login Keychain");
+        if std::env::var("RUSTFALL_KEYCHAIN_TESTS").as_deref() != Ok("1") {
+            eprintln!("skipped: set RUSTFALL_KEYCHAIN_TESTS=1 to write to the login Keychain");
             return;
         }
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let store = KeychainStore::new(&format!("ai.freefall.test.{}.{nanos}", std::process::id()));
+        let store = KeychainStore::new(&format!("io.github.lewis-spruce.rustfall.test.{}.{nanos}", std::process::id()));
         let account = "OPENROUTER_API_KEY";
         assert!(!store.has(account));
         assert!(store.save("sk-or-v1-synthetic-roundtrip", account));

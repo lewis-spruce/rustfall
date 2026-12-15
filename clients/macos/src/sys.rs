@@ -15,7 +15,7 @@ use objc2_core_graphics::{
     kCGWindowOwnerPID,
 };
 
-use freefall_client_core::protocol::DisplayInfo;
+use rustfall_client_core::protocol::DisplayInfo;
 
 use crate::geometry::{DisplayGeometry, WindowRow};
 
@@ -277,7 +277,7 @@ mod tests {
     fn displays_and_windows_read() {
         let ds = displays();
         let _ = window_rows(true);
-        assert!(find_app(&format!("freefall-no-such-app-{}", std::process::id())).is_none());
+        assert!(find_app(&format!("rustfall-no-such-app-{}", std::process::id())).is_none());
         if objc2_core_graphics::CGDisplayIsAsleep(CGMainDisplayID()) {
             eprintln!("skipped: the main display is asleep");
             return;

@@ -9,11 +9,11 @@
 //! the wheel range check.
 //!
 //! SendInput posts system input: it moves the user's pointer and goes to the
-//! foreground window. Freefall uses it only in drive mode. Background mode
+//! foreground window. rustfall uses it only in drive mode. Background mode
 //! acts through UI Automation patterns on the bound target instead.
 
-use freefall_client_core::lines::Button;
-use freefall_client_core::plan::{PlannedEvent, scroll_lines};
+use rustfall_client_core::lines::Button;
+use rustfall_client_core::plan::{PlannedEvent, scroll_lines};
 
 pub const KEYEVENTF_EXTENDEDKEY: u32 = 0x0001;
 pub const KEYEVENTF_KEYUP: u32 = 0x0002;

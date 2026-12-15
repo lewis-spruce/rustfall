@@ -1,10 +1,10 @@
-//! Freefall client for macOS: ScreenCaptureKit capture, the Accessibility
+//! rustfall client for macOS: ScreenCaptureKit capture, the Accessibility
 //! API, CGEvent input, a listen-only tap for Esc-to-stop and takeover, the
 //! microphone, on-device speech, the login Keychain and the local brain
-//! process, all on the shared `freefall-client-core` session.
+//! process, all on the shared `rustfall-client-core` session.
 //!
 //! The menu-bar app drives [`session::start`] with [`real_backends`]; the
-//! headless `freefall-macos` binary does the same from the command line, and
+//! headless `rustfall-macos` binary does the same from the command line, and
 //! with [`fake_backends`] for `--fake`.
 
 pub mod audio;
@@ -39,14 +39,14 @@ pub mod sys;
 #[cfg(target_os = "macos")]
 pub mod tap;
 
-use freefall_client_core::backend::Backends;
-use freefall_client_core::fakes;
-use freefall_client_core::privacy::{CaptureScope, TargetBinding};
+use rustfall_client_core::backend::Backends;
+use rustfall_client_core::fakes;
+use rustfall_client_core::privacy::{CaptureScope, TargetBinding};
 #[cfg(target_os = "macos")]
-use freefall_client_core::protocol::Mode;
+use rustfall_client_core::protocol::Mode;
 
 /// `client` in session.create.
-pub const CLIENT_NAME: &str = "freefall-macos/0.1";
+pub const CLIENT_NAME: &str = "rustfall-macos/0.1";
 
 /// The app instance a Private-mode session is bound to.
 #[derive(Debug, Clone, PartialEq, Eq)]

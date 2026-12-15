@@ -6,18 +6,18 @@ use std::rc::Rc;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use freefall_client_core::backend::{Change, OpenHow};
-use freefall_client_core::fakes::{self, Block, FakeHandles};
-use freefall_client_core::lines::Button;
-use freefall_client_core::media::{self, MediaKind};
-use freefall_client_core::plan::PlannedEvent;
-use freefall_client_core::privacy::{AxNode, CaptureScope, TargetBinding};
-use freefall_client_core::protocol::*;
-use freefall_client_core::safety::GUIDE_REFUSAL;
-use freefall_client_core::safety::{Decision, UserEvent, UserEventKind};
-use freefall_client_core::transport::{Incoming, MemTransport, Transport, mem_pair};
-use freefall_client_core::ui::{GuideKind, Ui, UiEvent};
-use freefall_client_core::{Client, ClientConfig};
+use rustfall_client_core::backend::{Change, OpenHow};
+use rustfall_client_core::fakes::{self, Block, FakeHandles};
+use rustfall_client_core::lines::Button;
+use rustfall_client_core::media::{self, MediaKind};
+use rustfall_client_core::plan::PlannedEvent;
+use rustfall_client_core::privacy::{AxNode, CaptureScope, TargetBinding};
+use rustfall_client_core::protocol::*;
+use rustfall_client_core::safety::GUIDE_REFUSAL;
+use rustfall_client_core::safety::{Decision, UserEvent, UserEventKind};
+use rustfall_client_core::transport::{Incoming, MemTransport, Transport, mem_pair};
+use rustfall_client_core::ui::{GuideKind, Ui, UiEvent};
+use rustfall_client_core::{Client, ClientConfig};
 use serde_json::{Value, json};
 
 const APP: TargetBinding = TargetBinding {
@@ -72,7 +72,7 @@ fn session_with(
 ) -> (Client<MemTransport>, Brain, FakeHandles, Value) {
     let (client_end, brain_end) = mem_pair();
     let (backends, handles) = fakes::backends(private.then_some(APP));
-    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    let mut cfg = ClientConfig::new("rustfall-test/0.1");
     cfg.mode = mode;
     if private {
         cfg.scope = CaptureScope::Private {
@@ -85,7 +85,7 @@ fn session_with(
     let mut brain = Brain(brain_end);
     brain.say(
         "session.created",
-        json!({"session": "s_1", "brain": "freefall/0.2"}),
+        json!({"session": "s_1", "brain": "rustfall/0.2"}),
     );
     let mut c = Client::new(cfg, client_end, backends);
     if let Some(ui) = ui {

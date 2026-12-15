@@ -98,7 +98,7 @@ impl Capturer {
         let period = Duration::from_secs_f64(1.0 / self.fps.max(0.1));
         self.thread = Some(
             std::thread::Builder::new()
-                .name("freefall-capture".into())
+                .name("rustfall-capture".into())
                 .spawn(move || {
                     while !stop.load(Ordering::SeqCst) {
                         let start = Instant::now();

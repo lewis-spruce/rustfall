@@ -4,10 +4,10 @@
 //! the user opts into a remote brain. Browsers are refused: any request with
 //! an `Origin` header gets 403 at the handshake.
 //!
-//! POSIX uses a unix socket in ~/.freefall (0700) for MCP control. Windows
+//! POSIX uses a unix socket in ~/.rustfall (0700) for MCP control. Windows
 //! has no unix socket here, so there the control channel is a loopback TCP
 //! port; its port and a random per-run token go to
-//! ~/.freefall/control-<port>.json, protected by the user profile's ACLs,
+//! ~/.rustfall/control-<port>.json, protected by the user profile's ACLs,
 //! and every request must carry that token.
 
 pub mod dispatch;
@@ -37,15 +37,15 @@ const MAX_MESSAGE: usize = 8 << 20;
 const MAX_CONTROL_LINE: usize = 256 << 10;
 pub(crate) const ACCEPT_BACKOFF: Duration = Duration::from_millis(50);
 
-/// The control endpoint for `port` in `home`/.freefall, which must stay
+/// The control endpoint for `port` in `home`/.rustfall, which must stay
 /// private: a folder others could only read is tightened to 0700, one others
 /// could write to is refused.
 pub fn socket_path(home: &Path, port: u16) -> Result<PathBuf> {
-    let dir = home.join(".freefall");
+    let dir = home.join(".rustfall");
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-        let denied = || Error::new("PermissionError", "~/.freefall must be private (0700)");
+        let denied = || Error::new("PermissionError", "~/.rustfall must be private (0700)");
         if !dir.exists() {
             std::fs::DirBuilder::new()
                 .mode(0o700)

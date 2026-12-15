@@ -2,22 +2,22 @@
 
 use std::sync::{Arc, Mutex};
 
-use freefall_brain::act::executor::{DryRunBackend, Executor};
-use freefall_brain::brain::{Brain, BrainConfig, RunResult, system_prompt};
-use freefall_brain::capture::ring::FrameRing;
-use freefall_brain::clock::SessionClock;
-use freefall_brain::commands::{
+use rustfall_brain::act::executor::{DryRunBackend, Executor};
+use rustfall_brain::brain::{Brain, BrainConfig, RunResult, system_prompt};
+use rustfall_brain::capture::ring::FrameRing;
+use rustfall_brain::clock::SessionClock;
+use rustfall_brain::commands::{
     Args, Command, LineOpts, LineParser, NORM1000, PIXELS, Parsed, coordinate_space, parse_all, parse_line,
 };
-use freefall_brain::config::Config;
-use freefall_brain::decide::fake::FakeDecider;
-use freefall_brain::env::MapEnv;
-use freefall_brain::providers::base::Provider;
-use freefall_brain::providers::fake::FakeProvider;
-use freefall_brain::providers::get_provider;
-use freefall_brain::safety::gate::SafetyGate;
-use freefall_brain::safety::killswitch::KillSwitch;
-use freefall_brain::types::Frame;
+use rustfall_brain::config::Config;
+use rustfall_brain::decide::fake::FakeDecider;
+use rustfall_brain::env::MapEnv;
+use rustfall_brain::providers::base::Provider;
+use rustfall_brain::providers::fake::FakeProvider;
+use rustfall_brain::providers::get_provider;
+use rustfall_brain::safety::gate::SafetyGate;
+use rustfall_brain::safety::killswitch::KillSwitch;
+use rustfall_brain::types::Frame;
 
 fn one_in(text: &str, w: i64, h: i64, space: &str) -> Command {
     let mut out = parse_all(text, Some(w), Some(h), space, None).unwrap();

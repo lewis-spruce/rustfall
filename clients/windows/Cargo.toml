@@ -1,6 +1,6 @@
 [package]
-name = "freefall-windows"
-description = "Freefall client for Windows"
+name = "rustfall-windows"
+description = "rustfall client for Windows"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,11 +8,11 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "freefall-windows"
+name = "rustfall-windows"
 path = "src/main.rs"
 
 [dependencies]
-freefall-client-core.workspace = true
+rustfall-client-core.workspace = true
 
 # The Windows backends add Microsoft's `windows` crate here, pinned exactly,
 # under [target.'cfg(windows)'.dependencies], with only the features used

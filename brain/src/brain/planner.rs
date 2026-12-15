@@ -677,7 +677,7 @@ impl Brain {
             let mut s = self.st();
             s.confirmed.push(format!("{} (error: no pointer lane)", cmd.raw));
             s.feedback.push(
-                "point is unavailable here: it needs FREEFALL_POINTER and a client with a target app. Use click/move/scroll lines instead."
+                "point is unavailable here: it needs RUSTFALL_POINTER and a client with a target app. Use click/move/scroll lines instead."
                     .into(),
             );
             drop(s);

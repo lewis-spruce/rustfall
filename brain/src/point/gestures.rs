@@ -1,10 +1,10 @@
-//! Dexter step rows to Freefall command lines (pure, no I/O).
+//! Dexter step rows to rustfall command lines (pure, no I/O).
 //!
 //! A Dexter step is a few mouse rows 33 ms apart, all aimed at one cursor
 //! target: (x, y) in 0..1 of the capture, left and right button levels, and a
 //! scroll level. The model picks one gesture per step (move, hold, click,
 //! double click, right click, scroll up, scroll down); `classify` reads it
-//! back from the rows. `Lane` turns gestures into ordinary Freefall lines
+//! back from the rows. `Lane` turns gestures into ordinary rustfall lines
 //! (`move`, `click`, `double`, `click X Y right`, `scroll`, `drag`), so they go
 //! through the same safety gate, modes and client executor as any planner line.
 //!
@@ -18,7 +18,7 @@ use super::wire::{Rect, Row};
 pub const MOVE_MIN_PX: i64 = 3;
 /// a hold released closer than this is a click
 pub const DRAG_MIN_PX: i64 = 4;
-/// one wheel line in Freefall's scroll grammar
+/// one wheel line in rustfall's scroll grammar
 pub const SCROLL_PX: i64 = 40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use crate::act::events::OsEvent;
 use crate::error::{Error, Result};
 
-/// "freefall" marker in kCGEventSourceUserData
+/// "rustfall" marker in kCGEventSourceUserData
 pub const OUR_TAG: i64 = 0x05C7_D1FE;
 pub const FLAG_SHIFT: u64 = 0x0002_0000;
 pub const FLAG_OPTION: u64 = 0x0008_0000;

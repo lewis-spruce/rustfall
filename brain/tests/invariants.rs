@@ -5,16 +5,16 @@ mod common_brain;
 use std::sync::{Arc, Mutex};
 
 use common_brain::{Opts, make};
-use freefall_brain::act::events::OsEvent;
-use freefall_brain::act::executor::{Executor, InputBackend};
-use freefall_brain::act::interrupt::{ESC_KEYCODE, UserInputMonitor};
-use freefall_brain::brain::BrainConfig;
-use freefall_brain::clock::SessionClock;
-use freefall_brain::commands::{LineOpts, parse_line};
-use freefall_brain::decide::fake::FakeDecider;
-use freefall_brain::error::Result;
-use freefall_brain::safety::gate::{ConfirmFn, SafetyGate, Verdict};
-use freefall_brain::types::Frame;
+use rustfall_brain::act::events::OsEvent;
+use rustfall_brain::act::executor::{Executor, InputBackend};
+use rustfall_brain::act::interrupt::{ESC_KEYCODE, UserInputMonitor};
+use rustfall_brain::brain::BrainConfig;
+use rustfall_brain::clock::SessionClock;
+use rustfall_brain::commands::{LineOpts, parse_line};
+use rustfall_brain::decide::fake::FakeDecider;
+use rustfall_brain::error::Result;
+use rustfall_brain::safety::gate::{ConfirmFn, SafetyGate, Verdict};
+use rustfall_brain::types::Frame;
 use serde_json::json;
 
 /// Records non-sleep events, like the dry-run backend.
@@ -36,7 +36,7 @@ impl InputBackend for Recorder {
 fn dry_run_is_the_default() {
     assert!(BrainConfig::default().dry_run);
     // The CLI turns on live input only with --live.
-    let a = freefall_brain::cli::RunArgs::default();
+    let a = rustfall_brain::cli::RunArgs::default();
     assert!(!a.live);
 }
 
@@ -51,7 +51,7 @@ async fn dry_run_posts_nothing_to_the_live_backend() {
     assert!(h.executor.held().keys.is_empty());
 
     // The CLI picks the backend from --live: without it, events never reach the OS.
-    let backend = freefall_brain::act::make_input_backend(false).unwrap();
+    let backend = rustfall_brain::act::make_input_backend(false).unwrap();
     assert_eq!(backend.name(), "dry-run");
 
     // As in Python, the Executor posts to whatever backend it is given; the
@@ -67,7 +67,7 @@ async fn dry_run_posts_nothing_to_the_live_backend() {
 
 /// What `make_input_backend(false)` hands the CLI, observed.
 fn make_input_backend_for_test(log: Arc<Mutex<Vec<OsEvent>>>) -> Box<dyn InputBackend> {
-    assert_eq!(freefall_brain::act::make_input_backend(false).unwrap().name(), "dry-run");
+    assert_eq!(rustfall_brain::act::make_input_backend(false).unwrap().name(), "dry-run");
     Box::new(Recorder(log))
 }
 

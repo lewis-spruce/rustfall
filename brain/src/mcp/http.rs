@@ -1,6 +1,6 @@
 //! Stateless streamable HTTP for MCP on 127.0.0.1: one JSON-RPC message per
 //! POST to `/mcp`, answered as `application/json`. Every request needs
-//! exactly one `Authorization: Bearer <FREEFALL_MCP_TOKEN>` header.
+//! exactly one `Authorization: Bearer <RUSTFALL_MCP_TOKEN>` header.
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -22,7 +22,7 @@ pub fn check_token(token: Option<&str>) -> Result<String> {
     let printable = token.chars().all(|c| c.is_ascii() && !c.is_ascii_control());
     if token.len() < 32 || !printable || token.contains(' ') {
         return Err(Error::value(
-            "Set FREEFALL_MCP_TOKEN to a random token (32+ printable ASCII characters, no spaces)",
+            "Set RUSTFALL_MCP_TOKEN to a random token (32+ printable ASCII characters, no spaces)",
         ));
     }
     Ok(token.to_string())

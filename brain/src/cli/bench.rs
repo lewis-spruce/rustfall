@@ -1,4 +1,4 @@
-//! `freefall bench [capture|live]`: capture and provider latency, or Live
+//! `rustfall bench [capture|live]`: capture and provider latency, or Live
 //! mode vs the planner loop on FixtureApp.
 
 use std::path::PathBuf;
@@ -91,16 +91,16 @@ pub fn cmd_bench(args: &BenchArgs, io: &mut Io) -> Result<i32, ConfigError> {
 }
 
 fn bench_live_cmd(args: &BenchArgs, io: &mut Io) -> i32 {
-    let (freefall, fixture) = default_paths(
+    let (rustfall, fixture) = default_paths(
         &repo_root(),
-        args.freefall.as_deref(),
+        args.rustfall.as_deref(),
         args.fixture.as_deref(),
     );
-    for p in [&freefall, &fixture] {
+    for p in [&rustfall, &fixture] {
         if !p.exists() {
             let _ = writeln!(
                 io.out,
-                "missing {}: build with `FREEFALL_CONFIG=debug app/scripts/bundle.sh`",
+                "missing {}: build with `RUSTFALL_CONFIG=debug clients/macos-app/scripts/bundle.sh`",
                 p.display()
             );
             return 2;
@@ -108,7 +108,7 @@ fn bench_live_cmd(args: &BenchArgs, io: &mut Io) -> i32 {
     }
     let out_dir = match &args.out_dir {
         Some(d) => PathBuf::from(d),
-        None => std::env::temp_dir().join(format!("freefall-bench-{}", std::process::id())),
+        None => std::env::temp_dir().join(format!("rustfall-bench-{}", std::process::id())),
     };
     let _ = std::fs::create_dir_all(&out_dir);
     let wav = match &args.wav {
@@ -137,11 +137,11 @@ fn bench_live_cmd(args: &BenchArgs, io: &mut Io) -> i32 {
         span.0,
         span.1
     );
-    let _bench = Bench::new(freefall, fixture, out_dir);
+    let _bench = Bench::new(rustfall, fixture, out_dir);
     // The timed runs drive an in-process server session (crate::server).
     let _ = writeln!(
         io.err,
-        "freefall bench live: the timed runs need the brain server, which is not ported to the Rust brain yet; use the Python brain"
+        "rustfall bench live: the timed runs need the brain server, which is not ported to the Rust brain yet; use the Python brain"
     );
     2
 }

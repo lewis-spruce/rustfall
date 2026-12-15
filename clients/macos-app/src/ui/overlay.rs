@@ -1,7 +1,7 @@
 //! The companion overlay: one transparent, click-through panel per screen at
 //! screen-saver level, kept out of screen capture (`sharingType = none`, and
 //! its window number in `own_windows`). It draws the Ember cursor with its
-//! hotspot on the point where Freefall acts, the label or confirmation pill,
+//! hotspot on the point where rustfall acts, the label or confirmation pill,
 //! the speech bubble and Guide marks. Clicks pass through except over a pill.
 
 use std::cell::{Cell, RefCell};
@@ -439,12 +439,12 @@ impl Overlay {
             let view = OverlayView::new(mtm, size, origin, screen.backingScaleFactor(), self.buddy.clone());
             panel.setContentView(Some(&view));
             panel.orderFrontRegardless();
-            freefall_macos::own_windows::set(panel.windowNumber() as i64, true);
+            rustfall_macos::own_windows::set(panel.windowNumber() as i64, true);
             self.panels.push((panel, view));
         }
     }
 
-    /// Let the model see Freefall (or not): include the overlay in capture.
+    /// Let the model see rustfall (or not): include the overlay in capture.
     pub fn set_visible_to_capture(&mut self, on: bool) {
         self.visible_to_capture = on;
         for (p, _) in &self.panels {
@@ -463,10 +463,10 @@ impl Overlay {
             });
             if p.ignoresMouseEvents() == over {
                 p.setIgnoresMouseEvents(!over);
-                freefall_macos::own_windows::set(p.windowNumber() as i64, !over);
+                rustfall_macos::own_windows::set(p.windowNumber() as i64, !over);
             }
         }
-        freefall_macos::own_windows::set_taking_clicks(taking);
+        rustfall_macos::own_windows::set_taking_clicks(taking);
     }
 
     /// Window numbers to exclude from capture.

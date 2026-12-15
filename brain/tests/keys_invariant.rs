@@ -8,18 +8,18 @@ use std::path::Path;
 use std::sync::Arc;
 
 use common_safety::tmp_dir;
-use freefall_brain::act::executor::{DryRunBackend, Executor};
-use freefall_brain::brain::{Brain, BrainConfig};
-use freefall_brain::capture::gate::encode_jpeg;
-use freefall_brain::capture::ring::FrameRing;
-use freefall_brain::clock::SessionClock;
-use freefall_brain::config::{Config, Overrides, load_config_env};
-use freefall_brain::env::MapEnv;
-use freefall_brain::providers::fake::{DEMO_SCRIPT, FakeProvider};
-use freefall_brain::safety::gate::SafetyGate;
-use freefall_brain::tasks::TaskStore;
-use freefall_brain::telemetry::Telemetry;
-use freefall_brain::types::Frame;
+use rustfall_brain::act::executor::{DryRunBackend, Executor};
+use rustfall_brain::brain::{Brain, BrainConfig};
+use rustfall_brain::capture::gate::encode_jpeg;
+use rustfall_brain::capture::ring::FrameRing;
+use rustfall_brain::clock::SessionClock;
+use rustfall_brain::config::{Config, Overrides, load_config_env};
+use rustfall_brain::env::MapEnv;
+use rustfall_brain::providers::fake::{DEMO_SCRIPT, FakeProvider};
+use rustfall_brain::safety::gate::SafetyGate;
+use rustfall_brain::tasks::TaskStore;
+use rustfall_brain::telemetry::Telemetry;
+use rustfall_brain::types::Frame;
 use image::RgbImage;
 
 const OPENAI_KEY: &str = "sk-proj-invariant-SYNTHETIC-0123456789abcdef";
@@ -55,7 +55,7 @@ async fn api_keys_are_read_from_env_and_never_written_to_disk() {
 
     let clock = SessionClock::new();
     let tele = Arc::new(Telemetry::new(&runs, clock, None, true).unwrap());
-    tele.event("session", freefall_brain::pyfmt::J::obj().with("config", cfg.public_dict()));
+    tele.event("session", rustfall_brain::pyfmt::J::obj().with("config", cfg.public_dict()));
     let tasks = Arc::new(TaskStore::open(data.join("tasks.sqlite"), &tele.session_id).unwrap());
 
     let ring = Arc::new(FrameRing::new(4));

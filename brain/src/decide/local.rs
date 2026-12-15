@@ -23,7 +23,7 @@ static MILD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(save|download|install|accept|allow|share|invite|reply|forward|close|quit)\b").unwrap()
 });
 static IMPERATIVE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(open|search|click|go to|find|show|type|scroll|close|play|send|write|move|start|stop|can you|could you|please|help me|let'?s|freefall)\b").unwrap()
+    Regex::new(r"(?i)\b(open|search|click|go to|find|show|type|scroll|close|play|send|write|move|start|stop|can you|could you|please|help me|let'?s|rustfall)\b").unwrap()
 });
 static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w+").unwrap());
 

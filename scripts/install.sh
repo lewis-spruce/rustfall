@@ -1,13 +1,13 @@
 #!/bin/sh
-# From a fresh clone to a working Freefall app in one command.
+# From a fresh clone to a working rustfall app in one command.
 #
-#   scripts/install.sh            native brain + Freefall menu-bar app (release build)
+#   scripts/install.sh            native brain + rustfall menu-bar app (release build)
 #   scripts/install.sh --brain    only the brain (no app bundle)
 #   scripts/install.sh --open     open the app when done (needs the bundle script)
 #
 # Needs macOS 14+ and a Rust toolchain (rustup). Builds with the pinned
 # Cargo.lock, inside this folder. Writes one small file that tells the app
-# where its brain lives: ~/Library/Application Support/Freefall/brain.json.
+# where its brain lives: ~/Library/Application Support/rustfall/brain.json.
 # Nothing is installed system-wide and no key is asked for here.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,9 +28,9 @@ step() { printf '\n==> %s\n' "$1"; }
 fail() { printf '\nerror: %s\n' "$1" >&2; exit 1; }
 START=$(date +%s)
 
-[ "$(uname -s)" = Darwin ] || fail "Freefall runs on macOS only."
+[ "$(uname -s)" = Darwin ] || fail "rustfall runs on macOS only."
 MACOS_MAJOR=$(sw_vers -productVersion | cut -d. -f1)
-[ "$MACOS_MAJOR" -ge 14 ] || fail "Freefall needs macOS 14 or newer (this Mac has $(sw_vers -productVersion))."
+[ "$MACOS_MAJOR" -ge 14 ] || fail "rustfall needs macOS 14 or newer (this Mac has $(sw_vers -productVersion))."
 
 # ---------------------------------------------------------------- toolchain
 step "Rust toolchain"
@@ -47,19 +47,19 @@ xcode-select -p >/dev/null 2>&1 || fail "The Command Line Tools are missing (the
 # ---------------------------------------------------------------- build
 step "Build (release, locked)"
 if [ "$APP_BUILD" = 1 ]; then
-  cargo build --release --locked -p freefall-brain -p freefall-app
+  cargo build --release --locked -p rustfall-brain -p rustfall-app
 else
-  cargo build --release --locked -p freefall-brain
+  cargo build --release --locked -p rustfall-brain
 fi
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 case "$TARGET_DIR" in /*) ;; *) TARGET_DIR="$ROOT/$TARGET_DIR" ;; esac
-BRAIN="$TARGET_DIR/release/freefall"
+BRAIN="$TARGET_DIR/release/rustfall"
 [ -x "$BRAIN" ] || fail "the build finished but $BRAIN is missing"
 "$BRAIN" --version >/dev/null 2>&1 || fail "the brain at $BRAIN does not run; see the build output above"
 echo "    brain at $BRAIN"
 
 # Tell the app where its brain is. A path only, never keys.
-SUPPORT="$HOME/Library/Application Support/Freefall"
+SUPPORT="$HOME/Library/Application Support/rustfall"
 mkdir -p "$SUPPORT"
 ESCAPED=$(printf '%s' "$BRAIN" | sed 's/\\/\\\\/g; s/"/\\"/g')
 printf '{\n  "brain": "%s"\n}\n' "$ESCAPED" > "$SUPPORT/brain.json"
@@ -69,7 +69,7 @@ echo "    recorded in $SUPPORT/brain.json"
 BUNDLE="$ROOT/clients/macos-app/scripts/bundle.sh"
 BUNDLED=0
 if [ "$APP_BUILD" = 1 ]; then
-  step "Freefall app bundle"
+  step "rustfall app bundle"
   if [ -x "$BUNDLE" ]; then
     "$BUNDLE"
     BUNDLED=1
@@ -84,6 +84,6 @@ step "Ready in $((END - START)) s"
 echo "    make doctor    check permissions and keys, with fixes in plain words"
 echo "    make brain     run the brain by hand (for the CLI or another client)"
 if [ "$OPEN" = 1 ] && [ "$BUNDLED" = 1 ]; then
-  APP="$(find "$ROOT/clients/macos-app" "$TARGET_DIR" -maxdepth 3 -name 'Freefall.app' -type d 2>/dev/null | head -1)"
-  if [ -n "$APP" ]; then open "$APP"; else echo "    could not find Freefall.app to open"; fi
+  APP="$(find "$ROOT/clients/macos-app" "$TARGET_DIR" -maxdepth 3 -name 'rustfall.app' -type d 2>/dev/null | head -1)"
+  if [ -n "$APP" ]; then open "$APP"; else echo "    could not find rustfall.app to open"; fi
 fi

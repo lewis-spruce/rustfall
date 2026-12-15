@@ -376,8 +376,8 @@ mod tests {
     #[test]
     fn encoding_matches_python_msgpack() {
         assert_eq!(
-            hex(&config("freefall-0.1.0")),
-            "85a474797065a6636f6e666967b070726f746f636f6c5f76657273696f6e6aaf7061636b6167655f76657273696f6eae6672656566616c6c2d302e312e30a8706c6174666f726da56d61636f73a8666561747572657390"
+            hex(&config("rustfall-0.1.0")),
+            "85a474797065a6636f6e666967b070726f746f636f6c5f76657273696f6e6aaf7061636b6167655f76657273696f6eae7275737466616c6c2d302e312e30a8706c6174666f726da56d61636f73a8666561747572657390"
         );
         assert_eq!(
             hex(&obs("ff_ab", &[1, 2], &[0.5, 0.25, 0.0, 1.0, -3.0], 300, 10.0, true)),

@@ -18,7 +18,7 @@ use crate::providers::base::TimingCell;
 use crate::pyfmt::take_chars;
 use crate::redact::redact;
 
-pub const USER_AGENT: &str = "freefall/0.1";
+pub const USER_AGENT: &str = "rustfall/0.1";
 
 pub type ByteStream = Pin<Box<dyn Stream<Item = Result<Bytes>> + Send>>;
 

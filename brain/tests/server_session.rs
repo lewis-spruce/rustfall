@@ -13,17 +13,17 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 use tokio_tungstenite::tungstenite::Message;
 
-use freefall_brain::capture::ring::FrameSource;
-use freefall_brain::commands::{LineOpts, Parsed, parse_line};
-use freefall_brain::decide::fake::FakeDecider;
-use freefall_brain::error::{Error, Result};
-use freefall_brain::providers::base::{Provider, StreamRequest, StreamTiming, TextStream};
-use freefall_brain::server::dispatch::{stale, wire_gate};
-use freefall_brain::server::session::{HEADER_LEN, LocalCapture, MODES, header};
-use freefall_brain::server::{Factories, Hub, Outgoing, Session};
+use rustfall_brain::capture::ring::FrameSource;
+use rustfall_brain::commands::{LineOpts, Parsed, parse_line};
+use rustfall_brain::decide::fake::FakeDecider;
+use rustfall_brain::error::{Error, Result};
+use rustfall_brain::providers::base::{Provider, StreamRequest, StreamTiming, TextStream};
+use rustfall_brain::server::dispatch::{stale, wire_gate};
+use rustfall_brain::server::session::{HEADER_LEN, LocalCapture, MODES, header};
+use rustfall_brain::server::{Factories, Hub, Outgoing, Session};
 use server_support::*;
 
-fn cmd(line: &str) -> freefall_brain::commands::Command {
+fn cmd(line: &str) -> rustfall_brain::commands::Command {
     match parse_line(line, LineOpts::default()) {
         Some(Parsed::Command(c)) => c,
         other => panic!("{line}: {other:?}"),
@@ -220,7 +220,7 @@ fn wire_gate_still_asks_in_live_modes_with_risk_check_off() {
             assert!(gate.mode == "mutating" && gate.live);
             let asked = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
             let seen = asked.clone();
-            gate.confirm = Some(Arc::new(move |c: freefall_brain::commands::Command, _v| {
+            gate.confirm = Some(Arc::new(move |c: rustfall_brain::commands::Command, _v| {
                 seen.lock().unwrap().push(c.raw.clone());
                 Box::pin(async { false }) as futures_util::future::BoxFuture<'static, bool>
             }));
@@ -590,7 +590,7 @@ fn an_unknown_frame_size_asks_for_window_rects_then_passes() {
         let create =
             json!({"mode": "dry-run", "modes": ["dry-run"], "target_app": "FixtureApp", "capabilities": ["ax.query"]});
         let (mut ws, s) = client(config("fake", "local", "fake:search"), Factories::default(), create).await;
-        s.set_frame_guard(Some(freefall_brain::privacy::FrameGuard::new(&[[0, 0, 10, 10]], Some((400, 300)), 0.02)));
+        s.set_frame_guard(Some(rustfall_brain::privacy::FrameGuard::new(&[[0, 0, 10, 10]], Some((400, 300)), 0.02)));
         ws.send_bytes(frame(18, WHITE)).await;
         let q = ws.until("ax.query", json!({})).await;
         let reply = json!({"query_id": q["query_id"], "app": "FixtureApp", "elements": [], "frame": [W, H], "windows": [[0, 0, W, H]]});

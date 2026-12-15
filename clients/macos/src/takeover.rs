@@ -9,8 +9,8 @@
 //! any other event is decided here first, with the chosen tolerance, and an
 //! interrupt reaches the core as a plain user mouse-down.
 
-use freefall_client_core::protocol::Mode;
-use freefall_client_core::safety::{EVENT_TAG, UserEvent, UserEventKind};
+use rustfall_client_core::protocol::Mode;
+use rustfall_client_core::safety::{EVENT_TAG, UserEvent, UserEventKind};
 
 use crate::keys::ESCAPE_KEY_CODE;
 
@@ -31,7 +31,7 @@ pub enum InputKind {
 pub struct ObservedInput {
     pub kind: InputKind,
     pub key_code: Option<u16>,
-    /// kCGEventSourceUserData; Freefall tags its own events with `EVENT_TAG`.
+    /// kCGEventSourceUserData; rustfall tags its own events with `EVENT_TAG`.
     pub user_data: i64,
     pub time: f64,
     /// Pointer location (global points) for mouse events.
@@ -315,7 +315,7 @@ impl Takeover {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use freefall_client_core::safety::{Decision as CoreDecision, InputArbiter};
+    use rustfall_client_core::safety::{Decision as CoreDecision, InputArbiter};
 
     fn mv(t: f64, x: f64, y: f64) -> ObservedInput {
         ObservedInput {

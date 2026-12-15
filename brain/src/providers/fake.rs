@@ -17,7 +17,7 @@ pub const DEFAULT_SCRIPT: &str =
 pub const DEMO_SCRIPT: &str = "say \"This is a dry run. I plan every click and key, and post nothing.\"\n\
 move 640 360\n\
 click 640 360\n\
-type \"hello from Freefall\"\n\
+type \"hello from rustfall\"\n\
 done \"dry run finished, nothing was sent to your apps\"\n";
 
 pub fn named_script(model: &str) -> Option<&'static str> {
@@ -107,19 +107,19 @@ impl Provider for FakeProvider {
 }
 
 /// `fake:demo` plays the first-run dry run. Offline benchmarks can script
-/// replies without code: FREEFALL_FAKE_SCRIPT_FILE names a text file with
+/// replies without code: RUSTFALL_FAKE_SCRIPT_FILE names a text file with
 /// one reply per turn, separated by a line `---` (the last reply repeats;
 /// read when the provider is created, so once per task),
-/// FREEFALL_FAKE_TTFT_MS simulates the model's time to first token and
-/// FREEFALL_FAKE_CHUNK_MS the gap between streamed chunks.
+/// RUSTFALL_FAKE_TTFT_MS simulates the model's time to first token and
+/// RUSTFALL_FAKE_CHUNK_MS the gap between streamed chunks.
 pub fn create(model: &str, env: &dyn Env) -> Result<FakeProvider> {
     let mut raw = String::new();
-    if let Some(path) = env.var("FREEFALL_FAKE_SCRIPT_FILE").filter(|p| !p.is_empty()) {
+    if let Some(path) = env.var("RUSTFALL_FAKE_SCRIPT_FILE").filter(|p| !p.is_empty()) {
         let bytes = std::fs::read(Path::new(&path)).map_err(|e| {
-            Error::value(format!("FREEFALL_FAKE_SCRIPT_FILE: cannot read {path} ({})", strerror(&e)))
+            Error::value(format!("RUSTFALL_FAKE_SCRIPT_FILE: cannot read {path} ({})", strerror(&e)))
         })?;
         raw = String::from_utf8(bytes)
-            .map_err(|_| Error::value(format!("FREEFALL_FAKE_SCRIPT_FILE: {path} is not UTF-8 text")))?;
+            .map_err(|_| Error::value(format!("RUSTFALL_FAKE_SCRIPT_FILE: {path} is not UTF-8 text")))?;
     }
     let script: Option<Vec<String>> = if raw.trim().is_empty() {
         None
@@ -129,8 +129,8 @@ pub fn create(model: &str, env: &dyn Env) -> Result<FakeProvider> {
     let scripts = named_script(model).map(|s| vec![s.to_string()]).or(script);
     let ms = |k: &str| env.var(k).filter(|s| !s.is_empty()).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0) / 1000.0;
     let mut p = FakeProvider::new(model, scripts);
-    p.delay_s = ms("FREEFALL_FAKE_CHUNK_MS");
-    p.first_token_s = ms("FREEFALL_FAKE_TTFT_MS");
+    p.delay_s = ms("RUSTFALL_FAKE_CHUNK_MS");
+    p.first_token_s = ms("RUSTFALL_FAKE_TTFT_MS");
     Ok(p)
 }
 
@@ -140,7 +140,7 @@ mod tests {
     use crate::env::MapEnv;
 
     fn tmp(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("freefall-fake-{}", crate::telemetry::random_hex(8)));
+        let d = std::env::temp_dir().join(format!("rustfall-fake-{}", crate::telemetry::random_hex(8)));
         std::fs::create_dir_all(&d).unwrap();
         d.join(name)
     }
@@ -148,26 +148,26 @@ mod tests {
     #[test]
     fn missing_script_file_names_the_variable() {
         let p = tmp("missing.txt");
-        let env = MapEnv::new(&[("FREEFALL_FAKE_SCRIPT_FILE", p.to_str().unwrap())]);
+        let env = MapEnv::new(&[("RUSTFALL_FAKE_SCRIPT_FILE", p.to_str().unwrap())]);
         let e = create("bench", &env).err().unwrap();
         assert_eq!(e.kind, "ValueError");
-        assert!(e.message.contains("FREEFALL_FAKE_SCRIPT_FILE"));
+        assert!(e.message.contains("RUSTFALL_FAKE_SCRIPT_FILE"));
     }
 
     #[test]
     fn non_utf8_script_file_names_the_variable() {
         let p = tmp("script.txt");
         std::fs::write(&p, b"\xff\xfe not utf-8 \x80").unwrap();
-        let env = MapEnv::new(&[("FREEFALL_FAKE_SCRIPT_FILE", p.to_str().unwrap())]);
+        let env = MapEnv::new(&[("RUSTFALL_FAKE_SCRIPT_FILE", p.to_str().unwrap())]);
         let e = create("bench", &env).err().unwrap();
-        assert!(e.message.contains("FREEFALL_FAKE_SCRIPT_FILE"));
+        assert!(e.message.contains("RUSTFALL_FAKE_SCRIPT_FILE"));
     }
 
     #[test]
     fn script_file_still_replays() {
         let p = tmp("script.txt");
         std::fs::write(&p, "say \"one\"\n---\nsay \"two\"\n").unwrap();
-        let env = MapEnv::new(&[("FREEFALL_FAKE_SCRIPT_FILE", p.to_str().unwrap())]);
+        let env = MapEnv::new(&[("RUSTFALL_FAKE_SCRIPT_FILE", p.to_str().unwrap())]);
         assert_eq!(create("bench", &env).unwrap().scripts, vec!["say \"one\"\n".to_string(), "say \"two\"\n".to_string()]);
     }
 

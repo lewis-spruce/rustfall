@@ -1,4 +1,4 @@
-//! `freefall serve` (the v1 session brain) and `freefall mcp` (MCP tools).
+//! `rustfall serve` (the v1 session brain) and `rustfall mcp` (MCP tools).
 
 use std::future::Future;
 use std::path::Path;
@@ -56,8 +56,8 @@ const KEY_ENV_FOR: &[(&str, &str)] = &[
     ("gemini", "GEMINI_API_KEY"),
     ("openrouter", "OPENROUTER_API_KEY"),
 ];
-/// Freefall.app passes the env var names of the keys it supplied here.
-const APP_KEYS_ENV: &str = "FREEFALL_APP_KEYS";
+/// rustfall.app passes the env var names of the keys it supplied here.
+const APP_KEYS_ENV: &str = "RUSTFALL_APP_KEYS";
 
 /// Adjust cfg for an unattended brain and say what changed, in plain words.
 pub fn serve_notes(cfg: &mut Config) -> Vec<String> {
@@ -77,14 +77,14 @@ pub fn serve_notes(cfg: &mut Config) -> Vec<String> {
             .unwrap_or_else(|| format!("a {v} key"));
         if from_app.is_some() {
             notes.push(format!(
-                "model {} needs {env}, which is not saved in Freefall.app: tasks will fail until you paste it in \
+                "model {} needs {env}, which is not saved in rustfall.app: tasks will fail until you paste it in \
                  Settings > Models or pick another model",
                 cfg.provider
             ));
         } else {
             notes.push(format!(
                 "model {} needs {env}, which is not set: tasks will fail until you export {env}=... before starting \
-                 this brain, or pick another model. Keys saved in Freefall.app reach only the brain the app starts",
+                 this brain, or pick another model. Keys saved in rustfall.app reach only the brain the app starts",
                 cfg.provider
             ));
         }
@@ -92,7 +92,7 @@ pub fn serve_notes(cfg: &mut Config) -> Vec<String> {
         let src = cfg.api_key_source(&v).unwrap_or_default();
         let supplied: Vec<String> =
             from_app.unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(str::to_string).collect();
-        let where_ = if supplied.contains(&src) { "from Freefall.app (Keychain)" } else { "from this environment" };
+        let where_ = if supplied.contains(&src) { "from rustfall.app (Keychain)" } else { "from this environment" };
         notes.push(format!("model {} uses {src}, {where_}", cfg.provider));
     }
     notes
@@ -102,7 +102,7 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_current_thread().enable_all().build()
 }
 
-/// Resolves when stdin closes. Freefall.app keeps the brain's stdin open;
+/// Resolves when stdin closes. rustfall.app keeps the brain's stdin open;
 /// when the app goes away (even a crash or force quit), the brain it started
 /// exits with it, so a stale brain with old keys never outlives the app.
 async fn stdin_closed() {
@@ -179,7 +179,7 @@ pub fn cmd_serve(a: &ServeArgs, io: &mut Io) -> Result<i32, ConfigError> {
             }
         }
     }
-    let exit_with_app = cfg.env.var("FREEFALL_EXIT_WITH_APP").as_deref() == Some("1");
+    let exit_with_app = cfg.env.var("RUSTFALL_EXIT_WITH_APP").as_deref() == Some("1");
     let home = cfg.env.home();
     rt.block_on(async {
         let listener = match bind(&a.host, a.port).await {
@@ -239,7 +239,7 @@ async fn test_brain(cfg: Config, io: &mut Io<'_>) -> i32 {
 
 pub fn cmd_mcp(a: &McpArgs, io: &mut Io) -> Result<i32, ConfigError> {
     let env = crate::env::process();
-    let port = env.var("FREEFALL_PORT").and_then(|p| p.parse().ok()).unwrap_or(8765);
+    let port = env.var("RUSTFALL_PORT").and_then(|p| p.parse().ok()).unwrap_or(8765);
     let bridge = Arc::new(crate::mcp::Bridge::new(env.home(), port));
     let mcp = Arc::new(crate::mcp::Server::new(bridge.clone()));
     let rt = runtime().map_err(|e| ConfigError(e.to_string()))?;
@@ -259,7 +259,7 @@ pub fn cmd_mcp(a: &McpArgs, io: &mut Io) -> Result<i32, ConfigError> {
         let _ = writeln!(io.err, "error: --http expects 127.0.0.1:PORT");
         return Ok(2);
     };
-    let token = match crate::mcp::http::check_token(env.var("FREEFALL_MCP_TOKEN").as_deref()) {
+    let token = match crate::mcp::http::check_token(env.var("RUSTFALL_MCP_TOKEN").as_deref()) {
         Ok(t) => t,
         Err(e) => {
             let _ = writeln!(io.err, "error: {}", e.message);

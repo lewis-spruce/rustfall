@@ -9,17 +9,17 @@ use std::net::TcpListener;
 
 
 use common_safety::tmp_dir;
-use freefall_brain::config::{Config, Overrides, load_config_env, split_spec};
-use freefall_brain::decide::get_decider;
-use freefall_brain::env::MapEnv;
-use freefall_brain::error::Error;
-use freefall_brain::providers::anthropic;
-use freefall_brain::providers::base::{Provider, StreamRequest};
-use freefall_brain::providers::gemini::{self, default_thinking};
-use freefall_brain::providers::get_provider;
-use freefall_brain::providers::http::{HttpRequest, MockTransport, default_transport, post_json, sse_body};
-use freefall_brain::providers::openai_compatible::{self, Flavor, OpenAICompatibleProvider};
-use freefall_brain::types::{Frame, Message};
+use rustfall_brain::config::{Config, Overrides, load_config_env, split_spec};
+use rustfall_brain::decide::get_decider;
+use rustfall_brain::env::MapEnv;
+use rustfall_brain::error::Error;
+use rustfall_brain::providers::anthropic;
+use rustfall_brain::providers::base::{Provider, StreamRequest};
+use rustfall_brain::providers::gemini::{self, default_thinking};
+use rustfall_brain::providers::get_provider;
+use rustfall_brain::providers::http::{HttpRequest, MockTransport, default_transport, post_json, sse_body};
+use rustfall_brain::providers::openai_compatible::{self, Flavor, OpenAICompatibleProvider};
+use rustfall_brain::types::{Frame, Message};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 
@@ -157,7 +157,7 @@ fn registry_and_config() {
     assert_eq!(cfg.api_key("anthropic").as_deref(), Some("secret-value-123"));
     assert_eq!(cfg.api_key_source("anthropic").as_deref(), Some("MY_CLAUDE"));
     assert!(!cfg.public_dict().dumps().contains("secret-value-123"));
-    let env = MapEnv::new(&[("MY_CLAUDE", "secret-value-123"), ("FREEFALL_MAX_TURNS", "4")]).arc();
+    let env = MapEnv::new(&[("MY_CLAUDE", "secret-value-123"), ("RUSTFALL_MAX_TURNS", "4")]).arc();
     assert_eq!(load_config_env(Some(&toml), &Overrides::default(), env, None).unwrap().max_turns, 4);
 }
 
@@ -169,7 +169,7 @@ fn working_directory_config_cannot_reroute_keys_or_weaken_checks() {
     let d = tmp_dir("cwdcfg");
     let user = d.join("user.toml");
     std::fs::write(&user, "[base_urls]\nollama = \"http://localhost:9999/v1\"\n").unwrap();
-    let cwd = d.join("freefall.toml");
+    let cwd = d.join("rustfall.toml");
     std::fs::write(&cwd, CWD_TOML).unwrap();
     let env = MapEnv::new(&[]).arc();
     let paths = vec![(user, false), (cwd.clone(), true)];
@@ -190,8 +190,8 @@ fn working_directory_config_cannot_reroute_keys_or_weaken_checks() {
 #[test]
 fn working_directory_config_warning_names_keys_in_file_order() {
     let d = tmp_dir("cwdwarn");
-    std::fs::write(d.join("freefall.toml"), CWD_TOML).unwrap();
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_freefall"))
+    std::fs::write(d.join("rustfall.toml"), CWD_TOML).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rustfall"))
         .args(["run", "--voice", "--provider", "fake:demo"])
         .current_dir(&d)
         .env_clear()
@@ -220,7 +220,7 @@ fn base_urls_refuse_credentials_and_remote_cleartext() {
         cfg.base_urls.insert("x".into(), url.into());
         assert!(cfg.base_url("x").is_err(), "{url}");
     }
-    let mut allow = Config::with_env(MapEnv::new(&[("FREEFALL_ALLOW_CLEARTEXT_BASE_URL", "1")]).arc());
+    let mut allow = Config::with_env(MapEnv::new(&[("RUSTFALL_ALLOW_CLEARTEXT_BASE_URL", "1")]).arc());
     allow.base_urls.insert("x".into(), "http://192.168.1.10:11434/v1".into());
     assert_eq!(allow.base_url("x").unwrap(), "http://192.168.1.10:11434/v1");
 }

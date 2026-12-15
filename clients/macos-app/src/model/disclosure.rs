@@ -1,7 +1,7 @@
-//! What Freefall tells people about the data it sends, and to whom. Ported
+//! What rustfall tells people about the data it sends, and to whom. Ported
 //! from `Disclosure.swift` (the parts the app shows).
 
-use freefall_macos::brain_launch;
+use rustfall_macos::brain_launch;
 
 /// The company that receives data for a brain vendor; None when nothing
 /// leaves the Mac (a local model, the scripted Demo).
@@ -49,10 +49,10 @@ pub fn list(names: &[String]) -> String {
 /// The first-run text, shown once before any frame is sent.
 pub fn first_run(recipients: &[String]) -> String {
     if recipients.is_empty() {
-        return "Freefall reads your screen, your voice and the text of the app you are using on this Mac only, while it is running.".into();
+        return "rustfall reads your screen, your voice and the text of the app you are using on this Mac only, while it is running.".into();
     }
     format!(
-        "Freefall sends your screen, your voice and the text of the app you are using to {}, while it is running.",
+        "rustfall sends your screen, your voice and the text of the app you are using to {}, while it is running.",
         list(recipients)
     )
 }

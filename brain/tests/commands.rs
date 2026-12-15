@@ -1,6 +1,6 @@
 //! Port of tests/test_commands.py.
 
-use freefall_brain::commands::{Args, Command, LineOpts, LineParser, Parsed, parse_all, parse_line, PIXELS};
+use rustfall_brain::commands::{Args, Command, LineOpts, LineParser, Parsed, parse_all, parse_line, PIXELS};
 
 fn p(line: &str) -> Option<Parsed> {
     parse_line(line, LineOpts::default())

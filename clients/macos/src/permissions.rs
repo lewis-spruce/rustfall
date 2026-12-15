@@ -1,5 +1,5 @@
-//! The macOS privacy permissions Freefall needs, checked without prompting.
-//! Ported from `freefall-client doctor`, `PermissionAdvance.swift` and the
+//! The macOS privacy permissions rustfall needs, checked without prompting.
+//! Ported from `rustfall-client doctor`, `PermissionAdvance.swift` and the
 //! status half of `MicrophonePermission` (Audio.swift).
 //!
 //! [`status`] only preflights (`CGPreflight*`, `AXIsProcessTrusted`,
@@ -34,7 +34,7 @@ impl Permission {
         }
     }
 
-    /// Why Freefall needs it, in plain words.
+    /// Why rustfall needs it, in plain words.
     pub fn note(self) -> &'static str {
         match self {
             Permission::ScreenRecording => "to see the screen or the app you share",

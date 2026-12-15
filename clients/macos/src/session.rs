@@ -22,16 +22,16 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use freefall_client_core::backend::Backends;
-use freefall_client_core::privacy::CaptureScope;
-use freefall_client_core::protocol::{
+use rustfall_client_core::backend::Backends;
+use rustfall_client_core::privacy::CaptureScope;
+use rustfall_client_core::protocol::{
     CommandResult, ConfirmRequest, DEFAULT_BRAIN_URL, Mode, NackScope,
 };
-use freefall_client_core::runner::{self, Drive};
-use freefall_client_core::safety::{Safety, UserEvent};
-use freefall_client_core::session::{Client, ClientConfig};
-use freefall_client_core::transport::Transport;
-use freefall_client_core::ui::{Ui, UiEvent};
+use rustfall_client_core::runner::{self, Drive};
+use rustfall_client_core::safety::{Safety, UserEvent};
+use rustfall_client_core::session::{Client, ClientConfig};
+use rustfall_client_core::transport::Transport;
+use rustfall_client_core::ui::{Ui, UiEvent};
 
 use crate::takeover::{ObservedInput, PointerTolerance, Takeover};
 
@@ -325,7 +325,7 @@ where
     let name = client_name.to_string();
     let shared = safety.clone();
     let thread = std::thread::Builder::new()
-        .name("freefall-session".into())
+        .name("rustfall-session".into())
         .spawn(move || {
             if let Err(e) = run(&name, opts, connect, build, input, shared, rx, &etx) {
                 let _ = etx.send(SessionEvent::Error(e));
@@ -364,7 +364,7 @@ fn voice() -> Option<Box<dyn VoiceOut>> {
 /// Feed the tap's events to `safety` on their own thread until the tap stops.
 fn forward(taps: Receiver<ObservedInput>, mut takeover: Takeover, safety: Safety) {
     let spawned = std::thread::Builder::new()
-        .name("freefall-takeover".into())
+        .name("rustfall-takeover".into())
         .spawn(move || {
             for o in taps {
                 if let Some(e) = takeover.feed(&o, safety.busy()) {

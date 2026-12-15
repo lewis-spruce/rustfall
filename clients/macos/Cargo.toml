@@ -1,6 +1,6 @@
 [package]
-name = "freefall-macos"
-description = "Freefall client for macOS"
+name = "rustfall-macos"
+description = "rustfall client for macOS"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,11 +8,11 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "freefall-macos"
+name = "rustfall-macos"
 path = "src/main.rs"
 
 [dependencies]
-freefall-client-core.workspace = true
+rustfall-client-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

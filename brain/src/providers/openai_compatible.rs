@@ -88,7 +88,7 @@ impl OpenAICompatibleProvider {
             h.push(("authorization".into(), format!("Bearer {k}")));
         }
         if self.flavor == Flavor::OpenRouter {
-            h.push(("x-title".into(), "Freefall".into()));
+            h.push(("x-title".into(), "rustfall".into()));
         }
         Ok(h)
     }

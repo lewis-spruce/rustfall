@@ -1,10 +1,10 @@
-//! Freefall MCP tools over stdio or loopback HTTP. The app is the only live
+//! rustfall MCP tools over stdio or loopback HTTP. The app is the only live
 //! input backend: tools go to the running brain's session through its
 //! control channel, or to a local dry-run session when no app is connected.
 //!
 //! The server is a small JSON-RPC 2.0 handler (initialize, ping, tools/list,
 //! tools/call). HTTP is stateless streamable HTTP at `/mcp` on 127.0.0.1,
-//! behind a bearer token (`FREEFALL_MCP_TOKEN`).
+//! behind a bearer token (`RUSTFALL_MCP_TOKEN`).
 
 pub mod bridge;
 pub mod http;
@@ -168,7 +168,7 @@ impl Server {
     async fn run_tool(&self, name: &str, a: &Map<String, Value>) -> Result<Value> {
         let b = &self.backend;
         Ok(match name {
-            "freefall_observe" => {
+            "rustfall_observe" => {
                 let mut data = obj(b.call("observe", Map::new()).await?);
                 let jpeg = data.remove("jpeg").and_then(|j| j.as_str().map(str::to_string)).unwrap_or_default();
                 let content = [
@@ -177,14 +177,14 @@ impl Server {
                 ];
                 json!({"content": content, "isError": false})
             }
-            "freefall_run_task" => {
+            "rustfall_run_task" => {
                 let args = json!({
                     "text": want_str(a, "text")?, "mode": want_mode(a.get("mode"), true)?,
                     "provider": want_opt_str(a, "provider")?, "decider": want_opt_str(a, "decider")?,
                 });
                 dict_result(b.call("run_task", obj(args)).await?)
             }
-            "freefall_task_status" => {
+            "rustfall_task_status" => {
                 let id = a
                     .get("id")
                     .filter(|i| i.is_i64())
@@ -192,16 +192,16 @@ impl Server {
                     .ok_or_else(|| bad("id: Input should be a valid integer"))?;
                 dict_result(b.call("task_status", obj(json!({"id": id}))).await?)
             }
-            "freefall_tasks" => list_result(b.call("tasks", Map::new()).await?),
-            "freefall_act" => list_result(b.call("act", obj(json!({"lines": want_lines(a)?}))).await?),
-            "freefall_point" => {
+            "rustfall_tasks" => list_result(b.call("tasks", Map::new()).await?),
+            "rustfall_act" => list_result(b.call("act", obj(json!({"lines": want_lines(a)?}))).await?),
+            "rustfall_point" => {
                 let instruction = want_str(a, "instruction")?;
                 let quoted = instruction.replace('\\', "\\\\").replace('"', "\\\"");
                 list_result(b.call("act", obj(json!({"lines": [format!("point \"{quoted}\"")]}))).await?)
             }
-            "freefall_decide" => list_result(b.call("decide", obj(json!({"questions": want_questions(a)?}))).await?),
-            "freefall_stop" => dict_result(b.call("stop", Map::new()).await?),
-            "freefall_set_mode" => {
+            "rustfall_decide" => list_result(b.call("decide", obj(json!({"questions": want_questions(a)?}))).await?),
+            "rustfall_stop" => dict_result(b.call("stop", Map::new()).await?),
+            "rustfall_set_mode" => {
                 dict_result(b.call("set_mode", obj(json!({"mode": want_mode(a.get("mode"), false)?}))).await?)
             }
             _ => return Err(bad(&format!("Unknown tool: {name}"))),
@@ -227,7 +227,7 @@ impl Server {
                 json!({
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": false}},
-                    "serverInfo": {"name": "freefall", "version": crate::VERSION},
+                    "serverInfo": {"name": "rustfall", "version": crate::VERSION},
                 })
             }
             "ping" => json!({}),

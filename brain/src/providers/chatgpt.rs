@@ -2,12 +2,12 @@
 //!
 //! `chatgpt:` runs the Codex CLI the user already installed and signed in
 //! with (`codex login`), in app-server mode over stdio (JSON-RPC, one JSON
-//! object per line). People with a ChatGPT plan can then run Freefall
+//! object per line). People with a ChatGPT plan can then run rustfall
 //! without an API key.
 //!
 //! - `codex` is found in the usual install folders, then absolute PATH
 //!   folders (never empty, relative or current-folder entries), or taken from
-//!   an absolute `codex_bin` / FREEFALL_CODEX_BIN. The file and its folder
+//!   an absolute `codex_bin` / RUSTFALL_CODEX_BIN. The file and its folder
 //!   must be owned by root or the user and not writable by others. It is
 //!   never installed or downloaded, and every Codex command runs with that
 //!   one path, a trimmed environment (no API keys) and the home or an empty
@@ -20,7 +20,7 @@
 //!   disabled (the list must be read in full, and the running app-server must
 //!   then report no MCP server on); read-only sandbox; approvals never
 //!   granted; ephemeral threads; an empty working folder. The model gets one
-//!   tool, `freefall_commands`, whose lines are yielded as plain text, so they
+//!   tool, `rustfall_commands`, whose lines are yielded as plain text, so they
 //!   go through the same parser and safety gate as every other provider. Any
 //!   other tool interrupts the turn and fails the step closed.
 //!
@@ -47,13 +47,13 @@ use crate::error::{Error, Result};
 use crate::pyfmt::{py_repr, take_chars};
 use crate::types::{Frame, Message};
 
-pub const TOOL_NAME: &str = "freefall_commands";
+pub const TOOL_NAME: &str = "rustfall_commands";
 pub const MAX_LINES_PER_CALL: usize = 24;
 pub const MAX_LINE_CHARS: usize = 2000;
 
-pub const TOOL_DESCRIPTION: &str = "Hand Freefall the next command lines to run on the user's Mac. Each string is one \
-     command in the Freefall grammar from your instructions (for example: press cmd+t, click 412 230, type \"hello\", \
-     done \"summary\"). Freefall checks every line with its safety gate before anything happens.";
+pub const TOOL_DESCRIPTION: &str = "Hand rustfall the next command lines to run on the user's Mac. Each string is one \
+     command in the rustfall grammar from your instructions (for example: press cmd+t, click 412 230, type \"hello\", \
+     done \"summary\"). rustfall checks every line with its safety gate before anything happens.";
 
 pub fn tool_spec() -> Value {
     json!({
@@ -77,11 +77,11 @@ pub fn tool_spec() -> Value {
     })
 }
 
-pub const TOOL_PREAMBLE: &str = "You are running inside Freefall through the Codex CLI. You have exactly one tool, \
-     freefall_commands. Deliver this turn's command lines by calling freefall_commands once with all of them, then end \
+pub const TOOL_PREAMBLE: &str = "You are running inside rustfall through the Codex CLI. You have exactly one tool, \
+     rustfall_commands. Deliver this turn's command lines by calling rustfall_commands once with all of them, then end \
      your turn. Do not write the commands as chat text and do not use any other tool.\n\n";
 
-/// Codex features turned off for the Freefall process, when this Codex
+/// Codex features turned off for the rustfall process, when this Codex
 /// version has them (an unknown `--disable` name makes Codex refuse to start).
 pub const DISABLE_FEATURES: &[&str] = &[
     "shell_tool",
@@ -109,16 +109,16 @@ pub const DISABLE_FEATURES: &[&str] = &[
 ];
 /// Fail closed: refuse to run a Codex that cannot turn these off.
 pub const REQUIRED_DISABLED: &[&str] = &["shell_tool"];
-/// Thread items a Freefall turn may contain. Anything else means Codex used a
+/// Thread items a rustfall turn may contain. Anything else means Codex used a
 /// tool it should not have: the turn is interrupted and the step fails.
 pub const ALLOWED_ITEMS: &[&str] = &["userMessage", "agentMessage", "reasoning", "plan", "dynamicToolCall", "contextCompaction"];
 const V1_APPROVALS: &[&str] = &["execCommandApproval", "applyPatchApproval"];
 const V2_APPROVALS: &[&str] = &["item/commandExecution/requestApproval", "item/fileChange/requestApproval"];
 
 pub const SIGN_IN_HINT: &str = "Run `codex login` in Terminal and choose Sign in with ChatGPT.";
-pub const INSTALL_HINT: &str = "Freefall could not find a trusted Codex CLI. Install it yourself (see \
-     developers.openai.com/codex), run `codex login`, or set codex_bin / FREEFALL_CODEX_BIN to its absolute path.";
-pub const MCP_LIST_FAILED: &str = "could not list Codex MCP servers, so Freefall cannot turn them off";
+pub const INSTALL_HINT: &str = "rustfall could not find a trusted Codex CLI. Install it yourself (see \
+     developers.openai.com/codex), run `codex login`, or set codex_bin / RUSTFALL_CODEX_BIN to its absolute path.";
+pub const MCP_LIST_FAILED: &str = "could not list Codex MCP servers, so rustfall cannot turn them off";
 
 // ------------------------------------------------------------------ finding the CLI
 /// Groups whose members can already act as root (macOS): wheel, admin.
@@ -214,7 +214,7 @@ fn expand_user(p: &str, home: &Path) -> String {
 
 /// Absolute path to the user's Codex CLI, or None. Looks only; never installs.
 ///
-/// An explicit `codex_bin` / FREEFALL_CODEX_BIN must be an absolute path to a
+/// An explicit `codex_bin` / RUSTFALL_CODEX_BIN must be an absolute path to a
 /// trusted executable, and nothing else is tried.
 pub fn find_codex(codex_bin: &str, env: &dyn Env) -> Option<String> {
     find_codex_in(codex_bin, env, INSTALL_DIRS)
@@ -223,7 +223,7 @@ pub fn find_codex(codex_bin: &str, env: &dyn Env) -> Option<String> {
 /// `find_codex` with the machine-wide install folders given (tests pass none).
 pub fn find_codex_in(codex_bin: &str, env: &dyn Env, install_dirs: &[&str]) -> Option<String> {
     let home = env.home();
-    let explicit = if codex_bin.trim().is_empty() { env.var("FREEFALL_CODEX_BIN").unwrap_or_default() } else { codex_bin.into() };
+    let explicit = if codex_bin.trim().is_empty() { env.var("RUSTFALL_CODEX_BIN").unwrap_or_default() } else { codex_bin.into() };
     let explicit = explicit.trim();
     if !explicit.is_empty() {
         let p = expand_user(explicit, &home);
@@ -406,7 +406,7 @@ pub fn launch_argv(codex: &str, run: RunFn) -> Result<Vec<String>> {
     let missing: Vec<&str> = REQUIRED_DISABLED.iter().copied().filter(|f| !features.contains(*f)).collect();
     if !missing.is_empty() {
         return Err(Error::provider(format!(
-            "this Codex CLI cannot turn off {}, so Freefall will not run it. Update Codex (`codex --version`) and try again.",
+            "this Codex CLI cannot turn off {}, so rustfall will not run it. Update Codex (`codex --version`) and try again.",
             missing.join(", ")
         )));
     }
@@ -423,7 +423,7 @@ pub fn launch_argv(codex: &str, run: RunFn) -> Result<Vec<String>> {
         // every server, also those already off: the override is what we can prove
         if !bare_key(&name) {
             return Err(Error::provider(format!(
-                "cannot turn off the Codex MCP server {} for Freefall; rename or disable it in ~/.codex/config.toml",
+                "cannot turn off the Codex MCP server {} for rustfall; rename or disable it in ~/.codex/config.toml",
                 py_repr(&name)
             )));
         }
@@ -449,7 +449,7 @@ fn opt_repr(v: Option<&Value>) -> String {
 }
 
 /// Ask the running app-server which MCP servers it has. Every one must be a
-/// server Freefall turned off, with no tools. Anything else, or no answer,
+/// server rustfall turned off, with no tools. Anything else, or no answer,
 /// stops the provider before any thread starts.
 pub async fn verify_no_mcp(client: &CodexClient, disabled: &HashSet<String>) -> Result<()> {
     let mut cursor: Option<String> = None;
@@ -460,7 +460,7 @@ pub async fn verify_no_mcp(client: &CodexClient, disabled: &HashSet<String>) -> 
         }
         let page = client.request("mcpServerStatus/list", params, Duration::from_secs(30)).await.map_err(|e| {
             Error::provider(format!(
-                "could not confirm that Codex MCP servers are off ({e}), so Freefall will not use this Codex"
+                "could not confirm that Codex MCP servers are off ({e}), so rustfall will not use this Codex"
             ))
         })?;
         let Some(data) = page.get("data").and_then(Value::as_array) else {
@@ -471,7 +471,7 @@ pub async fn verify_no_mcp(client: &CodexClient, disabled: &HashSet<String>) -> 
             let off = name.and_then(Value::as_str).is_some_and(|n| disabled.contains(n));
             if !off || truthy(server.get("tools")) {
                 return Err(Error::provider(format!(
-                    "the Codex MCP server {} is still on, so Freefall will not use this Codex. Disable it in ~/.codex/config.toml",
+                    "the Codex MCP server {} is still on, so rustfall will not use this Codex. Disable it in ~/.codex/config.toml",
                     opt_repr(name)
                 )));
             }
@@ -691,7 +691,7 @@ impl CodexClient {
             guard.0.read_loop().await;
         }));
         let init = json!({
-            "clientInfo": {"name": "freefall", "title": "Freefall", "version": crate::VERSION},
+            "clientInfo": {"name": "rustfall", "title": "rustfall", "version": crate::VERSION},
             "capabilities": {"experimentalApi": true}, // needed for dynamicTools
         });
         self.request("initialize", init, Duration::from_secs(30)).await?;
@@ -712,7 +712,7 @@ impl CodexClient {
                     }
                     // a server request for no thread we run: refuse it
                     None if msg.contains_key("id") => {
-                        self.reply(&msg, None, Some(json!({"code": -32601, "message": "not supported by Freefall"}))).await
+                        self.reply(&msg, None, Some(json!({"code": -32601, "message": "not supported by rustfall"}))).await
                     }
                     None => {}
                 }
@@ -962,7 +962,7 @@ impl Inner {
             "ephemeral": true,
             "dynamicTools": [tool_spec()],
             "config": {"web_search": "disabled"},
-            "serviceName": "freefall",
+            "serviceName": "rustfall",
         });
         if let Some(w) = &self.workdir {
             p["cwd"] = json!(w);
@@ -1007,7 +1007,7 @@ async fn deny(client: &CodexClient, msg: &Map<String, Value>) {
     } else if V1_APPROVALS.contains(&method) {
         client.reply(msg, Some(json!({"decision": "abort"})), None).await;
     } else {
-        client.reply(msg, None, Some(json!({"code": -32601, "message": "not supported by Freefall"}))).await;
+        client.reply(msg, None, Some(json!({"code": -32601, "message": "not supported by rustfall"}))).await;
     }
 }
 
@@ -1065,7 +1065,7 @@ impl Provider for ChatGPTProvider {
                     if method == "item/tool/call" && params.get("tool").and_then(Value::as_str) == Some(TOOL_NAME) && no_ns {
                         let lines = split_lines(params.get("arguments").unwrap_or(&Value::Null));
                         let answer = format!(
-                            "Freefall received {} line(s). Each one goes through its safety gate; you will see the result in the \
+                            "rustfall received {} line(s). Each one goes through its safety gate; you will see the result in the \
                              next screenshot. End your turn now.",
                             lines.len()
                         );
@@ -1079,7 +1079,7 @@ impl Provider for ChatGPTProvider {
                     }
                     deny(&client, &msg).await;
                     let what = if method.is_empty() { "a tool".to_string() } else { method.clone() };
-                    Err(Error::provider(format!("Codex asked for {what}, which Freefall does not allow; the step was stopped")))?;
+                    Err(Error::provider(format!("Codex asked for {what}, which rustfall does not allow; the step was stopped")))?;
                 }
                 match method.as_str() {
                     "item/started" => {
@@ -1089,7 +1089,7 @@ impl Provider for ChatGPTProvider {
                         let allowed = kind.is_some_and(|k| ALLOWED_ITEMS.contains(&k));
                         if !allowed || (kind == Some("dynamicToolCall") && tool != Some(TOOL_NAME)) {
                             let kind = kind.map(str::to_string).unwrap_or_else(|| "None".into());
-                            Err(Error::provider(format!("Codex started a {kind} step, which Freefall does not allow; the step was stopped")))?;
+                            Err(Error::provider(format!("Codex started a {kind} step, which rustfall does not allow; the step was stopped")))?;
                         }
                     }
                     "item/agentMessage/delta" => {
@@ -1134,7 +1134,7 @@ impl Provider for ChatGPTProvider {
 
 pub fn create(model: &str, config: &Config) -> Result<ChatGPTProvider> {
     let data_dir = if config.data_dir.is_empty() {
-        config.env.home().join(".freefall")
+        config.env.home().join(".rustfall")
     } else {
         PathBuf::from(expand_user(&config.data_dir, &config.env.home()))
     };

@@ -212,7 +212,7 @@ pub struct WindowRow {
 }
 
 /// The windows a HID click can land on, front to back. Rows with alpha 0 are
-/// dropped. Freefall's own windows are dropped only when they ignore mouse
+/// dropped. rustfall's own windows are dropped only when they ignore mouse
 /// events (`own_click_through`, by window number); the parts of those that
 /// still take clicks (`own_taking_clicks`) go on top as blocking.
 pub fn click_stack(
@@ -227,7 +227,7 @@ pub fn click_stack(
         .map(|r| StackedWindow {
             rect: *r,
             is_target: false,
-            owner: Some("Freefall".into()),
+            owner: Some("rustfall".into()),
         })
         .collect();
     for w in rows {
@@ -309,8 +309,8 @@ pub fn off_target_message(app: &str, blocker: Option<&StackedWindow>) -> (String
 mod tests {
     use super::*;
     use crate::events::{HeldState, to_os};
-    use freefall_client_core::lines::parse;
-    use freefall_client_core::plan::{Mapping, plan};
+    use rustfall_client_core::lines::parse;
+    use rustfall_client_core::plan::{Mapping, plan};
 
     const MAIN: DisplayGeometry = DisplayGeometry {
         id: 1,
@@ -532,8 +532,8 @@ mod tests {
             owner_name: Some(owner.into()),
         };
         let rows = [
-            row(1, 99, 1.0, "Freefall"),
-            row(2, 99, 1.0, "Freefall"),
+            row(1, 99, 1.0, "rustfall"),
+            row(2, 99, 1.0, "rustfall"),
             row(3, 7, 0.0, "Ghost"),
             row(4, 42, 1.0, "FixtureApp"),
         ];
@@ -545,8 +545,8 @@ mod tests {
         assert_eq!(
             owners,
             [
-                ("Freefall".into(), false),
-                ("Freefall".into(), false),
+                ("rustfall".into(), false),
+                ("rustfall".into(), false),
                 ("FixtureApp".to_string(), true)
             ]
         );

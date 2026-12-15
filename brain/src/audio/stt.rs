@@ -94,7 +94,7 @@ impl Stt for OpenAITranscription {
                 .key
                 .clone()
                 .ok_or_else(|| Error::runtime(format!("no API key for STT {}", self.name())))?;
-            let boundary = format!("freefall-{}", crate::telemetry::random_hex(16));
+            let boundary = format!("rustfall-{}", crate::telemetry::random_hex(16));
             let body = multipart(
                 &boundary,
                 &[("model", &self.model), ("response_format", "json")],

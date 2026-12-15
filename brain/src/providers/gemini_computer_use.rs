@@ -2,7 +2,7 @@
 //!
 //! Calls a Gemini computer-use model with the native `computerUse` tool,
 //! maps its 0-999 grid coordinates into screenshot pixels and streams
-//! Freefall command lines as each action arrives. Unknown or unsupported
+//! rustfall command lines as each action arrives. Unknown or unsupported
 //! actions (and blocked or unconfirmed safety decisions) become `say` lines;
 //! nothing is silently dropped.
 
@@ -201,7 +201,7 @@ fn key_arg(data: &Map<String, Value>) -> Option<String> {
         .and_then(normalize_gemini_key)
 }
 
-/// Convert one Gemini Computer Use function call into Freefall command lines.
+/// Convert one Gemini Computer Use function call into rustfall command lines.
 /// Every returned line parses with `commands::parse_line`.
 pub fn action_to_lines(
     name: &str,

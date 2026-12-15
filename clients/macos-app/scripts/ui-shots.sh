@@ -1,14 +1,14 @@
 #!/bin/sh
 # Capture the Rust app's UI shots into <repo>/.scratch/ui/rust/, each cropped
-# to a Freefall-owned window (never the desktop), named like the Swift app's
+# to a rustfall-owned window (never the desktop), named like the Swift app's
 # shots in .scratch/ui/swift/ for side-by-side comparison.
 #
-#   scripts/ui-shots.sh            (build first: cargo build -p freefall-app)
+#   scripts/ui-shots.sh            (build first: cargo build -p rustfall-app)
 set -eu
 cd "$(dirname "$0")/../../.."
 OUT=".scratch/ui/rust"
 mkdir -p "$OUT"
-APP="${CARGO_TARGET_DIR:-target}/debug/freefall-app"
+APP="${CARGO_TARGET_DIR:-target}/debug/rustfall-app"
 FRAME="$(mktemp -t ffframe)"
 shot() {  # name theme
   : > "$FRAME"

@@ -1,4 +1,4 @@
-//! `freefall-app --shot NAME [--theme light|dark] [--frame-file PATH]`:
+//! `rustfall-app --shot NAME [--theme light|dark] [--frame-file PATH]`:
 //! render one window with sample data so the design can be compared with
 //! the Swift app's shots. No brain, no microphone, no hotkey, nothing saved.
 //! Names: popover, onboarding, onboarding-model, onboarding-share,

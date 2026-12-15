@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use freefall_client_core::protocol::DEFAULT_BRAIN_URL;
+use rustfall_client_core::protocol::DEFAULT_BRAIN_URL;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -22,7 +22,7 @@ pub struct Settings {
     pub countdown: u32,
     pub show_buddy: bool,
     pub follow_cursor: bool,
-    pub let_model_see_freefall: bool,
+    pub let_model_see_rustfall: bool,
     pub onboarded: bool,
     /// Companies accepted in the disclosure; None before the first acceptance.
     pub accepted_recipients: Option<Vec<String>>,
@@ -47,7 +47,7 @@ impl Default for Settings {
             countdown: 3,
             show_buddy: true,
             follow_cursor: true,
-            let_model_see_freefall: false,
+            let_model_see_rustfall: false,
             onboarded: false,
             accepted_recipients: None,
             auto_start_brain: true,
@@ -67,7 +67,7 @@ pub enum Store {
 }
 
 impl Store {
-    /// `~/Library/Application Support/Freefall/app-settings.json`.
+    /// `~/Library/Application Support/rustfall/app-settings.json`.
     pub fn default_file() -> Store {
         Store::File(support_dir().join("app-settings.json"))
     }
@@ -88,7 +88,7 @@ impl Store {
 
 pub fn support_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
-    PathBuf::from(home).join("Library/Application Support/Freefall")
+    PathBuf::from(home).join("Library/Application Support/rustfall")
 }
 
 pub fn read_json<T: serde::de::DeserializeOwned>(p: &Path) -> Option<T> {

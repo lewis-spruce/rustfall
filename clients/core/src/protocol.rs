@@ -1,5 +1,5 @@
 //! Client <-> brain wire contract, v1. The source of truth is
-//! `protocol/freefall-protocol.v1.json`; `clients/core/tests/spec.rs` checks this file
+//! `protocol/rustfall-protocol.v1.json`; `clients/core/tests/spec.rs` checks this file
 //! against it.
 
 use serde::{Deserialize, Serialize};

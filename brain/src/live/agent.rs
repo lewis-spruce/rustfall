@@ -1,5 +1,5 @@
 //! The always-on live session: one realtime model hears the user and watches
-//! the screen; its function calls become Freefall line commands.
+//! the screen; its function calls become rustfall line commands.
 //!
 //! ```text
 //! mic PCM ──────────────┐
@@ -43,15 +43,15 @@ pub fn live_prompt() -> String {
         ("Mac", "cmd")
     };
     format!(
-        r#"You are Freefall, a voice and screen assistant on the user's {os}. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
+        r#"You are rustfall, a voice and screen assistant on the user's {os}. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
 
 Act with tools as soon as the request is clear, even mid-sentence; harmless steps need no permission. Keep spoken replies to a few words and never read out coordinates.
 
 Tools:
-- act(lines): run Freefall command lines in order, one per item:
+- act(lines): run rustfall command lines in order, one per item:
     click @"target"    double @"target"    move @"target"    scroll @"target" 0 5
     type "text"        press enter         press {mod_key}+a       wait 300
-  @"target" is a short description of a visible element ("search field", "Search button", "second result"); Freefall locates it. A ref from find (@t1) also works. Never write pixel coordinates.
+  @"target" is a short description of a visible element ("search field", "Search button", "second result"); rustfall locates it. A ref from find (@t1) also works. Never write pixel coordinates.
   To fill a field: click @"the field", then type "text", then press enter if it should submit.
 - find(target): check whether an element exists and where; returns a ref like t1.
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
@@ -71,7 +71,7 @@ pub fn tools() -> Vec<ToolSpec> {
     vec![
         t(
             "act",
-            "Run Freefall command lines in order (click @\"target\", type \"text\", press KEY, scroll, wait). Use @\"description\" or a find ref instead of coordinates.",
+            "Run rustfall command lines in order (click @\"target\", type \"text\", press KEY, scroll, wait). Use @\"description\" or a find ref instead of coordinates.",
             json!({"type": "object", "properties": {"lines": {"type": "array", "items": {"type": "string"}, "description": "One command per item."}}, "required": ["lines"]}),
         ),
         t(
@@ -852,7 +852,7 @@ impl LiveAgent {
                         .unwrap_or_default();
                     let state = d.get("state").map(value_str).unwrap_or_default();
                     let msg =
-                        format!("[Freefall note] Delegated task #{id} ended ({state}): {note}");
+                        format!("[rustfall note] Delegated task #{id} ended ({state}): {note}");
                     let _ = me.backend.send_text(take_chars(&msg, 500)).await;
                     me.running_tools.fetch_sub(1, Ordering::SeqCst);
                 });
