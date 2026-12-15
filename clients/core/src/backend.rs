@@ -106,8 +106,9 @@ pub trait Accessibility {
 pub trait Input {
     /// `input_backend` in session.create.
     fn name(&self) -> &'static str;
-    /// Post events. Background mode delivers to `target` only (no pointer
-    /// takeover); drive mode posts system input. Checks `cancel` before every
+    /// Post events. Background mode delivers to `target` only, or with no
+    /// target to the app under the events' point (never rustfall's own), and
+    /// never moves the pointer; drive mode posts system input. Checks `cancel` before every
     /// event and sleeps through `cancel.sleep`, so the user can cut a command
     /// short; then returns Err and leaves what it holds for `release_all`.
     /// Returns `observed.via`.

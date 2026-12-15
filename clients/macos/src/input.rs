@@ -2,6 +2,8 @@
 //! (background and drive paths, held-input tracking and release).
 //!
 //! - Background: the bound target only, and the user's pointer never moves.
+//!   With no target (not Private mode): the app under the events' point, else
+//!   the last app posted to, else the frontmost app; never rustfall itself.
 //!   Accessibility first (a left click presses or focuses the element under
 //!   the point, typed text is inserted into the focused field, Return and
 //!   Escape confirm or cancel), else events posted to the target's pid.
@@ -28,7 +30,7 @@ use rustfall_client_core::safety::Cancel;
 
 use crate::ax::{AxNode, ax_click, ax_confirm, ax_insert};
 use crate::events::{self, HeldState, Kind, OsEvent};
-use crate::geometry::{click_stack, off_target, off_target_message};
+use crate::geometry::{click_stack, off_target, off_target_message, pid_at};
 use crate::own_windows;
 use crate::poster::{CgPoster, PostTarget, Poster};
 use crate::process::MacProbe;
@@ -128,8 +130,21 @@ impl MacInput {
         Ok(())
     }
 
-    fn background(&mut self, evs: &[OsEvent], t: TargetBinding, cancel: &Cancel) -> Result<&'static str, String> {
-        let pid = t.pid as i32;
+    /// Executor.swift `targetPID(at:)` with no target app.
+    fn untargeted_pid(&self, evs: &[OsEvent]) -> Option<i32> {
+        let own = std::process::id() as i32;
+        if let Some(p) = evs.iter().find_map(OsEvent::point)
+            && let Some(pid) = pid_at(&sys::window_rows(true), p, own)
+        {
+            return Some(pid);
+        }
+        if let Some(PostTarget::Process(pid)) = self.last_target {
+            return Some(pid);
+        }
+        sys::frontmost_app().map(|a| a.pid).filter(|pid| *pid != own)
+    }
+
+    fn background(&mut self, evs: &[OsEvent], pid: i32, cancel: &Cancel) -> Result<&'static str, String> {
         if self.prefer_ax {
             cancel.check()?;
             let app = AxNode::application(pid);
@@ -191,11 +206,12 @@ impl Input for MacInput {
         match mode {
             Mode::DryRun | Mode::Guide => Err("dry-run and guide never post".into()),
             Mode::Background => {
-                let t = target.ok_or("no_target_app")?;
-                if self.probe.start_time(t.pid) != Some(t.start_time) {
-                    return Err("no_target_app".into());
-                }
-                self.background(&evs, t, cancel)
+                let pid = match target {
+                    Some(t) if self.probe.start_time(t.pid) != Some(t.start_time) => return Err("no_target_app".into()),
+                    Some(t) => t.pid as i32,
+                    None => self.untargeted_pid(&evs).ok_or("no_target_app")?,
+                };
+                self.background(&evs, pid, cancel)
             }
             Mode::Drive => self.drive(&evs, target, cancel),
         }
@@ -259,7 +275,6 @@ mod tests {
         let never = Cancel::never();
         assert!(bg.post(&ev, Mode::DryRun, None, &never).is_err());
         assert!(bg.post(&ev, Mode::Guide, None, &never).is_err());
-        assert_eq!(bg.post(&ev, Mode::Background, None, &never).unwrap_err(), "no_target_app");
         let gone = TargetBinding { pid: u32::MAX / 2, start_time: 1 };
         assert_eq!(bg.post(&ev, Mode::Background, Some(gone), &never).unwrap_err(), "no_target_app");
         let mut drive = MacInput::with_poster(Mode::Drive, true, "FixtureApp", Box::new(rec.clone()));
