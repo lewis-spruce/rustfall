@@ -17,7 +17,7 @@ pub trait FrameSource: Send + Sync {
     fn wait_change_after(&self, t: f64, timeout: f64) -> BoxFuture<'_, Option<Frame>>;
     /// Wait for the first changed frame after `t` (at most `first_timeout`),
     /// then until no further changed frame has arrived for `quiet` seconds
-    /// (the screen settled) or `cap` seconds passed since the call. None when
+    /// (the screen settled) or `cap` seconds passed since that first change. None when
     /// nothing changed in time. Sources without a clock of their own just
     /// report the first change.
     fn wait_stable_after(&self, t: f64, first_timeout: f64, _quiet: f64, _cap: f64) -> BoxFuture<'_, Option<Frame>> {
@@ -133,9 +133,10 @@ impl FrameRing {
 
     /// See [`FrameSource::wait_stable_after`].
     pub async fn wait_stable(&self, t: f64, first_timeout: f64, quiet: f64, cap: f64) -> Option<Frame> {
-        let start = Instant::now();
         self.wait_for(move |f| f.changed && f.t > t, first_timeout).await?;
-        let cap_at = start + Duration::from_secs_f64(cap.max(0.0));
+        // The cap runs from the first reaction: a slow page that reacts late
+        // (first_timeout longer than the cap) still gets its quiet window.
+        let cap_at = Instant::now() + Duration::from_secs_f64(cap.max(0.0));
         let quiet = Duration::from_secs_f64(quiet.max(0.0));
         loop {
             let notified = self.pushed.notified();

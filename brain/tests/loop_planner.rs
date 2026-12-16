@@ -202,6 +202,15 @@ async fn a_good_turn_resets_the_failure_count() {
     assert_eq!(r.status, "done", "{r:?}");
 }
 
+#[tokio::test]
+async fn a_look_between_failures_does_not_reset_the_failure_count() {
+    let scripts = ["click 999 1\n", "say \"hm\"\n", "click 999 2\n", "say \"hm\"\n", "click 999 3\n", "done \"ok\"\n"];
+    let (brain, _s, _c) = flaky(&scripts, quick(|_| {}));
+    let r = brain.run("task").await;
+    assert_eq!(r.status, "error", "{r:?}");
+    assert_eq!(r.turns, 5);
+}
+
 // ----------------------------------------------------------- stuck detection
 
 #[tokio::test]

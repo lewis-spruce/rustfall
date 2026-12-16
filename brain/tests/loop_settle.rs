@@ -105,3 +105,17 @@ async fn waiters_wake_on_a_push_without_polling() {
     assert!(got);
     assert!(pushed.elapsed() < ms(100), "woke late: {:?}", pushed.elapsed());
 }
+
+#[tokio::test]
+async fn a_late_first_reaction_still_gets_its_quiet_window() {
+    let ring = Arc::new(FrameRing::default());
+    // First change after 300 ms, then a change every 30 ms until ~600 ms.
+    let pusher = push_changes(&ring, ms(300), ms(30), 10);
+    let t0 = Instant::now();
+    // The cap (200 ms) is shorter than the wait for the first change.
+    assert!(ring.wait_stable_after(0.0, 1.0, 0.15, 0.2).await.is_some());
+    let took = t0.elapsed();
+    pusher.abort();
+    assert!(took >= ms(480), "gave up as soon as the screen reacted: {took:?}");
+    assert!(took < ms(900), "{took:?}");
+}

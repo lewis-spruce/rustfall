@@ -1597,7 +1597,11 @@ impl Brain {
                 self.settle().await;
                 continue;
             }
-            fail_streak = 0;
+            // Only a turn that ran something resets the count: a look, a say
+            // or a wait between two failing turns is no recovery.
+            if !ran_verbs.is_empty() {
+                fail_streak = 0;
+            }
             if n == 0 && !stopped {
                 strikes += 1;
                 if strikes >= self.cfg.stuck_strikes {
