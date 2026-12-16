@@ -173,6 +173,8 @@ impl Hub {
     }
 
     pub fn with_token(cfg: Config, factories: Factories, token: String) -> Arc<Self> {
+        // App start: what was running when the last brain quit is paused.
+        session::recover_tasks(&cfg);
         Arc::new(Hub { cfg, factories, sessions: Mutex::new(Vec::new()), token })
     }
 
@@ -265,7 +267,7 @@ impl Hub {
         while let Some(Ok(msg)) = source.next().await {
             let result = match msg {
                 Message::Text(t) => s.receive_text(t.as_str()).await,
-                Message::Binary(b) => s.media(&b),
+                Message::Binary(b) => s.media_async(&b).await,
                 Message::Close(_) => break,
                 _ => Ok(()),
             };
