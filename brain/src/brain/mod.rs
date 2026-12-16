@@ -1,4 +1,5 @@
 //! The planner loop: context in, streamed command lines out, dispatched live.
+pub mod planned;
 pub mod planner;
 pub mod prompt;
 

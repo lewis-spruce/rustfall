@@ -17,6 +17,7 @@ use regex::Regex;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
+use super::planned::Planned;
 use super::prompt::{ContextArgs, TurnRecord, build_context, last_n, system_prompt};
 use crate::act::ax::AxElement;
 use crate::act::events::OsEvent;
@@ -38,7 +39,7 @@ use crate::error::{Error, Result};
 use crate::point::{PointDispatch, Pointer};
 use crate::providers::base::{Provider, StreamRequest};
 use crate::pyfmt::{J, py_float_repr, py_repr, py_round, take_chars};
-use crate::safety::gate::{SafetyGate, Verdict};
+use crate::safety::gate::{Hints, SafetyGate, Verdict};
 use crate::safety::killswitch::KillSwitch;
 use crate::tasks::TaskStore;
 use crate::telemetry::Telemetry;
@@ -171,6 +172,9 @@ struct State {
     showed: bool,
     said: Vec<String>,
     table: Option<ElementTable>,
+    /// What the planner expects around each streamed line (focus, held keys,
+    /// the element under a click), by the line's timing record, until it runs.
+    planned: std::collections::HashMap<usize, Hints>,
     last_point: Option<crate::point::PointResult>,
     /// Finished turns, oldest first (the rolling transcript).
     history: Vec<TurnRecord>,
@@ -552,10 +556,15 @@ impl Brain {
         format!("Task: {}\nRecent: {}", s.task, last_n(&s.confirmed, 4).join("; "))
     }
 
-    fn spawn_assess(&self, cmd: &Command, frame: &Frame) -> JoinHandle<Verdict> {
+    fn spawn_assess(&self, cmd: &Command, frame: &Frame, hints: Hints) -> JoinHandle<Verdict> {
         let gate = self.gate.clone();
         let (cmd, frame, context) = (cmd.clone(), frame.clone(), self.context_line());
-        tokio::spawn(async move { gate.assess(&cmd, Some(&frame), &context).await })
+        tokio::spawn(async move { gate.assess_with(&cmd, Some(&frame), &context, &hints).await })
+    }
+
+    /// Key of a line's planned hints: its timing record is unique per line.
+    fn planned_key(timing: &TimingRef) -> usize {
+        Arc::as_ptr(timing) as usize
     }
 
     fn dispatch<'a>(
@@ -675,17 +684,18 @@ impl Brain {
                 }
                 _ => {}
             }
+            let hints = self.st().planned.remove(&Self::planned_key(&timing)).unwrap_or_default();
             let verdict = match assessment {
                 Some(a) => match a.await {
                     Ok(v) => v,
-                    Err(_) => self.gate.assess(&cmd, Some(&frame), &self.context_line()).await,
+                    Err(_) => self.gate.assess_with(&cmd, Some(&frame), &self.context_line(), &hints).await,
                 },
                 None => {
                     let context = self.context_line();
-                    self.gate.assess(&cmd, Some(&frame), &context).await
+                    self.gate.assess_with(&cmd, Some(&frame), &context, &hints).await
                 }
             };
-            let mut verdict = self.gate.finalize(&cmd, verdict).await;
+            let mut verdict = self.gate.finalize_with(&cmd, verdict, &hints).await;
             if verdict.action == "confirm" && (!self.cfg.dry_run || self.gate.live) {
                 // Nobody was asked, yet this run is not a pure dry run (the
                 // planner and the gate disagree on live): fail closed.
@@ -948,7 +958,14 @@ impl Brain {
             Some(store) => store.wait_for(frame.seq as i64, frame.width as i64, frame.height as i64, 0.3).await,
             None => None,
         };
-        self.st().table = table.clone();
+        {
+            let mut s = self.st();
+            s.table = table.clone();
+            s.planned.clear();
+        }
+        // Whatever the last turn's lines did to focus, the screen has moved on.
+        self.gate.reset_focus();
+        let mut planned = Planned::new();
         let request_t = self.clock.now();
         let obs_t = frame.t.max(frame.meta_f64("verified_t").unwrap_or(frame.t));
         // feedback clock: this request includes the frames that showed earlier effects
@@ -1083,10 +1100,14 @@ impl Brain {
                         t.line_start_t = Some(ls.unwrap_or(now));
                         t.line_done_t = Some(now);
                         self.say(&format!("cmd {turn}.{n_cmds}  {}", c.raw));
-                        let assessment = self.spawn_assess(&c, &frame);
+                        let hints = planned.hints(&c, table.as_ref());
+                        planned.advance(&c, &hints);
+                        let timing = Arc::new(Mutex::new(t));
+                        self.st().planned.insert(Self::planned_key(&timing), hints.clone());
+                        let assessment = self.spawn_assess(&c, &frame, hints);
                         assessments.push(assessment.abort_handle());
                         let is_done = c.verb == "done";
-                        let _ = tx.send(Some((c, Arc::new(Mutex::new(t)), Some(assessment))));
+                        let _ = tx.send(Some((c, timing, Some(assessment))));
                         if is_done {
                             done_queued = true;
                         }

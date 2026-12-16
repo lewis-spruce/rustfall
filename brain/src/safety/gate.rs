@@ -780,31 +780,36 @@ impl SafetyGate {
     }
 
     /// Where keyboard focus is after a line that runs, in command order.
-    /// Unknown unless certain: `focus #N`, a plain line typed with `type #N`
-    /// and `press #N` on a text field leave focus on that element; caret
-    /// keys and plain typing leave it where it was. Everything else (a click,
-    /// any other key, `open`, a Tab or newline in typed text, a held key
-    /// that is not a modifier) may move it anywhere.
     fn track_focus(&self, cmd: &Command) {
-        // Keys that only move a caret or edit text in place.
-        const STAYS: &[&str] = &["up", "down", "left", "right", "home", "end", "pageup", "pagedown", "shift", "delete"];
         let mut focus = self.focus.lock().unwrap();
-        match cmd.verb.as_str() {
-            "el_focus" => *focus = cmd.element().cloned(),
-            "el_type" => *focus = cmd.element().filter(|_| plain_line(cmd.text().unwrap_or(""))).cloned(),
-            "el_press" => *focus = cmd.element().filter(|e| is_text_role(e)).cloned(),
-            "type" if !plain_line(cmd.text().unwrap_or("")) => *focus = None,
-            "press" if !cmd.keys().iter().all(|k| STAYS.contains(&normalize_key(k))) => *focus = None,
-            "hold" | "release" => {
-                let modifier = matches!(&cmd.args, Args::Key { modifier: Some(true), .. });
-                let stays = cmd.key().is_some_and(|k| STAYS.contains(&normalize_key(k)));
-                if cmd.key() == Some("mouse") || cmd.key() == Some("all") || !(modifier || stays) {
-                    *focus = None;
-                }
-            }
-            "click" | "double" | "drag" | "open" => *focus = None,
-            _ => {}
+        *focus = focus_after(cmd, focus.as_ref());
+    }
+}
+
+/// Where keyboard focus is after `cmd` runs, given where it was. Unknown
+/// unless certain: `focus #N`, a plain line typed with `type #N` and `press
+/// #N` on a text field leave focus on that element; caret keys and plain
+/// typing leave it where it was. Everything else (a click, any other key,
+/// `open`, a Tab or newline in typed text, a held key that is not a
+/// modifier) may move it anywhere. The planner walks the same function over
+/// lines that have not run yet.
+pub fn focus_after(cmd: &Command, before: Option<&Element>) -> Option<Element> {
+    // Keys that only move a caret or edit text in place.
+    const STAYS: &[&str] = &["up", "down", "left", "right", "home", "end", "pageup", "pagedown", "shift", "delete"];
+    let keep = || before.cloned();
+    match cmd.verb.as_str() {
+        "el_focus" => cmd.element().cloned(),
+        "el_type" => cmd.element().filter(|_| plain_line(cmd.text().unwrap_or(""))).cloned(),
+        "el_press" => cmd.element().filter(|e| is_text_role(e)).cloned(),
+        "type" if !plain_line(cmd.text().unwrap_or("")) => None,
+        "press" if !cmd.keys().iter().all(|k| STAYS.contains(&normalize_key(k))) => None,
+        "hold" | "release" => {
+            let modifier = matches!(&cmd.args, Args::Key { modifier: Some(true), .. });
+            let stays = cmd.key().is_some_and(|k| STAYS.contains(&normalize_key(k)));
+            if cmd.key() == Some("mouse") || cmd.key() == Some("all") || !(modifier || stays) { None } else { keep() }
         }
+        "click" | "double" | "drag" | "open" => None,
+        _ => keep(),
     }
 }
 

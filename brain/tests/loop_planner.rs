@@ -563,3 +563,146 @@ async fn it_and_there_no_longer_trigger_grounding() {
     h2.brain.run("move those files").await;
     assert!(asked_target(&h2));
 }
+
+// ------------------------------------------------ planned focus, held keys, clicks
+
+fn table_json(seq: u64, els: serde_json::Value) -> serde_json::Value {
+    json!({ "table": "t1", "frame_seq": seq, "frame": [1280, 831], "elements": els })
+}
+
+fn el(n: i64, role: &str, title: &str, x: i64, y: i64) -> serde_json::Value {
+    json!({ "n": n, "role": role, "title": title, "x": x, "y": y, "w": 80, "h": 30 })
+}
+
+/// Accepts every command, element commands included (a client would).
+struct OkSink(Arc<KillSwitch>);
+
+impl CommandSink for OkSink {
+    fn held_describe(&self) -> String {
+        String::new()
+    }
+    fn killswitch(&self) -> Arc<KillSwitch> {
+        self.0.clone()
+    }
+    fn execute<'a>(&'a self, cmd: &'a Command, _frame: Option<&'a Frame>) -> BoxFuture<'a, Result<ExecResult>> {
+        Box::pin(
+            async move { Ok(ExecResult { command: cmd.clone(), events: vec![], posted_t: None, injected: false, error: None }) },
+        )
+    }
+    fn release_all(&self) -> Vec<OsEvent> {
+        vec![]
+    }
+}
+
+/// `risk` is a level of the decider's scale: 0 is harmless, 4 the top.
+fn ok_rig(scripts: Vec<String>, risk: i64) -> (Brain, Arc<FrameRing>, Arc<FakeDecider>) {
+    let provider = FakeProvider::new("scripted", Some(scripts));
+    let d = Arc::new(FakeDecider::with(&[("risk", json!(risk)), ("step_done", json!(0.9))]));
+    let sink: Arc<dyn CommandSink> = Arc::new(OkSink(Arc::new(KillSwitch::default())));
+    let (brain, ring) = rig_with(Arc::new(provider), Some(sink), quick(|c| c.coordinate_space = "pixels".into()), d.clone());
+    (brain, ring, d)
+}
+
+/// Run `script` (one turn, then done) against a client that sent `els`;
+/// the verdict of each command line, in order.
+async fn verdicts(script: &str, els: Option<serde_json::Value>, risk: i64, task: &str) -> Vec<String> {
+    verdicts_and_asks(script, els, risk, task).await.0
+}
+
+/// The same, plus the text of every risk question the decider was asked.
+async fn verdicts_and_asks(script: &str, els: Option<serde_json::Value>, risk: i64, task: &str) -> (Vec<String>, Vec<String>) {
+    let (mut brain, ring, d) = ok_rig(vec![script.to_string(), "done \"ok\"\n".to_string()], risk);
+    if let Some(els) = els {
+        let store = Arc::new(ElementStore::new());
+        store.receive(&table_json(ring.newest().unwrap().seq, els)).unwrap();
+        brain.elements = Some(store);
+    }
+    let r = brain.run(task).await;
+    let first_turn = r.timings.iter().filter(|t| t.turn == 1);
+    let v = first_turn.map(|t| t.extra_str("verdict").unwrap_or("none").to_string()).collect();
+    (v, d.calls().into_iter().map(|c| c.text).collect())
+}
+
+#[tokio::test]
+async fn type_into_a_search_field_then_return_does_not_ask() {
+    let els = json!([el(3, "AXSearchField", "Search", 100, 100)]);
+    let v = verdicts("type #3 \"cats\"\npress return\n", Some(els), 0, "look up cats").await;
+    assert_eq!(v, ["allow", "allow"], "the planner knows #3 has focus by the time return runs");
+}
+
+#[tokio::test]
+async fn return_asks_when_nothing_tells_the_planner_where_focus_is() {
+    // No element table: `type "cats"` leaves focus unknown, so Return asks.
+    let v = verdicts("type \"cats\"\npress return\n", None, 0, "look up cats").await;
+    assert_eq!(v, ["allow", "confirm"]);
+    // A press of #N on a button does not put focus in a text field.
+    let els = json!([el(2, "AXButton", "Go", 10, 10)]);
+    let v = verdicts("press #2\npress return\n", Some(els), 0, "t").await;
+    assert_eq!(v[1], "confirm");
+}
+
+#[tokio::test]
+async fn a_message_field_follows_the_gate_rules_not_the_task_wording() {
+    let els = || Some(json!([el(4, "AXTextField", "Message", 100, 100)]));
+    let script = "type #4 \"hello\"\npress return\n";
+    // Not a risky name: a low score passes, a high score asks.
+    assert_eq!(verdicts(script, els(), 0, "send the message to Dana").await, ["allow", "allow"]);
+    assert_eq!(verdicts(script, els(), 4, "send the message to Dana").await[1], "confirm");
+    // A field whose own name says send asks whatever the score.
+    let named = Some(json!([el(4, "AXTextField", "Send message", 100, 100)]));
+    assert_eq!(verdicts(script, named, 0, "t").await[1], "confirm");
+}
+
+#[tokio::test]
+async fn a_pixel_click_on_delete_confirms() {
+    let els = json!([el(7, "AXButton", "Delete", 100, 100), el(8, "AXButton", "Cancel", 300, 100)]);
+    let v = verdicts("click 120 110\nclick 320 110\n", Some(els), 0, "t").await;
+    assert_eq!(v[0], "confirm", "the element under the click is Delete");
+    // Cancel backs out: an ordinary click.
+    assert_eq!(v[1], "allow");
+}
+
+#[tokio::test]
+async fn hold_mouse_after_a_move_onto_delete_confirms() {
+    let els = json!([el(7, "AXButton", "Delete", 100, 100)]);
+    let v = verdicts("move 120 110\nhold mouse\n", Some(els), 0, "t").await;
+    assert_eq!(v[1], "confirm");
+}
+
+#[tokio::test]
+async fn a_click_into_a_text_field_then_return_does_not_ask() {
+    let els = json!([el(3, "AXTextField", "Search", 100, 100)]);
+    let v = verdicts("click 120 110\ntype \"cats\"\npress return\n", Some(els), 0, "t").await;
+    assert_eq!(v[2], "allow");
+    // Clicking elsewhere (no element there) leaves focus unknown.
+    let els = json!([el(3, "AXTextField", "Search", 100, 100)]);
+    let v = verdicts("click 600 600\ntype \"cats\"\npress return\n", Some(els), 0, "t").await;
+    assert_eq!(v[2], "confirm");
+}
+
+#[tokio::test]
+async fn hold_cmd_then_type_d_is_cmd_d() {
+    let els = || Some(json!([el(3, "AXSearchField", "Search", 100, 100)]));
+    // Held Cmd makes the typed letter a chord: the scorer is told, and Cmd+Shift+D (send) asks.
+    let (v, asks) = verdicts_and_asks("hold cmd\ntype \"d\"\nrelease cmd\n", els(), 0, "t").await;
+    assert_eq!(v, ["allow", "allow", "allow"]);
+    assert!(
+        asks.iter().any(|a| a.contains("type \"d\"") && a.contains("shortcuts with them): cmd")),
+        "the held key never reached the gate: {asks:?}"
+    );
+    let v = verdicts("hold cmd\nhold shift\ntype \"d\"\nrelease all\n", els(), 0, "t").await;
+    assert_eq!(v[2], "confirm", "{v:?}");
+}
+
+#[tokio::test]
+async fn focus_is_unknown_again_at_the_next_turn() {
+    let scripts = ["type #3 \"cats\"\n", "press return\n", "done \"ok\"\n"].map(String::from).to_vec();
+    let (mut brain, ring, _) = ok_rig(scripts, 0);
+    let store = Arc::new(ElementStore::new());
+    store.receive(&table_json(ring.newest().unwrap().seq, json!([el(3, "AXSearchField", "Search", 100, 100)]))).unwrap();
+    brain.elements = Some(store);
+    let r = brain.run("t").await;
+    let by_turn = |n: i64| r.timings.iter().find(|t| t.turn == n).and_then(|t| t.extra_str("verdict")).map(str::to_string);
+    assert_eq!(by_turn(1).as_deref(), Some("allow"));
+    assert_eq!(by_turn(2).as_deref(), Some("confirm"), "the screen may have changed between turns");
+}
