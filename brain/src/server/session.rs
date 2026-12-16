@@ -30,6 +30,7 @@ use crate::memory::{Memory, sanitize};
 use crate::privacy::FrameGuard;
 use crate::providers::base::{Provider, StreamRequest, StreamTiming, TextStream};
 use crate::pyfmt::{J, take_chars};
+use crate::safety::gate::Hints;
 use crate::tasks::{Recent, Task, TaskStore};
 use crate::telemetry::Telemetry;
 use crate::types::Frame;
@@ -173,6 +174,8 @@ struct State {
     target_app: Option<String>,
     capture_mode: String,
     confirmations: bool,
+    /// The client asked to show its work (session.create `show_work`).
+    show_work: bool,
     last_error: Option<String>,
     capabilities: HashSet<String>,
     acted: Vec<(f64, String, String)>,
@@ -339,6 +342,13 @@ impl Session {
     }
     pub fn confirmations(&self) -> bool {
         self.st().confirmations
+    }
+    /// Whether this task shows its work: the user asked (a client on macOS
+    /// key bindings), the mode acts for real, and the session is not bound to
+    /// one app (Private mode may not open another).
+    pub fn shows_work(&self, mode: &str) -> bool {
+        let st = self.st();
+        st.show_work && st.target_app.is_none() && matches!(mode, "background" | "drive")
     }
     pub fn capture_mode(&self) -> String {
         self.st().capture_mode.clone()
@@ -582,6 +592,7 @@ impl Session {
         if data.get("confirmations") == Some(&Value::Bool(false)) {
             st.confirmations = false;
         }
+        st.show_work = data.get("show_work") == Some(&Value::Bool(true));
         let status = st.status.clone();
         let screen = st.target_app.is_none() && st.capabilities.contains(FRONTMOST_TABLES);
         drop(st);
@@ -1096,6 +1107,7 @@ impl Session {
             app_response_timeout_s: cfg.app_response_timeout_s,
             coordinate_space: cfg.coordinate_space.clone(),
             guide,
+            show_work: self.shows_work(&mode),
             ..BrainConfig::default()
         };
         let ring: Arc<dyn FrameSource> = self.ring.clone();
@@ -1639,15 +1651,26 @@ impl Session {
                 return Out::Instant("No screen frame yet: rustfall needs Screen Recording to act.".into());
             };
             let pointer = self.pointer_px(&frame);
-            let lines = match instant::plan(&intent, frame.width as i64, frame.height as i64, pointer) {
+            // Showing its work: a site opens the way a person opens it.
+            let shown = if self.shows_work(&self.mode()) { instant::plan_shown(&intent) } else { None };
+            let lines = match shown
+                .clone()
+                .map(Ok)
+                .unwrap_or_else(|| instant::plan(&intent, frame.width as i64, frame.height as i64, pointer))
+            {
                 Ok(l) => l,
                 Err(e) => return Out::Instant(e.0),
             };
+            // Return follows an address typed into a new tab's address bar.
+            let hints: Vec<Hints> = lines
+                .iter()
+                .map(|l| Hints { focus: (shown.is_some() && l == "press return").then(instant::address_bar), ..Hints::default() })
+                .collect();
             let Ok(b) = self.brain(None, decider.as_deref(), false, Some(Arc::new(NoModel))) else {
                 return Out::Failed;
             };
             self.publish_tasks();
-            match b.raw(&lines).await {
+            match b.raw_with(&lines, &hints).await {
                 Ok(_) => Out::Ran(Box::new(b), lines.len()),
                 Err(_) => Out::Failed,
             }

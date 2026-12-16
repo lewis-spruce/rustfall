@@ -18,7 +18,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use super::planned::Planned;
-use super::prompt::{ContextArgs, TurnRecord, build_context, last_n, system_prompt};
+use super::prompt::{ContextArgs, TurnRecord, build_context, last_n, system_prompt_for};
 use crate::act::ax::AxElement;
 use crate::act::events::OsEvent;
 use crate::act::executor::CommandSink;
@@ -71,6 +71,9 @@ pub struct BrainConfig {
     pub coordinate_space: String,
     /// Guide mode: every line outside GUIDE_VERBS is refused here.
     pub guide: bool,
+    /// The user wants to watch the work: the prompt has the model visit
+    /// websites by opening a tab and typing the address.
+    pub show_work: bool,
     /// After a mutating turn, wait until the screen has not changed for this
     /// long (seconds) before the next look. Longer than one frame interval
     /// (4 fps = 0.25 s), or an animation looks settled between frames.
@@ -103,6 +106,7 @@ impl Default for BrainConfig {
             show_events: true,
             coordinate_space: "auto".into(),
             guide: false,
+            show_work: false,
             settle_quiet_s: 0.35,
             settle_cap_s: 2.5,
             key_response_timeout_s: 0.6,
@@ -649,6 +653,12 @@ impl Brain {
     /// the newest frame first, then dispatch in order until one is denied or
     /// the run is interrupted. Returns the confirmed lines.
     pub async fn raw(&self, lines: &[String]) -> Result<Vec<String>> {
+        self.raw_with(lines, &[]).await
+    }
+
+    /// `raw` with what the gate may assume before line `i` (`hints[i]`):
+    /// for a script whose own earlier lines settle where the focus is.
+    pub async fn raw_with(&self, lines: &[String], hints: &[Hints]) -> Result<Vec<String>> {
         let frame = self.ring.newest();
         let Some(frame) = frame.filter(|_| !lines.is_empty()) else {
             return Err(Error::value("need a frame and at least one command"));
@@ -675,7 +685,11 @@ impl Brain {
             timing.frame_t = Some(frame.t);
             (timing.request_t, timing.headers_t) = (Some(t), Some(t));
             (timing.line_start_t, timing.line_done_t) = (Some(t), Some(t));
-            self.dispatch(cmd, Arc::new(Mutex::new(timing)), frame.clone(), None).await?;
+            let timing = Arc::new(Mutex::new(timing));
+            if let Some(h) = hints.get(i) {
+                self.st().planned.insert(Self::planned_key(&timing), h.clone());
+            }
+            self.dispatch(cmd, timing, frame.clone(), None).await?;
             let denied = self.st().timings.last().is_some_and(|t| t.lock().unwrap().extra_str("verdict") == Some("deny"));
             if self.stopped_or_interrupted() || denied {
                 break;
@@ -1083,11 +1097,12 @@ impl Brain {
         };
         // Constant for the whole session (the element and pointer commands are
         // always described, "when listed"), so a provider's prompt cache hits.
-        let prompt = system_prompt(
+        let prompt = system_prompt_for(
             &self.space,
             self.pointer.is_some() && !self.cfg.guide,
             self.elements.is_some() && self.element_commands,
             self.cfg.guide,
+            self.cfg.show_work,
         );
         let messages = vec![Message::system(prompt), Message::user(context.clone())];
         let confirmed_before = self.st().confirmed.len();

@@ -268,6 +268,67 @@ pub fn plan(intent: &Intent, width: i64, height: i64, pointer: Option<(i64, i64)
     })
 }
 
+/// The name the client resolves to the browser to use: the one in front if
+/// it is a browser, else the default browser (`clients/macos/src/open.rs`).
+pub const DEFAULT_BROWSER: &str = "default browser";
+
+/// `text` as a web address by the client's rule (`web_address` in
+/// `clients/macos/src/open.rs`): `host[/path]` whose host has a dot, only
+/// ASCII letters, digits, `-` and `.`, and a letters-only top level other
+/// than `app`; no credentials, port, scheme or spaces. Typed into an address
+/// bar as written.
+pub fn is_web_address(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() || t != text || t.starts_with('-') || t.contains("://") || t.contains(':') || t.contains('@') {
+        return false;
+    }
+    if t.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\' || !c.is_ascii_graphic()) {
+        return false;
+    }
+    let end = t.find(['/', '?', '#']).unwrap_or(t.len());
+    let host = t[..end].strip_suffix('.').unwrap_or(&t[..end]).to_ascii_lowercase();
+    let labels: Vec<&str> = host.split('.').collect();
+    let ok = |l: &&str| {
+        !l.is_empty()
+            && l.len() <= 63
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    let tld = labels.last().copied().unwrap_or("");
+    labels.len() >= 2
+        && host.len() <= 253
+        && labels.iter().all(ok)
+        && tld.chars().all(|c| c.is_ascii_alphabetic())
+        && tld != "app"
+}
+
+/// "Show its work": `open <web address>` as a person does it, the lines in
+/// order: the browser forward, a new tab, the address typed, Return. None
+/// for anything else (an app, a folder, a scroll), which runs as `plan`
+/// says. Pure; whether to use it is the session's call (mode, setting).
+pub fn plan_shown(intent: &Intent) -> Option<Vec<String>> {
+    if intent.kind != "open" || !is_web_address(&intent.text) {
+        return None;
+    }
+    Some(vec![
+        format!("open {}", quote(DEFAULT_BROWSER)),
+        "press cmd+t".into(),
+        format!("type {}", quote(&intent.text)),
+        "press return".into(),
+    ])
+}
+
+/// What the gate may assume about the line after `plan_shown`'s `type`: a new
+/// tab's address bar has the focus, a plain text field, so Return there loads
+/// what was typed rather than pressing some button.
+pub fn address_bar() -> crate::commands::Element {
+    let mut el = crate::commands::Element::new();
+    el.insert("role".into(), Value::String("AXTextField".into()));
+    el.insert("title".into(), Value::String("Search or enter website name".into()));
+    el
+}
+
 /// Global Quartz point -> pixels of `frame`, or None when outside it.
 /// A cropped frame carries `region` [x, y, w, h] in global points; a
 /// whole-display frame maps through its display's origin and size.
@@ -417,6 +478,48 @@ mod tests {
         let line = &plan(&m("type \"sudo rm -rf /\"").unwrap(), 10, 10, None).unwrap()[0];
         let c = parse_line(line, LineOpts::default()).unwrap();
         assert_eq!(gate.check(c.command().unwrap(), None, "").await.action, "deny");
+    }
+
+    #[test]
+    fn web_addresses_follow_the_clients_rule() {
+        for ok in ["lichess.org", "www.example.co.uk/a?b=c", "Lichess.ORG", "example.com/search?q=a%20b", "news.ycombinator.com"]
+        {
+            assert!(is_web_address(ok), "{ok}");
+        }
+        for bad in [
+            "Safari",
+            "Downloads",
+            "Notes.app",
+            "~/Projects",
+            "a/b",
+            "https://lichess.org",
+            "user@example.com",
+            "example.com:8080",
+            "-a.com",
+            "a..com",
+            "exa mple.com",
+            "127.0.0.1",
+            "bücher.de",
+            "System Settings",
+            "",
+        ] {
+            assert!(!is_web_address(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_site_is_opened_the_way_a_person_does() {
+        let site = m("open lichess.org").unwrap();
+        assert_eq!(
+            plan_shown(&site).unwrap(),
+            vec!["open \"default browser\"", "press cmd+t", "type \"lichess.org\"", "press return"]
+        );
+        for text in ["open Safari", "open Downloads", "scroll down", "type lichess.org", "press return"] {
+            assert_eq!(plan_shown(&m(text).unwrap()), None, "{text}");
+        }
+        for line in plan_shown(&site).unwrap() {
+            assert!(matches!(parse_line(&line, LineOpts::size(640, 400)), Some(Parsed::Command(_))), "{line}");
+        }
     }
 
     #[test]

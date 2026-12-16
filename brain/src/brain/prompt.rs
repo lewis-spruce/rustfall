@@ -57,8 +57,21 @@ fn fill(os_name: &str, modifier: &str, shortcuts: &str, open: &str) -> String {
         .replace("{open}", open)
 }
 
+/// With "show its work" on: websites are visited the way a person does it,
+/// so the user can watch; `open` stays for apps and folders.
+const MAC_OPEN_SHOWN: &str = "open \"name\"               (an app or a folder: open \"Safari\", open \"Downloads\"; open \"default browser\" brings the browser forward. To visit a website do not write open \"https://...\": bring the browser forward, press cmd+t, type the address and press return, as a person would)\n";
+
 pub fn mac_prompt() -> String {
     fill("macOS", "cmd", MAC_SHORTCUTS, MAC_OPEN)
+}
+
+/// The macOS prompt for a session that shows its work.
+pub fn mac_prompt_shown() -> String {
+    fill("macOS", "cmd", &MAC_SHORTCUTS.replace("app, folder or website, write open \"name\" (open \"Slack\")", "app or folder, write open \"name\" (open \"Slack\")"), MAC_OPEN_SHOWN)
+        .replace(
+            "- If the app you need",
+            "- To visit a website: open \"default browser\", press cmd+t, type \"the address\", press return. Never open a website with open \"https://...\".\n- If the app you need",
+        )
 }
 
 pub fn windows_prompt() -> String {
@@ -122,7 +135,18 @@ point #N "label"          (point at element #N; exact, use it whenever the eleme
 /// `pointer`: add the `point "..."` line. `elements`: add the element
 /// commands (only when this turn has a table). `guide`: the teaching prompt.
 pub fn system_prompt(space: &str, pointer: bool, elements: bool, guide: bool) -> String {
-    let mut prompt = if guide { GUIDE_PROMPT.to_string() } else { platform_prompt() };
+    system_prompt_for(space, pointer, elements, guide, false)
+}
+
+/// `show_work`: the user wants to watch (macOS prompt only).
+pub fn system_prompt_for(space: &str, pointer: bool, elements: bool, guide: bool, show_work: bool) -> String {
+    let mut prompt = if guide {
+        GUIDE_PROMPT.to_string()
+    } else if show_work && !cfg!(windows) {
+        mac_prompt_shown()
+    } else {
+        platform_prompt()
+    };
     if space == NORM1000 {
         prompt = prompt.replace("coordinates are pixels in the attached screenshot, origin top-left", GRID_NOTE);
         if guide {
@@ -310,4 +334,26 @@ pub fn build_context(a: &ContextArgs, frame: &Frame) -> String {
     }
     lines.push(format!("Turn {}. Reply with command lines only.", a.turn));
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn showing_its_work_changes_only_how_sites_are_visited() {
+        let plain = system_prompt_for("pixels", false, false, false, false);
+        assert_eq!(plain, system_prompt("pixels", false, false, false), "off is the owner's prompt, unchanged");
+        assert!(plain.contains("open \"lichess.org\""));
+        let shown = system_prompt_for("pixels", false, false, false, true);
+        assert!(!shown.contains("open \"lichess.org\""));
+        assert!(shown.contains("cmd+t, type \"the address\", press return"));
+        assert!(shown.contains("Never open a website with open \"https://...\""));
+        // Apps and folders still launch with open.
+        assert!(shown.contains("open \"Safari\"") && shown.contains("open \"Downloads\""));
+        assert!(shown.contains("start or switch to any app or folder, write open \"name\""));
+        // Guide never acts, so it never shows work.
+        assert_eq!(system_prompt_for("pixels", false, false, true, true), system_prompt("pixels", false, false, true));
+    }
 }
