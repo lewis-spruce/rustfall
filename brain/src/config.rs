@@ -219,6 +219,10 @@ pub struct Config {
     pub max_turns: i64,
     pub max_seconds: f64,
     pub max_tokens: i64,
+    /// Planner reasoning effort for OpenAI reasoning models (gpt-5*, gpt-6*,
+    /// o*): none | low | medium | high; "" = the model's default. Thinking
+    /// tokens count against max_tokens and delay the first command.
+    pub reasoning_effort: String,
     pub frames_per_turn: i64,
     pub app_response_timeout_s: f64,
     /// auto (per provider) | pixels | norm1000
@@ -263,7 +267,7 @@ config_fields! {
     provider: Str, decider: Str, dry_run: Bool,
     max_edge: Int, fps: Float, jpeg_quality: Int, change_threshold: Float, heartbeat_s: Float, ring_size: Int,
     display: Int, exclude_bundle_ids: List,
-    max_turns: Int, max_seconds: Float, max_tokens: Int, frames_per_turn: Int, app_response_timeout_s: Float,
+    max_turns: Int, max_seconds: Float, max_tokens: Int, reasoning_effort: Str, frames_per_turn: Int, app_response_timeout_s: Float,
     coordinate_space: Str,
     risk_threshold: Float, risk_timeout_s: Float, risk_check: Str, confirmations: Bool,
     pointer: Str, dexter_url: Str, pointer_max_seconds: Float, pointer_max_presses: Int, pointer_guard_box: Str,
@@ -303,7 +307,10 @@ impl Config {
             exclude_bundle_ids: Vec::new(),
             max_turns: 6,
             max_seconds: 120.0,
-            max_tokens: 600,
+            // Room for a reasoning model's thinking as well as its lines:
+            // at 600 a long think ended the reply before any command.
+            max_tokens: 1500,
+            reasoning_effort: "low".into(),
             frames_per_turn: 1,
             app_response_timeout_s: 1.5,
             coordinate_space: "auto".into(),

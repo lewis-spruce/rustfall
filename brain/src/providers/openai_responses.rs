@@ -38,6 +38,15 @@ pub struct OpenAIResponses {
     pub base_url: String,
     pub timing: TimingCell,
     pub transport: Option<Arc<dyn Transport>>,
+    /// Sent as reasoning.effort to reasoning models only; "" = model default.
+    pub reasoning_effort: String,
+}
+
+/// OpenAI's reasoning families take `reasoning.effort`; others reject it.
+fn reasons(model: &str) -> bool {
+    model.starts_with("gpt-5")
+        || model.starts_with("gpt-6")
+        || (model.starts_with('o') && model[1..].starts_with(|c: char| c.is_ascii_digit()))
 }
 
 impl OpenAIResponses {
@@ -48,7 +57,12 @@ impl OpenAIResponses {
             base_url: base_url.trim_end_matches('/').into(),
             timing: timing_cell(),
             transport: None,
+            reasoning_effort: String::new(),
         }
+    }
+    pub fn with_reasoning_effort(mut self, effort: &str) -> Self {
+        self.reasoning_effort = effort.trim().to_string();
+        self
     }
     pub fn with_transport(mut self, t: Arc<dyn Transport>) -> Self {
         self.transport = Some(t);
@@ -72,6 +86,9 @@ impl Provider for OpenAIResponses {
             "store": false,
             "max_output_tokens": req.max_tokens,
         });
+        if !self.reasoning_effort.is_empty() && reasons(&self.model) {
+            body["reasoning"] = json!({"effort": self.reasoning_effort});
+        }
         if !req.tools.is_empty() {
             body["tools"] = Value::Array(
                 req.tools
@@ -153,5 +170,20 @@ impl Provider for OpenAIResponses {
 pub fn create(model: &str, config: &Config) -> Result<OpenAIResponses> {
     let base = config.base_url("openai")?;
     let base = if base.is_empty() { "https://api.openai.com/v1".to_string() } else { base };
-    Ok(OpenAIResponses::new(model, config.api_key("openai"), &base))
+    Ok(OpenAIResponses::new(model, config.api_key("openai"), &base).with_reasoning_effort(&config.reasoning_effort))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reasons;
+
+    #[test]
+    fn only_reasoning_models_get_an_effort() {
+        for m in ["gpt-6-luna", "gpt-5.1", "o3", "o4-mini"] {
+            assert!(reasons(m), "{m}");
+        }
+        for m in ["gpt-4.1", "gpt-4o", "omni-moderation", "o"] {
+            assert!(!reasons(m), "{m}");
+        }
+    }
 }

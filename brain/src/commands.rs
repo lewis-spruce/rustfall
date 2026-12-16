@@ -987,14 +987,16 @@ impl<'a> LineParser<'a> {
         while let Some(pos) = self.buffer.find('\n') {
             let line = self.buffer[..pos].to_string();
             self.buffer.drain(..=pos);
-            out.extend(self.line(&line));
+            for part in unglue(&line) {
+                out.extend(self.line(part));
+            }
         }
         out
     }
 
     pub fn flush(&mut self) -> Vec<Parsed> {
         let line = std::mem::take(&mut self.buffer);
-        if line.trim().is_empty() { Vec::new() } else { self.line(&line) }
+        if line.trim().is_empty() { Vec::new() } else { unglue(&line).into_iter().flat_map(|p| self.line(p)).collect() }
     }
 
     fn line(&mut self, line: &str) -> Vec<Parsed> {
@@ -1034,6 +1036,42 @@ impl<'a> LineParser<'a> {
             }
         }
     }
+}
+
+/// Split lines a model glued together without a newline, after a closing
+/// quote: `open "Slack"say "Hi"` -> `open "Slack"`, `say "Hi"`. Otherwise the
+/// rest would become part of the quoted text (an app named `Slack"say "Hi`).
+pub fn unglue(line: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut quotes = 0;
+    let mut escaped = false;
+    for (i, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' => escaped = true,
+            '"' => {
+                quotes += 1;
+                let rest = &line[i + 1..];
+                let verb = rest.split([' ', '"']).next().unwrap_or("");
+                let after = rest.get(verb.len()..).unwrap_or("");
+                if quotes % 2 == 0
+                    && VERBS.contains(&verb)
+                    && (after.is_empty() || after.starts_with(' ') || after.starts_with('"'))
+                {
+                    parts.push(&line[start..=i]);
+                    start = i + 1;
+                    quotes = 0;
+                }
+            }
+            _ => {}
+        }
+    }
+    parts.push(&line[start..]);
+    parts
 }
 
 pub fn parse_all(
