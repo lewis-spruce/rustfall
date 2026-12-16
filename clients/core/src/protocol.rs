@@ -25,6 +25,9 @@ pub mod ev {
     pub const LIVE_STOP: &str = "live.stop";
     pub const AX_RESULT: &str = "ax.result";
     pub const AX_ELEMENTS: &str = "ax.elements";
+    pub const MEMORY_GET: &str = "memory.get";
+    pub const MEMORY_SET: &str = "memory.set";
+    pub const MEMORY_CLEAR: &str = "memory.clear";
     // brain -> client
     pub const SESSION_CREATED: &str = "session.created";
     pub const LABEL_UPDATED: &str = "computer.label.updated";
@@ -41,9 +44,11 @@ pub mod ev {
     pub const LIVE_TRANSCRIPT: &str = "live.transcript";
     pub const LIVE_ACTIVITY: &str = "live.activity";
     pub const AX_QUERY: &str = "ax.query";
+    pub const MEMORY_STATE: &str = "memory.state";
+    pub const TASK_INPUT: &str = "task.input";
 }
 
-pub const CLIENT_TO_BRAIN: [&str; 15] = [
+pub const CLIENT_TO_BRAIN: [&str; 18] = [
     ev::SESSION_CREATE,
     ev::INPUT_TEXT_APPEND,
     ev::INPUT_AUDIO_END,
@@ -59,8 +64,11 @@ pub const CLIENT_TO_BRAIN: [&str; 15] = [
     ev::LIVE_STOP,
     ev::AX_RESULT,
     ev::AX_ELEMENTS,
+    ev::MEMORY_GET,
+    ev::MEMORY_SET,
+    ev::MEMORY_CLEAR,
 ];
-pub const BRAIN_TO_CLIENT: [&str; 15] = [
+pub const BRAIN_TO_CLIENT: [&str; 17] = [
     ev::SESSION_CREATED,
     ev::LABEL_UPDATED,
     ev::COMMANDS,
@@ -76,6 +84,8 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
     ev::LIVE_TRANSCRIPT,
     ev::LIVE_ACTIVITY,
     ev::AX_QUERY,
+    ev::MEMORY_STATE,
+    ev::TASK_INPUT,
 ];
 
 /// Capabilities a client may advertise: `ax.elements` needs a bound target,
@@ -158,6 +168,36 @@ pub struct SessionCreate {
     /// Some(false) when the user turned confirmations off; omitted otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confirmations: Option<bool>,
+}
+
+/// `input.text.append`. While a task runs, the text steers it, unless it
+/// starts a new task ("also ...", "after that ...") or `queue` is true: then
+/// it is queued. `queue: Some(false)` always steers.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct InputTextAppend {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<bool>,
+}
+
+/// `memory.set`: each part given replaces that part of what rustfall remembers.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct MemorySet {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferences: Option<Vec<String>>,
+    /// app name -> notes (at most 10 apps, 5 lines of 200 characters)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_notes: Option<std::collections::BTreeMap<String, Vec<String>>>,
+}
+
+/// `memory.clear`: `scope` is "all" (default), "preferences" or "app_notes";
+/// with `app`, only that app's notes.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct MemoryClear {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -372,8 +412,34 @@ pub struct AxQuery {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct TaskUpdated {
     pub task_id: Value,
+    /// active, queued, paused, done, stopped or declined.
     pub state: String,
     pub title: String,
+    /// How the run ended (done, stuck, error, timeout, max_turns, stopped, declined, ...).
+    #[serde(default)]
+    pub outcome: Option<String>,
+}
+
+/// `task.input`: text sent while a task ran was steered into it or queued.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct TaskInput {
+    #[serde(default)]
+    pub task_id: Option<Value>,
+    /// "steered" or "queued"
+    pub action: String,
+    pub text: String,
+    /// for "queued": 1 runs next
+    #[serde(default)]
+    pub position: Option<u32>,
+}
+
+/// `memory.state`: the user's memory, after memory.get / set / clear.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct MemoryState {
+    pub preferences: Vec<String>,
+    pub app_notes: std::collections::BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub limits: Option<Value>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

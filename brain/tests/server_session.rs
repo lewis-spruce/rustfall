@@ -365,6 +365,8 @@ fn session_timeout_reports_a_stopped_task_with_a_timeout_reason() {
         cfg.max_seconds = 0.0;
         let (tx, mut rx) = mpsc::unbounded_channel();
         let s = Session::with_factories(cfg, Some(tx), with_provider(fake(&[])));
+        // The planner enforces the limit itself (the outer one is 10 s later), so it needs a frame to run.
+        s.media(&frame(17, WHITE)).unwrap();
         let t = s.start("offline test", None, None, None, None).unwrap();
         assert!(s.wait_idle(3.0).await);
         let mut events = vec![];
