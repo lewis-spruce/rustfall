@@ -285,6 +285,11 @@ impl ElementStore {
         self.screen.lock().unwrap().frontmost = app;
     }
 
+    /// The frontmost app's name, when the client sent it.
+    pub fn frontmost(&self) -> Option<String> {
+        self.screen.lock().unwrap().frontmost.clone()
+    }
+
     fn is_screen(&self) -> bool {
         self.screen.lock().unwrap().on
     }

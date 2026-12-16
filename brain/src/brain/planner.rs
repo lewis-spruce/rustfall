@@ -597,7 +597,11 @@ impl Brain {
 
     /// Never a silent send: Return after typing a message asks, whatever
     /// the judge scored from a screenshot taken before the typing.
-    fn send_floor(&self, cmd: &Command, v: Verdict) -> Verdict {
+    fn send_floor(&self, cmd: &Command, v: Verdict, hints: &Hints) -> Verdict {
+        // Return on the address bar loads a page: what was typed there is not a message.
+        if v.action == "allow" && self.gate.address_submit(cmd, hints, true).is_some() {
+            return v;
+        }
         let st = self.st();
         if v.action == "allow" && crate::safety::gate::sends_typed_message(&st.task, cmd, st.last_typed.as_deref()) {
             return Verdict { action: "confirm".into(), reason: "sends the typed message".into(), ..v };
@@ -766,7 +770,7 @@ impl Brain {
                     self.gate.assess_with(&cmd, Some(&frame), &context, &hints).await
                 }
             };
-            let verdict = self.send_floor(&cmd, verdict);
+            let verdict = self.send_floor(&cmd, verdict, &hints);
             let mut verdict = self.gate.finalize_with(&cmd, verdict, &hints).await;
             if verdict.action == "confirm" && (!self.cfg.dry_run || self.gate.live) {
                 // Nobody was asked, yet this run is not a pure dry run (the
@@ -1046,7 +1050,13 @@ impl Brain {
         }
         // Whatever the last turn's lines did to focus, the screen has moved on.
         self.gate.reset_focus();
-        let mut planned = Planned::new();
+        // A table or the client's state names the app in front; otherwise the
+        // gate remembers what the lines that ran opened.
+        let front = table.as_ref().and_then(|t| t.app.clone()).or_else(|| self.elements.as_ref().and_then(|e| e.frontmost()));
+        if let Some(app) = &front {
+            self.gate.set_browser(crate::safety::gate::is_browser_name(app));
+        }
+        let mut planned = Planned::with_browser(self.gate.browser_known());
         let request_t = self.clock.now();
         let obs_t = frame.t.max(frame.meta_f64("verified_t").unwrap_or(frame.t));
         // feedback clock: this request includes the frames that showed earlier effects

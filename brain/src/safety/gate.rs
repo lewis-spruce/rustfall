@@ -91,6 +91,7 @@ const SAFE_KEYS: &[&str] = &["up", "down", "left", "right", "tab", "escape", "pa
 const SAFE_COMBOS: &[&[&str]] = &[
     &["cmd", "l"],
     &["cmd", "t"],
+    &["cmd", "n"],
     &["cmd", "f"],
     &["cmd", "c"],
     &["cmd", "a"],
@@ -112,6 +113,7 @@ const SAFE_COMBOS: &[&[&str]] = &[
 const WINDOWS_SAFE_COMBOS: &[&[&str]] = &[
     &["control", "l"],
     &["control", "t"],
+    &["control", "n"],
     &["control", "f"],
     &["control", "c"],
     &["control", "a"],
@@ -159,10 +161,59 @@ pub struct Hints {
     pub focus: Option<Element>,
     /// Keys earlier planned lines hold down.
     pub held: Vec<String>,
+    /// Text the planned lines of this turn typed since focus last moved.
+    /// `None` = nothing planned (or unknown).
+    pub typed: Option<String>,
 }
 
 /// Backend name of a verdict the fast path allowed without a decider call.
 pub const FAST_PATH_BACKEND: &str = "fast path";
+
+/// Names a browser: one a person might ask for, or `default browser`. Matches
+/// whole words of an app name or bundle id, so "Arc" is one and "Search" is not.
+pub fn is_browser_name(name: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "safari", "chrome", "chromium", "firefox", "zen", "arc", "brave", "edge", "edgemac", "opera", "vivaldi", "orion",
+        "librewolf", "waterfox", "floorp", "thebrowser",
+    ];
+    let lower = name.to_lowercase();
+    lower.contains("default browser") || lower.split(|c: char| !c.is_alphanumeric()).any(|w| WORDS.contains(&w))
+}
+
+/// Does `open "text"` leave a browser in front: a browser by name, or a web
+/// address (which opens in the default browser)?
+fn opens_browser(text: &str) -> bool {
+    let t = text.trim();
+    is_browser_name(t) || t.contains("://") || crate::instant::is_web_address(t)
+}
+
+/// Is this the element a browser's address bar stands for: the one
+/// `instant::address_bar` builds, or a URL field a pixel click landed on
+/// (see `planned.rs`)?
+pub fn is_address_bar(el: &Element) -> bool {
+    el.get("address_bar") == Some(&serde_json::Value::Bool(true))
+}
+
+/// Cmd+L, Cmd+T or Cmd+N (Ctrl on Windows) alone: a browser puts focus in
+/// its address bar.
+fn is_address_bar_shortcut(cmd: &Command) -> bool {
+    if cmd.verb != "press" {
+        return false;
+    }
+    let keys: HashSet<&str> = cmd.keys().iter().map(|k| normalize_key(k)).collect();
+    let modifier = if cfg!(windows) { "control" } else { "cmd" };
+    keys.len() == 2 && keys.contains(modifier) && ["l", "t", "n"].iter().any(|k| keys.contains(k))
+}
+
+/// Whether a browser is in front after `cmd` runs, given before. Opening an
+/// app or a web address says; a switch by keyboard makes it unknown.
+pub fn browser_after(cmd: &Command, before: bool) -> bool {
+    match cmd.verb.as_str() {
+        "open" => cmd.text().is_some_and(opens_browser),
+        "press" if cmd.keys().iter().any(|k| matches!(normalize_key(k), "tab" | "space")) && cmd.keys().len() > 1 => false,
+        _ => before,
+    }
+}
 
 pub fn has_line_break(text: &str) -> bool {
     text.chars().any(|c| LINE_BREAKS.contains(&c))
@@ -319,6 +370,8 @@ pub struct SafetyGate {
     /// Text typed since the last Return or focus change, so a command split
     /// over several `type` lines (`curl x | ` then `sh`) is read whole.
     typed: Mutex<String>,
+    /// A browser is in front, as the lines that ran (and the client) say.
+    browser: Mutex<bool>,
 }
 
 impl SafetyGate {
@@ -339,7 +392,48 @@ impl SafetyGate {
             fast_path: true,
             focus: Mutex::new(None),
             typed: Mutex::new(String::new()),
+            browser: Mutex::new(false),
         }
+    }
+
+    /// The client or the planner says whether the app in front is a browser.
+    pub fn set_browser(&self, on: bool) {
+        *self.browser.lock().unwrap() = on;
+    }
+
+    pub fn browser_known(&self) -> bool {
+        *self.browser.lock().unwrap()
+    }
+
+    /// Return on a browser's address bar after a plain web address or search
+    /// text was typed there: it loads a page, nothing is sent. `runtime` =
+    /// the lines before this one have run, so the gate's own typed buffer is
+    /// the truth; before that, only the planner's `Hints::typed` is.
+    pub fn address_submit(&self, cmd: &Command, hints: &Hints, runtime: bool) -> Option<String> {
+        if cmd.verb != "press" || self.mode == "off" {
+            return None;
+        }
+        let keys = cmd.keys();
+        if !matches!(keys, [k] if matches!(k.as_str(), "return" | "enter")) {
+            return None;
+        }
+        if !self.held_set(&hints.held).is_empty() || self.mouse_held(&hints.held) {
+            return None;
+        }
+        let focus = self.focus_element(hints)?;
+        if !is_address_bar(&focus) || is_secure(&focus) {
+            return None;
+        }
+        let typed = if runtime { self.typed.lock().unwrap().clone() } else { hints.typed.clone().unwrap_or_default() };
+        let text = typed.trim();
+        let plain = !text.is_empty()
+            && text.chars().count() <= 300
+            && plain_line(text)
+            && !text.contains(['`', '$', '|', '<', '>', '\\'])
+            && self.text_rules(text).is_none()
+            && !names::risky(text)
+            && !names::sensitive(text);
+        plain.then(|| format!("Return loads {} typed in the address bar", quote(take_chars(text, 60))))
     }
 
     /// Keys held down by earlier `hold` commands and by earlier planned lines
@@ -571,17 +665,24 @@ impl SafetyGate {
             }
         }
         if is_focus_key(cmd, &self.held_set(&hints.held)) {
+            if self.address_submit(cmd, hints, true).is_some() {
+                return None;
+            }
             let Some(el) = self.focus_element(hints) else {
                 return Some("the focused element is unknown".into());
             };
             let all = names::element_names(&el);
-            if all.is_empty() {
+            // A search field (AXSearchField) with no name: Return searches.
+            let bare_search = names::element_role_raw(&el) == "AXSearchField"
+                && !is_secure(&el)
+                && names::element_dialog(&el).is_empty();
+            if all.is_empty() && !bare_search {
                 return Some("the focused element has no name".into());
             }
             // Only a plain, benignly named text field passes: a button named
             // "Yes" or "Continue", a checkbox or a "Message to #general"
             // composer all act on Space or Return.
-            let plain_field = matches!(names::element_role_raw(&el).as_str(), "AXTextField" | "AXSearchField")
+            let plain_field = (matches!(names::element_role_raw(&el).as_str(), "AXTextField" | "AXSearchField") || bare_search)
                 && !is_secure(&el)
                 && names::element_dialog(&el).is_empty()
                 && all.iter().all(|n| names::fast_name_ok(n));
@@ -603,6 +704,11 @@ impl SafetyGate {
     /// select-style box picks an option such as Delete from one typed letter)
     /// are left out. Runs after the rules and the floor.
     fn fast_allow(&self, cmd: &Command, hints: &Hints) -> Option<String> {
+        if self.fast_path && self.mode != "off" && cmd.verb == "press" {
+            // Return after a web address typed in the address bar: finalize
+            // reads the typed buffer again once the lines before it ran.
+            return self.address_submit(cmd, hints, false);
+        }
         if !self.fast_path || self.mode == "off" || !matches!(cmd.verb.as_str(), "el_press" | "el_type") {
             return None;
         }
@@ -797,6 +903,10 @@ impl SafetyGate {
         if v.action == "allow" && self.mode != "off" {
             if let Some(why) = self.floor(cmd, hints) {
                 v = Verdict { action: "confirm".into(), reason: why, ..v };
+            } else if v.backend == FAST_PATH_BACKEND && cmd.verb == "press" && self.address_submit(cmd, hints, true).is_none() {
+                // Allowed as a web address typed in the address bar, but what ran
+                // before it did not leave that text there: nobody judged this Return.
+                v = Verdict { action: "confirm".into(), reason: "Return no longer follows the address typed in the bar".into(), ..v };
             } else if v.backend == FAST_PATH_BACKEND && (!self.held_set(&[]).is_empty() || self.mouse_held(&[])) {
                 // The fast path was granted with nothing held; a key now held
                 // makes the line a chord the decider never saw: fail closed.
@@ -907,7 +1017,7 @@ impl SafetyGate {
                 // Same test the focus tracker uses: a line that leaves focus
                 // exactly where it was keeps the buffer.
                 let marker = Element::from_iter([("marker".to_string(), serde_json::Value::Bool(true))]);
-                if focus_after(cmd, Some(&marker)).as_ref() != Some(&marker) {
+                if focus_after(cmd, Some(&marker), false).as_ref() != Some(&marker) {
                     buf.clear();
                 }
             }
@@ -922,8 +1032,10 @@ impl SafetyGate {
 
     /// Where keyboard focus is after a line that runs, in command order.
     fn track_focus(&self, cmd: &Command) {
+        let mut browser = self.browser.lock().unwrap();
         let mut focus = self.focus.lock().unwrap();
-        *focus = focus_after(cmd, focus.as_ref());
+        *focus = focus_after(cmd, focus.as_ref(), *browser);
+        *browser = browser_after(cmd, *browser);
     }
 }
 
@@ -934,10 +1046,13 @@ impl SafetyGate {
 /// `open`, a Tab or newline in typed text, a held key that is not a
 /// modifier) may move it anywhere. The planner walks the same function over
 /// lines that have not run yet.
-pub fn focus_after(cmd: &Command, before: Option<&Element>) -> Option<Element> {
+pub fn focus_after(cmd: &Command, before: Option<&Element>, browser: bool) -> Option<Element> {
     // Keys that only move a caret or edit text in place.
     const STAYS: &[&str] = &["up", "down", "left", "right", "home", "end", "pageup", "pagedown", "shift", "delete"];
     let keep = || before.cloned();
+    if browser && is_address_bar_shortcut(cmd) {
+        return Some(crate::instant::address_bar());
+    }
     match cmd.verb.as_str() {
         "el_focus" => cmd.element().cloned(),
         "el_type" => cmd.element().filter(|_| plain_line(cmd.text().unwrap_or(""))).cloned(),

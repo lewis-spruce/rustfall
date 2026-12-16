@@ -326,6 +326,7 @@ pub fn address_bar() -> crate::commands::Element {
     let mut el = crate::commands::Element::new();
     el.insert("role".into(), Value::String("AXTextField".into()));
     el.insert("title".into(), Value::String("Search or enter website name".into()));
+    el.insert("address_bar".into(), Value::Bool(true));
     el
 }
 
