@@ -1,6 +1,7 @@
 //! Planner prompt and per-turn context.
 
 use crate::commands::NORM1000;
+use crate::pyfmt::take_chars;
 use crate::types::Frame;
 
 const MAC_SHORTCUTS: &str = "- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps.
@@ -25,6 +26,7 @@ press KEY[+KEY]           (e.g. press {modifier}+l, press return, press {modifie
 hold KEY | release KEY    (modifiers only, release what you hold)
 hold mouse [left|right|middle] | release mouse   (press or release a button at the pointer; move while held drags)
 wait MS                   (max 10000)
+open "App or path"        (open an app or folder by name or path; start apps with this, not Spotlight)
 inspect X Y W H           (zoom into a region; you get it next turn)
 say "short reply"         (spoken/printed to the user, keep it brief)
 note "text"               (remember something for later turns)
@@ -33,6 +35,8 @@ done "summary"            (the whole task is complete)
 
 How to work:
 - Start with the single most useful command immediately; speed matters.
+- To start an app, use open "Name" rather than Spotlight. Check the screenshot after it opens.
+- If a step did nothing or was refused, do not repeat it: try another route (keyboard, a different element, scroll, open).
 - Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot showing the result.
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
 {shortcuts}
@@ -72,12 +76,12 @@ point "Click the \"Apply\" button"   (one short mouse step: click, double click,
 "#;
 
 pub const ELEMENT_PROMPT: &str = r#"
-Element commands (this turn lists the app's accessibility elements as #N):
+Element commands (usable when the context lists "Elements" as #N; otherwise use coordinates):
 press #N                  (press a button, link, checkbox, tab or menu item; on a text field it focuses it)
 type #N "text"            (focus field #N and type into it)
 focus #N                  (focus element #N)
 - Prefer these over coordinates whenever the element you need is in the list: they are faster and do not miss.
-- Use coordinates only for things the list does not have. If an element command fails with stale_target, the app changed: use the next turn's list.
+- Use coordinates only for things the list does not have, or when no list is given. If an element command fails with stale_target, the app changed: use the next turn's list.
 "#;
 
 pub const GUIDE_PROMPT: &str = r#"You are rustfall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.
@@ -103,7 +107,7 @@ How to answer:
 "#;
 
 pub const GUIDE_ELEMENT_PROMPT: &str = r#"
-Element ids (this turn lists the app's accessibility elements as #N):
+Element ids (usable when the context lists "Elements" as #N):
 point #N "label"          (point at element #N; exact, use it whenever the element is in the list)
 "#;
 
@@ -138,6 +142,7 @@ pub fn system_prompt(space: &str, pointer: bool, elements: bool, guide: bool) ->
 pub struct ContextArgs<'a> {
     pub task: &'a str,
     pub turn: i64,
+    /// Not shown to the model: it should not feel the cap.
     pub max_turns: i64,
     pub held: String,
     pub confirmed: &'a [String],
@@ -152,9 +157,53 @@ pub struct ContextArgs<'a> {
     pub elements: Option<Vec<String>>,
     pub elements_truncated: bool,
     pub guide: bool,
+    /// Earlier turns, oldest first: the last `FULL_TURNS` in full, the rest
+    /// one line each.
+    pub history: &'a [TurnRecord],
 }
 
-fn last_n<T: Clone>(v: &[T], n: usize) -> &[T] {
+/// One finished planner turn: what the model wrote and what came of it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TurnRecord {
+    pub turn: i64,
+    pub reply: String,
+    pub result: String,
+}
+
+/// Turns shown with the model's reply; older ones get one line each.
+pub const FULL_TURNS: usize = 6;
+/// Compact lines kept for older turns.
+pub const MAX_COMPACT_TURNS: usize = 40;
+const REPLY_CHARS: usize = 240;
+const RESULT_CHARS: usize = 220;
+const COMPACT_CHARS: usize = 110;
+
+fn one_line(s: &str) -> String {
+    s.split('\n').map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" / ")
+}
+
+impl TurnRecord {
+    /// Truncated copies, so a long reply cannot grow the context.
+    pub fn new(turn: i64, reply: &str, result: &str) -> Self {
+        TurnRecord {
+            turn,
+            reply: take_chars(&one_line(reply), REPLY_CHARS).to_string(),
+            result: take_chars(&one_line(result), RESULT_CHARS).to_string(),
+        }
+    }
+
+    fn full(&self) -> String {
+        let result = if self.result.is_empty() { "nothing ran" } else { &self.result };
+        format!("T{}: you wrote: {} => {}", self.turn, self.reply, result)
+    }
+
+    fn compact(&self) -> String {
+        let text = if self.result.is_empty() { &self.reply } else { &self.result };
+        format!("T{}: {}", self.turn, take_chars(text, COMPACT_CHARS))
+    }
+}
+
+pub(crate) fn last_n<T>(v: &[T], n: usize) -> &[T] {
     &v[v.len().saturating_sub(n)..]
 }
 
@@ -168,7 +217,7 @@ pub fn build_context(a: &ContextArgs, frame: &Frame) -> String {
         lines.push(format!("Tasks:\n{}", a.tasks_summary));
     }
     if !a.notes.is_empty() {
-        lines.push(format!("Notes: {}", last_n(&a.notes, 5).join(" | ")));
+        lines.push(format!("Notes: {}", a.notes.join(" | ")));
     }
     let mut screen = format!("Screenshot: {}x{} px", frame.width, frame.height);
     if let Some(d) = &frame.display {
@@ -194,10 +243,24 @@ pub fn build_context(a: &ContextArgs, frame: &Frame) -> String {
         lines.extend(els.iter().cloned());
     }
     lines.push(format!("Held modifiers: {}", a.held));
-    lines.push(format!(
-        "Confirmed commands: {}",
-        if a.confirmed.is_empty() { "none".to_string() } else { last_n(a.confirmed, 12).join("; ") }
-    ));
+    if a.history.is_empty() {
+        lines.push(format!(
+            "Confirmed commands: {}",
+            if a.confirmed.is_empty() { "none".to_string() } else { last_n(a.confirmed, 12).join("; ") }
+        ));
+    } else {
+        let split = a.history.len().saturating_sub(FULL_TURNS);
+        let (old, recent) = a.history.split_at(split);
+        if !old.is_empty() {
+            let shown = last_n(old, MAX_COMPACT_TURNS);
+            let omitted = old.len() - shown.len();
+            let more = if omitted > 0 { format!(" ({omitted} earlier not shown)") } else { String::new() };
+            lines.push(format!("Earlier turns{more}:"));
+            lines.extend(shown.iter().map(TurnRecord::compact));
+        }
+        lines.push("Recent turns (what you wrote, then what happened):".into());
+        lines.extend(recent.iter().map(TurnRecord::full));
+    }
     if !a.feedback.is_empty() {
         lines.push(format!("Feedback: {}", last_n(a.feedback, 6).join(" | ")));
     }
@@ -210,11 +273,11 @@ pub fn build_context(a: &ContextArgs, frame: &Frame) -> String {
     } else if a.dry_run {
         lines.push(
             "Mode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. \
-             Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of \
+             Assume every earlier command worked. Do NOT repeat them: continue with the next steps of \
              the task, and write done \"summary\" once all steps are emitted."
                 .into(),
         );
     }
-    lines.push(format!("Turn {} of {}. Reply with command lines only.", a.turn, a.max_turns));
+    lines.push(format!("Turn {}. Reply with command lines only.", a.turn));
     lines.join("\n")
 }

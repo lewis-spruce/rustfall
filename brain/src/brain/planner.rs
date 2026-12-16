@@ -17,7 +17,7 @@ use regex::Regex;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
-use super::prompt::{ContextArgs, build_context, system_prompt};
+use super::prompt::{ContextArgs, TurnRecord, build_context, last_n, system_prompt};
 use crate::act::ax::AxElement;
 use crate::act::events::OsEvent;
 use crate::act::executor::CommandSink;
@@ -28,6 +28,9 @@ use crate::clock::{ActionTiming, SessionClock};
 use crate::commands::{
     Args, Command, ElementLookup, GUIDE_VERBS, LineOpts, LineParser, MAX_LABEL_CHARS, NORM1000, Parsed, coordinate_space,
     element_name, is_mutating, parse_line, quote,
+};
+use crate::config::{
+    DEFAULT_APP_RESPONSE_TIMEOUT_S, DEFAULT_FRAMES_PER_TURN, DEFAULT_MAX_SECONDS, DEFAULT_MAX_TOKENS, DEFAULT_MAX_TURNS,
 };
 use crate::decide::base::{self as dq, Answer, DecideInput, Decider, Question};
 use crate::elements::{ElementStore, ElementTable};
@@ -41,7 +44,7 @@ use crate::tasks::TaskStore;
 use crate::telemetry::Telemetry;
 use crate::types::{Frame, Message};
 
-static DEICTIC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(this|that|these|those|here|there|it)\b").unwrap());
+static DEICTIC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(this|that|these|those)\b").unwrap());
 
 #[derive(Debug, Clone)]
 pub struct BrainConfig {
@@ -67,16 +70,29 @@ pub struct BrainConfig {
     pub coordinate_space: String,
     /// Guide mode: every line outside GUIDE_VERBS is refused here.
     pub guide: bool,
+    /// After a mutating turn, wait until the screen has not changed for this
+    /// long (seconds) before the next look. Longer than one frame interval
+    /// (4 fps = 0.25 s), or an animation looks settled between frames.
+    pub settle_quiet_s: f64,
+    /// Never wait longer than this for the screen to settle.
+    pub settle_cap_s: f64,
+    /// How long to wait for any reaction after a turn of only keys or typing.
+    pub key_response_timeout_s: f64,
+    /// Stuck turns in a row (no progress, repeats, no valid commands) before
+    /// the run ends as `stuck`.
+    pub stuck_strikes: u32,
+    /// Turns in a row with a failed or denied command before the run ends.
+    pub max_failed_turns: u32,
 }
 
 impl Default for BrainConfig {
     fn default() -> Self {
         BrainConfig {
-            max_turns: 6,
-            max_seconds: 120.0,
-            max_tokens: 600,
-            frames_per_turn: 1,
-            app_response_timeout_s: 1.5,
+            max_turns: DEFAULT_MAX_TURNS,
+            max_seconds: DEFAULT_MAX_SECONDS,
+            max_tokens: DEFAULT_MAX_TOKENS.clamp(1, i64::from(u32::MAX)) as u32,
+            frames_per_turn: DEFAULT_FRAMES_PER_TURN.max(1) as usize,
+            app_response_timeout_s: DEFAULT_APP_RESPONSE_TIMEOUT_S,
             dry_run: true,
             verify_done: true,
             done_threshold: 0.5,
@@ -86,13 +102,18 @@ impl Default for BrainConfig {
             show_events: true,
             coordinate_space: "auto".into(),
             guide: false,
+            settle_quiet_s: 0.35,
+            settle_cap_s: 2.5,
+            key_response_timeout_s: 0.6,
+            stuck_strikes: 3,
+            max_failed_turns: 3,
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunResult {
-    /// done | unverified | max_turns | timeout | stopped | error
+    /// done | unverified | max_turns | timeout | stopped | stuck | error
     pub status: String,
     pub summary: String,
     pub turns: i64,
@@ -151,7 +172,34 @@ struct State {
     said: Vec<String>,
     table: Option<ElementTable>,
     last_point: Option<crate::point::PointResult>,
+    /// Finished turns, oldest first (the rolling transcript).
+    history: Vec<TurnRecord>,
+    /// The model's raw reply of the turn in progress or just finished.
+    turn_reply: String,
+    /// Lines that ran this turn (mutating, not denied) and their verbs.
+    turn_lines: Vec<String>,
+    turn_verbs: Vec<String>,
+    /// First failed or denied command of this turn.
+    turn_failure: Option<String>,
+    /// Frame hashes at the start of recent turns, oldest first.
+    frame_hashes: Vec<u64>,
+    /// Signature of the last turn that ran something visible.
+    prev_sig: Option<String>,
 }
+
+/// Verbs whose effect is usually small or invisible on a downscaled frame,
+/// so an unchanged screen after them says little.
+const QUIET_VERBS: &[&str] = &["type", "hold", "el_type", "el_focus"];
+/// Verbs that only send keys: the screen reacts fast or not at all.
+const KEY_VERBS: &[&str] = &["press", "type", "hold", "el_type", "el_focus"];
+/// Turns kept in the rolling transcript.
+const MAX_HISTORY: usize = 400;
+/// Notes of the active task shown to the model (all of them, bounded).
+const MAX_NOTES: i64 = 100;
+/// Wait before the one retry of a turn that failed before its first token.
+const TURN_RETRY_PAUSE: Duration = Duration::from_millis(600);
+/// How long grounding may outlast the first turn.
+const GROUND_GRACE: Duration = Duration::from_millis(700);
 
 pub struct Brain {
     pub provider: Arc<dyn Provider>,
@@ -176,6 +224,8 @@ pub struct Brain {
     pub hooks: Option<Arc<dyn DispatchHooks>>,
     pub space: String,
     interrupted: AtomicBool,
+    /// A command of this turn failed or was denied: its remaining lines are dropped.
+    turn_aborted: AtomicBool,
     hold: watch::Sender<bool>,
     watchers: Mutex<Vec<JoinHandle<()>>>,
     state: Mutex<State>,
@@ -203,10 +253,6 @@ impl Drop for ReleaseGuard<'_> {
 
 fn describe_all(evs: &[OsEvent]) -> String {
     evs.iter().map(OsEvent::describe).collect::<Vec<_>>().join(" ")
-}
-
-fn last_n(v: &[String], n: usize) -> &[String] {
-    &v[v.len().saturating_sub(n)..]
 }
 
 /// Callbacks around each gated command, for a client session: the server
@@ -259,6 +305,7 @@ impl Brain {
             hooks: None,
             space,
             interrupted: AtomicBool::new(false),
+            turn_aborted: AtomicBool::new(false),
             hold: watch::channel(false).0,
             watchers: Mutex::new(Vec::new()),
             state: Mutex::new(State::default()),
@@ -351,7 +398,20 @@ impl Brain {
     }
 
     fn stopped_or_interrupted(&self) -> bool {
-        self.killswitch.stopped() || self.is_interrupted()
+        self.killswitch.stopped() || self.is_interrupted() || self.turn_aborted.load(Ordering::SeqCst)
+    }
+
+    /// A command failed or was denied: drop the rest of this turn's lines
+    /// and tell the run loop. The model hears about it next turn.
+    fn note_failure(&self, cmd: &Command, why: &str) {
+        {
+            let mut s = self.st();
+            s.done_summary = None;
+            if s.turn_failure.is_none() {
+                s.turn_failure = Some(format!("{} {why}", cmd.as_written()));
+            }
+        }
+        self.turn_aborted.store(true, Ordering::SeqCst);
     }
 
     fn cursor_px(&self, frame: &Frame) -> Option<(i64, i64)> {
@@ -543,6 +603,7 @@ impl Brain {
             }
         }
         self.set_task("Direct commands");
+        self.turn_aborted.store(false, Ordering::SeqCst);
         for (i, cmd) in commands.into_iter().enumerate() {
             let t = self.clock.now();
             let mut timing = ActionTiming::new(1, i as i64 + 1, cmd.raw.clone());
@@ -551,7 +612,7 @@ impl Brain {
             (timing.line_start_t, timing.line_done_t) = (Some(t), Some(t));
             self.dispatch(cmd, Arc::new(Mutex::new(timing)), frame.clone(), None).await?;
             let denied = self.st().timings.last().is_some_and(|t| t.lock().unwrap().extra_str("verdict") == Some("deny"));
-            if self.is_interrupted() || denied {
+            if self.stopped_or_interrupted() || denied {
                 break;
             }
         }
@@ -570,7 +631,12 @@ impl Brain {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             if self.stopped_or_interrupted() {
-                self.st().confirmed.push(format!("{} (skipped: interrupted)", cmd.as_written()));
+                let why = if self.turn_aborted.load(Ordering::SeqCst) && !self.killswitch.stopped() && !self.is_interrupted() {
+                    "an earlier command failed"
+                } else {
+                    "interrupted"
+                };
+                self.st().confirmed.push(format!("{} (skipped: {why})", cmd.as_written()));
                 if let Some(a) = assessment {
                     a.abort();
                 }
@@ -637,8 +703,17 @@ impl Brain {
             }
             if verdict.action == "deny" {
                 timing.lock().unwrap().dispatched_t = Some(self.clock.now());
-                self.st().confirmed.push(format!("{} (denied: {})", cmd.as_written(), verdict.reason));
+                {
+                    let mut s = self.st();
+                    s.confirmed.push(format!("{} (denied: {})", cmd.as_written(), verdict.reason));
+                    s.feedback.push(format!(
+                        "{} was denied: {}. It did not run; do not retry it as written.",
+                        cmd.as_written(),
+                        verdict.reason
+                    ));
+                }
                 self.say(&format!("  DENIED {}: {}", cmd.raw, verdict.reason));
+                self.note_failure(&cmd, &format!("was denied: {}", verdict.reason));
                 self.finish_timing(&timing);
                 return Ok(());
             }
@@ -663,6 +738,7 @@ impl Brain {
             if let Some(e) = &res.error {
                 timing.lock().unwrap().extra.set("error", e.as_str());
                 self.st().feedback.push(format!("{} failed: {e}", cmd.as_written()));
+                self.note_failure(&cmd, &format!("failed: {e}"));
             }
             self.finish_timing(&timing);
             Ok(())
@@ -837,10 +913,19 @@ impl Brain {
                 }
             }
             let verb = cmd.verb.clone();
+            let raw = cmd.raw.clone();
             self.dispatch(cmd, timing.clone(), frame.clone(), assessment).await?;
-            let denied = timing.lock().unwrap().extra_str("verdict") == Some("deny");
+            let (denied, failed) = {
+                let t = timing.lock().unwrap();
+                (t.extra_str("verdict") == Some("deny"), t.extra.get("error").is_some())
+            };
             if is_mutating(&verb) && !denied {
-                self.st().turn_mutated = true;
+                let mut s = self.st();
+                s.turn_mutated = true;
+                if !failed {
+                    s.turn_lines.push(raw);
+                    s.turn_verbs.push(verb.clone());
+                }
             }
             if !self.cfg.dry_run && is_mutating(&verb) {
                 if let Some(w) = self.spawn_app_watch(timing) {
@@ -880,7 +965,7 @@ impl Brain {
         let cursor_px = self.cursor_px(&frame);
         let active = self.tasks.active().ok().flatten();
         let tasks_summary = self.tasks.summary().unwrap_or_else(|_| "none".into());
-        let notes = self.tasks.notes(active.map(|a| a.id), 10).unwrap_or_default();
+        let notes = self.tasks.notes(active.map(|a| a.id), MAX_NOTES).unwrap_or_default();
         let held = self.executor.held_describe();
         let (context, images) = {
             let mut s = self.st();
@@ -894,6 +979,7 @@ impl Brain {
                 feedback: &s.feedback,
                 tasks_summary,
                 notes,
+                history: &s.history,
                 transcript: &s.transcript,
                 cursor_px,
                 hints: &s.hints,
@@ -909,8 +995,12 @@ impl Brain {
             images.append(&mut s.extra_images);
             (context, images)
         };
-        let prompt = system_prompt(&self.space, self.pointer.is_some() && !self.cfg.guide, table.is_some(), self.cfg.guide);
+        // Constant for the whole session (the element and pointer commands are
+        // always described, "when listed"), so a provider's prompt cache hits.
+        let prompt =
+            system_prompt(&self.space, self.pointer.is_some() && !self.cfg.guide, self.elements.is_some(), self.cfg.guide);
         let messages = vec![Message::system(prompt), Message::user(context.clone())];
+        let confirmed_before = self.st().confirmed.len();
         self.say(&format!(
             "turn {turn}: frame #{} age {:.0} ms, {}x{}, {} KB -> {}",
             frame.seq,
@@ -934,7 +1024,7 @@ impl Brain {
         let lookup: Option<&dyn ElementLookup> = table.as_ref().map(|t| t as &dyn ElementLookup);
         let mut parser = LineParser::new(Some(frame.width as i64), Some(frame.height as i64), &self.space, lookup)?;
         let (tx, rx) = mpsc::unbounded_channel::<Option<Queued>>();
-        let mut n_cmds: i64 = 0;
+        let queued = std::sync::atomic::AtomicI64::new(0);
         let mut assessments: Vec<tokio::task::AbortHandle> = Vec::new();
         let replan = self.cfg.replan_check.unwrap_or(!self.cfg.dry_run) && !self.cfg.guide;
         let mut text_parts: Vec<String> = Vec::new();
@@ -956,8 +1046,16 @@ impl Brain {
             let mut replan_done = false;
 
             let stream_part = async {
-                let mut stream =
-                    self.provider.stream(StreamRequest { messages, images, tools: vec![], max_tokens: self.cfg.max_tokens });
+                let open = || {
+                    self.provider.stream(StreamRequest {
+                        messages: messages.clone(),
+                        images: images.clone(),
+                        tools: vec![],
+                        max_tokens: self.cfg.max_tokens,
+                    })
+                };
+                let mut stream = open();
+                let mut retried = false;
                 let mut line_start: Option<f64> = None;
                 let mut handle = |parsed: Vec<Parsed>, now: f64, ls: Option<f64>| {
                     let headers_t = self.provider.timing().and_then(|t| t.headers_at).map(|h| self.clock.from_instant(h));
@@ -977,7 +1075,7 @@ impl Brain {
                             }
                             Parsed::Command(c) => c,
                         };
-                        n_cmds += 1;
+                        let n_cmds = queued.fetch_add(1, Ordering::SeqCst) + 1;
                         let mut t = ActionTiming::new(turn, n_cmds, c.raw.clone());
                         t.frame_t = Some(obs_t);
                         t.request_t = Some(request_t);
@@ -1003,6 +1101,23 @@ impl Brain {
                         }
                         Some(Err(e)) => {
                             drop(stream);
+                            // Failed before the first token and nothing ran: the same
+                            // request can safely go out once more.
+                            if !retried
+                                && text_parts.is_empty()
+                                && queued.load(Ordering::SeqCst) == 0
+                                && !self.stopped_or_interrupted()
+                            {
+                                retried = true;
+                                self.say(&format!(
+                                    "provider error before any output, retrying once: {}",
+                                    take_chars(&e.message, 160)
+                                ));
+                                self.log("turn_retry", J::obj().with("turn", turn).with("error", take_chars(&e.message, 300)));
+                                tokio::time::sleep(TURN_RETRY_PAUSE).await;
+                                stream = open();
+                                continue;
+                            }
                             return Err(e);
                         }
                         Some(Ok(chunk)) => {
@@ -1066,7 +1181,7 @@ impl Brain {
             }
             return Err(e);
         }
-        let _ = stopped;
+        let n_cmds = queued.load(Ordering::SeqCst);
         let pt = self.provider.timing();
         let ttft = pt.and_then(|t| t.first_token_at.map(|f| (f - t.request_start).as_secs_f64() * 1000.0));
         let prose = parser.prose.clone();
@@ -1086,6 +1201,20 @@ impl Brain {
             if let Some(last) = prose.last() {
                 self.say(&format!("model prose (ignored): {}", py_repr(take_chars(last, 160))));
             }
+        }
+        {
+            let mut s = self.st();
+            let result = if n_cmds == 0 && s.confirmed.len() == confirmed_before {
+                "no valid command lines".to_string()
+            } else {
+                s.confirmed[confirmed_before..].join("; ")
+            };
+            let reply = text_parts.concat();
+            s.turn_reply = reply.clone();
+            let record = TurnRecord::new(turn, &reply, &result);
+            s.history.push(record);
+            let excess = s.history.len().saturating_sub(MAX_HISTORY);
+            s.history.drain(..excess);
         }
         // App-response watchers keep running into the next turn.
         Ok((n_cmds, stopped))
@@ -1148,15 +1277,66 @@ impl Brain {
         w * h < self.cfg.replan_min_area * f.width as f64 * f.height as f64
     }
 
-    /// Wait (bounded) until the screen shows a reaction to our last action.
+    /// Wait (bounded) until the screen reacted to our last action and then
+    /// stopped changing. A turn of only keys and typing gets a shorter wait
+    /// for the first reaction: often nothing visible happens at all.
     async fn settle(&self) {
         if self.cfg.dry_run {
             return;
         }
-        let last = self.st().last_dispatch_t;
+        let (last, key_only) = {
+            let s = self.st();
+            (s.last_dispatch_t, !s.turn_verbs.is_empty() && s.turn_verbs.iter().all(|v| KEY_VERBS.contains(&v.as_str())))
+        };
         if let Some(t) = last {
-            self.ring.wait_change_after(t, self.cfg.app_response_timeout_s).await;
+            let first = if key_only {
+                self.cfg.key_response_timeout_s.min(self.cfg.app_response_timeout_s)
+            } else {
+                self.cfg.app_response_timeout_s
+            };
+            self.ring.wait_stable_after(t, first, self.cfg.settle_quiet_s, self.cfg.settle_cap_s).await;
         }
+    }
+
+    /// Strike check before a turn: did the last turn get anywhere? Returns
+    /// the feedback for the model when it did not. `last` is what that turn
+    /// ran; the newest frame is what the next turn will see.
+    fn check_progress(&self, last: &LastTurn) -> Progress {
+        let newest = self.ring.newest();
+        let hash = newest.as_ref().map(frame_hash);
+        let visible = last.verbs.iter().any(|v| !QUIET_VERBS.contains(&v.as_str()));
+        let acting = !self.cfg.dry_run && !self.cfg.guide && visible;
+        let mut s = self.st();
+        let unchanged = hash.is_some() && s.frame_hashes.last().copied() == hash;
+        let no_new_frame = match (s.last_dispatch_t, &newest) {
+            (Some(t), Some(_)) => !self.ring.latest(usize::MAX).iter().any(|f| f.changed && f.t > t),
+            _ => false,
+        };
+        let recent = hash.is_some_and(|h| s.frame_hashes.contains(&h));
+        let repeated = last.sig.is_some() && last.sig == s.prev_sig;
+        if let Some(h) = hash {
+            s.frame_hashes.push(h);
+            let excess = s.frame_hashes.len().saturating_sub(6);
+            s.frame_hashes.drain(..excess);
+        }
+        if last.verbs.is_empty() {
+            return Progress::Neutral; // a look, a wait or a reply
+        }
+        if last.sig.is_some() {
+            s.prev_sig = last.sig.clone();
+        }
+        let shown = last.lines.iter().take(3).cloned().collect::<Vec<_>>().join("; ");
+        if acting && (unchanged || no_new_frame) {
+            return Progress::Strike(format!(
+                "That did nothing: the screen is the same after {shown}. Do not repeat it; try a different approach (keyboard, another element, scroll, open)."
+            ));
+        }
+        if acting && repeated && recent {
+            return Progress::Strike(format!(
+                "You repeated {shown} and the screen is back where it was. Try a different approach (keyboard, another element, scroll, open)."
+            ));
+        }
+        Progress::Moved
     }
 
     /// Element names and values for a step_done question.
@@ -1187,7 +1367,9 @@ impl Brain {
     }
 
     async fn verify_done(&self, summary: &str) -> Option<f64> {
-        self.settle().await; // the done turn may have acted: judge the frame that shows it
+        if self.st().turn_mutated {
+            self.settle().await; // the done turn acted: judge the frame that shows it
+        }
         let frame = self.ring.newest()?;
         let text = format!("Task: {}\nExpected effect: {summary}{}", self.task(), self.app_state(&frame));
         let answers = self.decide(&[dq::step_done()], text, vec![frame]).await?;
@@ -1210,6 +1392,24 @@ impl Brain {
         r
     }
 
+    /// End the run as stuck and say so to the user.
+    async fn end_stuck(&self, result: &mut RunResult, why: &str) {
+        let text = format!("I'm stuck and have stopped: {why}. Tell me how you'd like me to go on.");
+        result.status = "stuck".into();
+        result.summary = text.clone();
+        self.st().said.push(text.clone());
+        self.say(&format!("say: \"{text}\""));
+        let frame = self.ring.newest();
+        let line = format!("say {}", quote(&text));
+        let (w, h) = frame.as_ref().map(|f| (f.width as i64, f.height as i64)).unwrap_or((1, 1));
+        if let Some(Parsed::Command(cmd)) = parse_line(&line, LineOpts::size(w, h)) {
+            if let Err(e) = self.executor.execute(&cmd, frame.as_ref()).await {
+                self.say(&format!("could not deliver the stuck message: {}", e.message));
+            }
+        }
+        self.log("stuck", J::obj().with("why", why));
+    }
+
     fn release_and_report(&self) {
         let released = self.executor.release_all();
         if !released.is_empty() {
@@ -1229,9 +1429,15 @@ impl Brain {
             return r;
         };
         let utterance = self.st().transcript.last().cloned().unwrap_or_else(|| task.to_string());
-        self.ground_target(&utterance, &first).await;
+        // "this" / "that" is resolved while the first turn streams; the hint
+        // reaches the model from the next turn on.
+        let mut grounding: Option<BoxFuture<'_, ()>> = Some(Box::pin(self.ground_target(&utterance, &first)));
+        self.st().frame_hashes.push(frame_hash(&first));
         let mut result = RunResult::new("max_turns");
         let mut turn = 0;
+        let mut fail_streak = 0u32;
+        let mut strikes = 0u32;
+        let mut last_turn: Option<LastTurn> = None;
         while turn < self.cfg.max_turns {
             if self.killswitch.stopped() {
                 result.status = "stopped".into();
@@ -1254,6 +1460,22 @@ impl Brain {
                 self.interrupted.store(false, Ordering::SeqCst);
                 self.push_feedback("The user interrupted; re-check the screen before acting.");
             }
+            if let Some(last) = last_turn.take() {
+                match self.check_progress(&last) {
+                    Progress::Moved => strikes = 0,
+                    Progress::Neutral => {}
+                    Progress::Strike(feedback) => {
+                        strikes += 1;
+                        self.say(&format!("no progress ({strikes}/{})", self.cfg.stuck_strikes));
+                        self.log("stuck_strike", J::obj().with("turn", turn).with("strikes", strikes));
+                        if strikes >= self.cfg.stuck_strikes {
+                            self.end_stuck(&mut result, "my last steps changed nothing on the screen").await;
+                            break;
+                        }
+                        self.push_feedback(&feedback);
+                    }
+                }
+            }
             turn += 1;
             let overlap =
                 self.st().turn_mutated && self.cfg.early_done_threshold.is_some() && self.decider.is_some() && !self.cfg.dry_run;
@@ -1262,7 +1484,11 @@ impl Brain {
                 s.turn_mutated = false;
                 s.inspected = false;
                 s.showed = false;
+                s.turn_lines.clear();
+                s.turn_verbs.clear();
+                s.turn_failure = None;
             }
+            self.turn_aborted.store(false, Ordering::SeqCst);
             let turn_fut = self.turn(turn);
             tokio::pin!(turn_fut);
             let mut turn_out: Option<Result<(i64, bool)>> = None;
@@ -1291,9 +1517,24 @@ impl Brain {
                 }
                 let _ = self.hold.send(false);
             }
-            let out = match turn_out {
-                Some(r) => r,
-                None => turn_fut.await,
+            let out = match (turn_out, grounding.take()) {
+                (Some(r), _) => r,
+                (None, None) => turn_fut.await,
+                (None, Some(mut ground)) => {
+                    let mut ground_done = false;
+                    let r = loop {
+                        tokio::select! {
+                            biased;
+                            r = &mut turn_fut => break r,
+                            _ = &mut ground, if !ground_done => ground_done = true,
+                        }
+                    };
+                    if !ground_done {
+                        // Late: give it a moment, then the hint is not worth waiting for.
+                        let _ = tokio::time::timeout(GROUND_GRACE, &mut ground).await;
+                    }
+                    r
+                }
             };
             if let Some(h) = &self.hooks {
                 h.turn_done(self).await;
@@ -1311,6 +1552,36 @@ impl Brain {
                 result.status = "stopped".into();
                 result.summary = self.killswitch.reason().unwrap_or_else(|| "stopped".into());
                 break;
+            }
+            let (failure, ran_lines, ran_verbs) = {
+                let s = self.st();
+                (s.turn_failure.clone(), s.turn_lines.clone(), s.turn_verbs.clone())
+            };
+            if let Some(f) = failure {
+                // A command failed or was denied: the rest of the turn was dropped.
+                self.release_and_report();
+                self.say(&format!("turn {turn}: {f}"));
+                self.push_feedback(
+                    "The rest of that turn's commands were dropped. Look at the screen again and choose another way.",
+                );
+                if !f.contains("stale_target") {
+                    fail_streak += 1;
+                }
+                if fail_streak >= self.cfg.max_failed_turns {
+                    result.status = "error".into();
+                    result.error = Some(format!("{fail_streak} turns in a row had a failed or denied command; last: {f}"));
+                    break;
+                }
+                self.settle().await;
+                continue;
+            }
+            fail_streak = 0;
+            if n == 0 && !stopped {
+                strikes += 1;
+                if strikes >= self.cfg.stuck_strikes {
+                    self.end_stuck(&mut result, "I could not come up with a valid next step").await;
+                    break;
+                }
             }
             let (showed, inspected, done_summary, said) = {
                 let s = self.st();
@@ -1357,8 +1628,12 @@ impl Brain {
                 result.summary = summary;
                 break;
             }
+            let sig = if ran_lines.is_empty() { None } else { Some(ran_lines.join(" | ")) };
+            last_turn = Some(LastTurn { verbs: ran_verbs, lines: ran_lines, sig });
             // Let the screen react before the next observation.
-            self.settle().await;
+            if self.st().turn_mutated {
+                self.settle().await;
+            }
         }
         result.turns = turn;
         // Clocks still waiting for a screen change are not worth waiting for.
@@ -1386,6 +1661,32 @@ impl Brain {
         result.timings = timings;
         result
     }
+}
+
+enum Progress {
+    /// Nothing acted (a look, a wait, a reply): neither moves the count.
+    Neutral,
+    /// The screen moved: the strike count resets.
+    Moved,
+    /// No progress; the text goes to the model.
+    Strike(String),
+}
+
+/// What the turn that just ended ran, for stuck detection.
+struct LastTurn {
+    /// Mutating verbs that ran (not denied or failed).
+    verbs: Vec<String>,
+    lines: Vec<String>,
+    /// All its lines joined; None when nothing ran.
+    sig: Option<String>,
+}
+
+fn frame_hash(f: &Frame) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    f.jpeg.hash(&mut h);
+    (f.width, f.height).hash(&mut h);
+    h.finish()
 }
 
 /// Runs the lines a pointer returns through the gate, as `[point N]` steps.
