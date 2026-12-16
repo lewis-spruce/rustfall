@@ -852,3 +852,25 @@ fn dry_run_types_nothing() {
     assert_eq!(r[0]["ok"], json!(true), "{r:?}");
     assert!(h.posted.borrow().is_empty() && h.acted.borrow().is_empty());
 }
+
+/// A key line planned on a frame the client no longer keeps still runs (it
+/// has no point to map); a pointer line on that frame is still refused.
+#[test]
+fn a_key_line_outlives_its_frame_a_pointer_line_does_not() {
+    let (mut c, mut brain, _h) = session(Mode::DryRun, false);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "k1", "line": "press return", "frame_seq": 99, "mode": "dry-run"},
+            {"cmd_id": "k2", "line": "type \"lichess.org\"", "frame_seq": 99, "mode": "dry-run"},
+            {"cmd_id": "k3", "line": "click 640 360", "frame_seq": 99, "mode": "dry-run"},
+        ]),
+    );
+    assert_eq!(r[0]["observed"]["via"], json!("dry-run"));
+    assert_eq!(r[1]["observed"]["via"], json!("dry-run"));
+    assert_eq!(r[2]["error"], json!("no_frame_mapping"));
+}

@@ -746,7 +746,14 @@ impl<T: Transport> Client<T> {
         if line.is_element() {
             return self.run_element(c, &line, cancel);
         }
-        let mapping = self.mapping_for(c).ok_or("no_frame_mapping")?;
+        // A pointer line needs the exact frame it was planned on (its pixels
+        // mean nothing on another). A key or typing line has no point: the
+        // newest mapping does, however many frames went by while it waited.
+        let mapping = match line.point() {
+            Some(_) => self.mapping_for(c),
+            None => self.mapping_for(c).or_else(|| self.frames.back().map(|(_, m)| *m)),
+        }
+        .ok_or("no_frame_mapping")?;
         if self.cfg.mode == Mode::DryRun {
             let events = plan::plan(&line, &mapping)?;
             let planned: Vec<String> = events.iter().map(ToString::to_string).collect();
