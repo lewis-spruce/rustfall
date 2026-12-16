@@ -199,6 +199,10 @@ struct State {
     frame_hashes: Vec<u64>,
     /// Signature of the last turn that ran something visible.
     prev_sig: Option<String>,
+    /// Spans of session time in which a screen change is our own doing: a
+    /// `wait`, and a few seconds after a navigation (Return, open, a click,
+    /// a new tab) while the page loads. (start, end)
+    self_caused: Vec<(f64, f64)>,
 }
 
 /// Verbs whose effect is usually small or invisible on a downscaled frame,
@@ -206,6 +210,28 @@ struct State {
 const QUIET_VERBS: &[&str] = &["type", "hold", "el_type", "el_focus"];
 /// Verbs that only send keys: the screen reacts fast or not at all.
 const KEY_VERBS: &[&str] = &["press", "type", "hold", "el_type", "el_focus"];
+/// How long after a navigation the page keeps changing on its own.
+const NAV_SETTLE_S: f64 = 3.0;
+/// Extra time after a `wait` ends for what it waited on to finish drawing.
+const WAIT_TAIL_S: f64 = 1.0;
+/// Fewest seconds between two needs_replan questions of one turn.
+const REPLAN_GAP_S: f64 = 1.0;
+
+/// A command whose result is a page or a window loading: Return, `open`, a
+/// click, a new tab, the address bar, reload, back and forward.
+fn is_navigation(cmd: &Command) -> bool {
+    match cmd.verb.as_str() {
+        "open" | "click" | "double" | "el_press" => true,
+        "press" => {
+            let keys: Vec<&str> = cmd.keys().iter().map(String::as_str).collect();
+            let has = |k: &str| keys.contains(&k);
+            has("return")
+                || has("enter")
+                || ((has("cmd") || has("control")) && ["t", "l", "r", "n", "[", "]"].iter().any(|k| has(k)))
+        }
+        _ => false,
+    }
+}
 /// Turns kept in the rolling transcript.
 const MAX_HISTORY: usize = 400;
 /// Notes of the active task shown to the model (all of them, bounded).
@@ -803,7 +829,17 @@ impl Brain {
                 self.finish_timing(&timing);
                 return Ok(());
             }
+            // The screen about to change is our own doing, not a stale plan.
+            let began = self.clock.now();
+            match &cmd.args {
+                Args::Wait { ms } => self.mark_self_caused(began, began + *ms as f64 / 1000.0 + WAIT_TAIL_S),
+                _ if is_navigation(&cmd) => self.mark_self_caused(began, began + NAV_SETTLE_S),
+                _ => {}
+            }
             let res = self.executor.execute(&cmd, Some(&frame)).await?;
+            if is_navigation(&cmd) {
+                self.mark_self_caused(began, res.posted_t.unwrap_or_else(|| self.clock.now()) + NAV_SETTLE_S);
+            }
             if cmd.verb == "type" {
                 self.st().last_typed = cmd.text().map(str::to_string);
             } else if is_mutating(&cmd.verb) {
@@ -1152,7 +1188,7 @@ impl Brain {
             tokio::pin!(disp);
             let replan_fut = async {
                 if replan {
-                    self.replan_watch(request_t).await;
+                    self.replan_watch(request_t, &queued).await;
                 } else {
                     std::future::pending::<()>().await;
                 }
@@ -1360,10 +1396,27 @@ impl Brain {
         Ok((n_cmds, stopped))
     }
 
-    /// Mid-stream stale-plan detection: an unexpected screen change (not
-    /// right after our own action) triggers a `needs_replan` question.
-    async fn replan_watch(&self, request_t: f64) {
+    fn mark_self_caused(&self, start: f64, end: f64) {
+        let mut s = self.st();
+        s.self_caused.retain(|(_, e)| *e > start - 60.0);
+        s.self_caused.push((start, end));
+    }
+
+    /// Is a screen change at session time `t` the result of our own `wait` or
+    /// navigation?
+    fn is_self_caused(&self, t: f64) -> bool {
+        self.st().self_caused.iter().any(|(a, b)| *a - 0.1 <= t && t <= *b)
+    }
+
+    /// Mid-stream stale-plan detection: an unexpected screen change triggers a
+    /// `needs_replan` question. A change during our own `wait`, or in the
+    /// seconds after our own navigation, is the page loading and never counts.
+    /// Nothing is asked before the stream has produced its first full line
+    /// (`queued`): cutting a reply that has said nothing yet only costs a turn.
+    /// The question is asked in this loop, so one check is in flight at a time.
+    async fn replan_watch(&self, request_t: f64, queued: &std::sync::atomic::AtomicI64) {
         let mut checked_seq = 0;
+        let mut last_check = f64::NEG_INFINITY;
         let base = self.ring.newest(); // what the planner was shown
         loop {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1376,6 +1429,13 @@ impl Brain {
                     continue;
                 }
             }
+            if self.is_self_caused(f.t) {
+                checked_seq = f.seq;
+                continue;
+            }
+            if queued.load(Ordering::SeqCst) == 0 || self.clock.now() - last_check < REPLAN_GAP_S {
+                continue; // look at this frame again on a later tick
+            }
             checked_seq = f.seq;
             if self.small_change(&f, base.as_ref()) {
                 continue; // a caret, a counter, the pointer: not a stale plan
@@ -1385,9 +1445,11 @@ impl Brain {
                 let plan = last_n(&s.confirmed, 6).join("; ");
                 (s.task.clone(), if plan.is_empty() { s.task.clone() } else { plan })
             };
-            let answers = self.decide(&[dq::needs_replan()], format!("Task: {task}\nPlan so far: {plan}"), vec![f]).await;
+            last_check = self.clock.now();
+            let answers = self.decide(&[dq::needs_replan()], format!("Task: {task}\nPlan so far: {plan}"), vec![f.clone()]).await;
             if let Some(p) = answers.and_then(|a| a.first().and_then(|a| a.probability)) {
-                if p >= 0.6 {
+                // Our own navigation may have started while the question ran.
+                if p >= 0.6 && !self.is_self_caused(f.t) && !self.is_self_caused(self.clock.now()) {
                     self.say(&format!("needs_replan p={p:.2}: stopping this turn"));
                     self.push_feedback("The screen changed unexpectedly; re-plan from the new screenshot.");
                     self.interrupt("needs_replan");
