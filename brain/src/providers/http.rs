@@ -44,6 +44,8 @@ impl HttpRequest {
 pub struct HttpResponse {
     pub status: u16,
     pub body: ByteStream,
+    /// The server's `Retry-After`, when it sent seconds.
+    pub retry_after: Option<Duration>,
 }
 
 impl HttpResponse {
@@ -119,8 +121,15 @@ impl Transport for ReqwestTransport {
         Box::pin(async move {
             let resp = b.send().await.map_err(reqwest_error)?;
             let status = resp.status().as_u16();
+            let retry_after = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|s| s.is_finite() && *s >= 0.0)
+                .map(|s| Duration::from_secs_f64(s.min(3600.0)));
             let body: ByteStream = Box::pin(resp.bytes_stream().map(|r| r.map_err(reqwest_error)));
-            Ok(HttpResponse { status, body })
+            Ok(HttpResponse { status, body, retry_after })
         })
     }
 }
@@ -271,6 +280,82 @@ fn sse_data(body: ByteStream) -> Pin<Box<dyn Stream<Item = Result<Option<String>
     })
 }
 
+/// How a request that failed before any response is retried: connect
+/// errors, 429 and 5xx, never after a body started streaming.
+#[derive(Debug, Clone, Copy)]
+pub struct RetryPolicy {
+    /// Total tries, the first included.
+    pub attempts: u32,
+    /// Backoff before the first retry; doubles each time, with jitter.
+    pub base: Duration,
+    pub max_backoff: Duration,
+    /// A `Retry-After` longer than this is cut to it.
+    pub max_retry_after: Duration,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        RetryPolicy {
+            attempts: 3,
+            base: Duration::from_millis(400),
+            max_backoff: Duration::from_secs(4),
+            max_retry_after: Duration::from_secs(10),
+        }
+    }
+}
+
+impl RetryPolicy {
+    pub fn none() -> Self {
+        RetryPolicy { attempts: 1, ..Self::default() }
+    }
+
+    /// Fast retries for tests.
+    pub fn immediate(attempts: u32) -> Self {
+        RetryPolicy { attempts, base: Duration::ZERO, max_backoff: Duration::ZERO, max_retry_after: Duration::ZERO }
+    }
+
+    /// The wait before retry number `retry` (0 = the first retry).
+    pub fn delay(&self, retry: u32, retry_after: Option<Duration>) -> Duration {
+        if let Some(ra) = retry_after {
+            return ra.min(self.max_retry_after);
+        }
+        let exp = self.base.saturating_mul(1u32 << retry.min(10)).min(self.max_backoff);
+        // Equal jitter: half fixed, half random, so clients do not retry in step.
+        let mut raw = [0u8; 2];
+        let _ = getrandom::fill(&mut raw);
+        let frac = f64::from(u16::from_le_bytes(raw)) / f64::from(u16::MAX);
+        exp.mul_f64(0.5 + 0.5 * frac)
+    }
+}
+
+fn retryable_status(status: u16) -> bool {
+    status == 429 || (500..600).contains(&status)
+}
+
+fn retryable_error(e: &Error) -> bool {
+    e.kind == "ConnectError"
+}
+
+/// Send `req`, retrying connect errors, 429 and 5xx per `policy`. The last
+/// outcome is returned as it is, so the caller reports the real error.
+pub async fn send_with_retry(transport: &dyn Transport, req: HttpRequest, policy: RetryPolicy) -> Result<HttpResponse> {
+    let attempts = policy.attempts.max(1);
+    let mut retry = 0;
+    loop {
+        let last = retry + 1 >= attempts;
+        match transport.send(req.clone()).await {
+            Ok(resp) if !last && retryable_status(resp.status) => {
+                let wait = policy.delay(retry, resp.retry_after);
+                drop(resp); // closes the unread error body
+                tokio::time::sleep(wait).await;
+            }
+            Err(e) if !last && retryable_error(&e) => tokio::time::sleep(policy.delay(retry, None)).await,
+            other => return other,
+        }
+        retry += 1;
+    }
+}
+
 /// A boxed stream of SSE `data:` JSON objects.
 pub type JsonEventStream = Pin<Box<dyn Stream<Item = Result<serde_json::Map<String, Value>>> + Send>>;
 
@@ -321,6 +406,19 @@ pub fn sse_json(
     payload: Value,
     timing: Option<TimingCell>,
 ) -> JsonEventStream {
+    sse_json_with(transport, url, headers, payload, timing, RetryPolicy::default())
+}
+
+/// [`sse_json`] with an explicit retry policy. Only the initial request is
+/// retried: once a response with a good status is open, errors are final.
+pub fn sse_json_with(
+    transport: Arc<dyn Transport>,
+    url: String,
+    headers: Vec<(String, String)>,
+    payload: Value,
+    timing: Option<TimingCell>,
+    policy: RetryPolicy,
+) -> JsonEventStream {
     Box::pin(async_stream::try_stream! {
         let req = HttpRequest {
             method: "POST",
@@ -329,7 +427,7 @@ pub fn sse_json(
             body: serde_json::to_vec(&payload).unwrap_or_default(),
             timeout: None,
         };
-        let resp = transport.send(req).await?;
+        let resp = send_with_retry(transport.as_ref(), req, policy).await?;
         if let Some(t) = &timing {
             t.lock().unwrap().mark_headers();
         }
@@ -360,7 +458,7 @@ pub async fn post_json(
         body: serde_json::to_vec(payload).unwrap_or_default(),
         timeout,
     };
-    let resp = transport.send(req).await?;
+    let resp = send_with_retry(transport, req, RetryPolicy::default()).await?;
     let status = resp.status;
     let body = resp.bytes().await?;
     if status >= 400 {
@@ -391,7 +489,7 @@ impl Transport for MockTransport {
         self.seen.lock().unwrap().push(req);
         Box::pin(async move {
             let s: ByteStream = Box::pin(futures_util::stream::iter(vec![Ok(Bytes::from(body))]));
-            Ok(HttpResponse { status, body: s })
+            Ok(HttpResponse { status, body: s, retry_after: None })
         })
     }
 }
