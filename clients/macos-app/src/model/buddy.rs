@@ -227,6 +227,8 @@ impl Buddy {
     pub fn set_label(&mut self, label: &str, detail: Option<&str>) {
         let s = State::from_label(label);
         let text = match s {
+            // The brain's bare "Working" before each step keeps the step's own words.
+            State::Working if detail.is_none() && self.state == State::Working => self.label.clone(),
             State::Working => detail.unwrap_or(label).chars().take(28).collect(),
             State::Idle => String::new(),
             _ => label.to_string(),
@@ -319,7 +321,8 @@ impl Buddy {
 
     /// Drawn while a task is under way (thinking or acting), never at rest.
     pub fn shown(&self) -> bool {
-        self.visible && (self.acting || self.thinking() || self.flight.is_some() || !self.marks.is_empty())
+        let busy = matches!(self.state, State::Thinking | State::Working);
+        self.visible && (self.acting || busy || self.flight.is_some() || !self.marks.is_empty())
     }
 
     /// Waiting on the model: the cursor spins by the pointer.
@@ -460,8 +463,12 @@ mod tests {
         b.advance((0.0, 0.0), 10.5);
         assert_eq!(b.state, State::Idle);
         assert!(!b.shown(), "back to idle hides it");
-        b.set(State::Working, None);
-        assert!(!b.shown(), "a label alone shows nothing");
+        b.set(State::Thinking, None);
+        b.set_label("Working", None);
+        assert!(b.shown(), "no gap between thinking and the first step");
+        b.set(State::Working, Some("Pressing cmd+l".into()));
+        b.set_label("Working", None);
+        assert_eq!(b.label, "Pressing cmd+l", "the next step's bare label keeps the words");
         b.fly((300.0, 300.0));
         b.advance((0.0, 0.0), 12.0);
         b.set(State::Listening, None);

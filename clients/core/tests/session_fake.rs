@@ -230,6 +230,33 @@ fn private_background_session_acts_on_the_target_without_the_pointer() {
 }
 
 #[test]
+fn the_ui_hears_where_element_and_key_commands_act() {
+    let ui = RecUi::default();
+    let events = ui.events.clone();
+    let (mut c, mut brain, h, _) = session_with(Mode::DryRun, true, |_| {}, Some(ui));
+    h.tree.borrow_mut().push(button("Search", [600, 300, 80, 30], true));
+    *h.focus.borrow_mut() = Some([200.0, 100.0, 300.0, 20.0]);
+    assert!(c.capture_once().unwrap());
+    drain(&mut brain);
+    let el = json!({"table": "t1", "n": 1});
+    command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "c1", "line": "press #1", "frame_seq": 1, "mode": "dry-run", "element": el},
+            {"cmd_id": "c2", "line": "press cmd+l", "frame_seq": 1, "mode": "dry-run"},
+            {"cmd_id": "c3", "line": "wait 1", "frame_seq": 1, "mode": "dry-run"},
+        ]),
+    );
+    let at: Vec<_> =
+        events.borrow().iter().filter_map(|e| if let UiEvent::Command { at, .. } = e { Some(*at) } else { None }).collect();
+    assert_eq!(at.len(), 3);
+    assert!(at[0].is_some(), "an element line acts on its element");
+    assert_eq!(at[1], Some((350.0, 110.0)), "keys land in the focused field");
+    assert_eq!(at[2], None, "a wait acts nowhere");
+}
+
+#[test]
 fn private_capture_stops_for_good_when_the_pid_is_reused() {
     let (mut c, mut brain, h) = session(Mode::DryRun, true);
     assert!(c.capture_once().unwrap());

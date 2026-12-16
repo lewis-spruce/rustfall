@@ -424,12 +424,18 @@ pub fn main_height(mtm: MainThreadMarker) -> f64 {
     NSScreen::screens(mtm).firstObject().map_or(0.0, |s| s.frame().size.height)
 }
 
-/// The middle of the main screen in Quartz global points (where an app
-/// that is opening shows up).
+/// The middle of the screen under the pointer in Quartz global points
+/// (where an app that is opening shows up).
 pub fn screen_center(mtm: MainThreadMarker) -> (f64, f64) {
-    NSScreen::screens(mtm).firstObject().map_or((0.0, 0.0), |s| {
+    let p = NSEvent::mouseLocation();
+    let screens = NSScreen::screens(mtm);
+    let under = screens.iter().find(|s| {
         let f = s.frame();
-        (f.origin.x + f.size.width / 2.0, f.size.height / 2.0)
+        p.x >= f.origin.x && p.x < f.origin.x + f.size.width && p.y >= f.origin.y && p.y < f.origin.y + f.size.height
+    });
+    under.or_else(|| screens.firstObject()).map_or((0.0, 0.0), |s| {
+        let f = s.frame();
+        (f.origin.x + f.size.width / 2.0, main_height(mtm) - (f.origin.y + f.size.height / 2.0))
     })
 }
 

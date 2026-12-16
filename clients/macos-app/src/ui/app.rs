@@ -481,6 +481,9 @@ impl App {
     }
 
     fn fail(&mut self, why: String) {
+        if self.buddy.borrow().state == State::Thinking {
+            self.buddy.borrow_mut().set(State::Idle, Some(String::new())); // no answer is coming
+        }
         self.brain_note = Some(why.clone());
         self.status = Status::Unreachable(why.clone());
         self.pending.clear();
@@ -554,6 +557,10 @@ impl App {
 
     pub fn stop(&mut self) {
         self.pending.clear();
+        if self.session.is_none() || self.status != Status::Connected {
+            // Nothing reached the brain, so no Stopped comes back to end the spinner.
+            self.buddy.borrow_mut().set(State::Idle, Some(String::new()));
+        }
         if let Some(s) = &self.session {
             s.stop();
         }
@@ -807,6 +814,9 @@ impl App {
             SessionEvent::Error(e) => self.fail(e),
             SessionEvent::Ended => {
                 self.session = None;
+                if matches!(self.buddy.borrow().state, State::Thinking | State::Working) {
+                    self.buddy.borrow_mut().set(State::Idle, Some(String::new()));
+                }
                 if self.status == Status::Connected || self.status == Status::Connecting {
                     self.status = Status::Off;
                 }
