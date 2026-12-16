@@ -158,9 +158,19 @@ impl FrameGuard {
             self.blocked += 1;
             return false;
         };
+        self.check_gray(&g)
+    }
+
+    /// `check` for a frame already decoded (the session decodes each frame
+    /// once, off the socket loop).
+    pub fn check_gray(&mut self, g: &GrayImage) -> bool {
+        if self.tripped.is_some() {
+            self.blocked += 1;
+            return false;
+        }
         let size = (g.width(), g.height());
         let rects = self.by_size.get(&size).cloned().unwrap_or_else(|| self.any_size.clone());
-        let frac = if rects.is_empty() { 1.0 } else { lit_outside_rects_gray(&g, &rects, 6) };
+        let frac = if rects.is_empty() { 1.0 } else { lit_outside_rects_gray(g, &rects, 6) };
         let ok = !rects.is_empty() && frac <= self.limit;
         if self.log.len() < 64 {
             self.log.push((size.0, size.1, py_round(frac, 4), ok));

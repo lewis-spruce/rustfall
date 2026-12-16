@@ -1,6 +1,6 @@
 //! Shared value types used across providers, deciders, capture and the brain.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use base64::Engine as _;
 use serde_json::{Map, Value};
@@ -82,6 +82,9 @@ pub struct Frame {
     pub diff: f64,
     pub label: String,
     pub meta: Map<String, Value>,
+    /// base64 of `jpeg`, made once and shared by clones (every decider and
+    /// provider call used to encode the same bytes again)
+    b64: Arc<OnceLock<String>>,
 }
 
 impl Frame {
@@ -97,6 +100,7 @@ impl Frame {
             diff: 0.0,
             label: String::new(),
             meta: Map::new(),
+            b64: Arc::new(OnceLock::new()),
         }
     }
 
@@ -109,12 +113,17 @@ impl Frame {
         "image/jpeg"
     }
 
+    /// The JPEG as base64, encoded on first use.
+    pub fn b64_str(&self) -> &str {
+        self.b64.get_or_init(|| base64::engine::general_purpose::STANDARD.encode(self.jpeg.as_slice()))
+    }
+
     pub fn b64(&self) -> String {
-        base64::engine::general_purpose::STANDARD.encode(self.jpeg.as_slice())
+        self.b64_str().to_string()
     }
 
     pub fn data_url(&self) -> String {
-        format!("data:image/jpeg;base64,{}", self.b64())
+        format!("data:image/jpeg;base64,{}", self.b64_str())
     }
 
     pub fn meta_f64(&self, key: &str) -> Option<f64> {
