@@ -242,8 +242,15 @@ impl OverlayView {
         }
         if b.shown() {
             let tip = self.local(b.tip);
-            let center = (tip.0 + 13.0, tip.1 + 13.0);
-            if b.state == State::Listening {
+            let still = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+            let docked = b.docked();
+            let hop = b.hop.filter(|h| h.started(b.time));
+            // Docked, pills and the bubble hang under the composer, not the slot.
+            let center = match b.home.filter(|_| docked) {
+                Some(h) => self.local((h.mid_x, h.bottom + 20.0)),
+                None => (tip.0 + 13.0, tip.1 + 13.0),
+            };
+            if b.state == State::Listening && !docked {
                 for (i, a) in [(0, 0.55), (1, 0.22)] {
                     let r = 11.0 * (1.0 + b.mic_level * 0.9 + i as f64 * 0.4);
                     let c = circle(center, r);
@@ -252,14 +259,10 @@ impl OverlayView {
                     c.stroke();
                 }
             }
-            // Waiting on the model: a turning arc round the cursor.
-            if b.thinking() {
+            // Waiting on the model by the pointer: a turning arc round the cursor.
+            if b.thinking() && !docked && hop.is_none() {
                 let ring_at = (tip.0 + 9.0, tip.1 + 11.0); // round the arrow's body
-                let spin = if NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() {
-                    0.0
-                } else {
-                    (b.time * 400.0) % 360.0
-                };
+                let spin = if still { 0.0 } else { (b.time * 400.0) % 360.0 };
                 let track = circle(ring_at, 18.0);
                 track.setLineWidth(2.0);
                 hex(CANOPY, 0.18).setStroke();
@@ -277,35 +280,47 @@ impl OverlayView {
                 hex(CANOPY, 0.95).setStroke();
                 arc.stroke();
             }
-            // A subtle particle trail while it flies (skipped with Reduce Motion).
-            if let Some(f) = b.flight.filter(|_| !NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()) {
-                for (p, k) in f.trail(b.time) {
-                    let p = self.local(p);
-                    let dot = circle((p.0 + 6.0, p.1 + 6.0), 0.8 + 2.6 * k);
-                    hex(CANOPY, 0.42 * k * k).setFill();
-                    dot.fill();
+            if let Some(h) = hop {
+                // Popping out of the slot or flying back in: the launch's glow
+                // and smear, with no capsule to melt into.
+                super::dock::draw_launch(&h, b.time, |p| self.local(p), (0.0, 0.0));
+            } else if docked {
+                super::slot::draw_docked(&b, |p| self.local(p), still);
+            } else {
+                // A subtle particle trail while it flies (skipped with Reduce Motion).
+                if let Some(f) = b.flight.filter(|_| !still) {
+                    for (p, k) in f.trail(b.time) {
+                        let p = self.local(p);
+                        let dot = circle((p.0 + 6.0, p.1 + 6.0), 0.8 + 2.6 * k);
+                        hex(CANOPY, 0.42 * k * k).setFill();
+                        dot.fill();
+                    }
+                }
+                // A press: the arrow dips for a moment as it lands, like a click.
+                let press = b
+                    .ripple
+                    .filter(|(_, at)| b.time - at < 0.14)
+                    .map_or(1.0, |(_, at)| 1.0 - 0.14 * (std::f64::consts::PI * (b.time - at) / 0.14).sin());
+                let (ox, oy) = buddy::ember_origin(tip);
+                let n = buddy::CURSOR_SIZE * press;
+                let (hx, hy) = (tip.0 - ox, tip.1 - oy);
+                self.ivars().ember.drawInRect(rect([tip.0 - hx * press, tip.1 - hy * press, n, n]));
+                // A small state badge (the cursor itself stays Ember orange).
+                if matches!(b.state, State::Waiting | State::Paused | State::Error | State::Done) {
+                    let c = circle((tip.0 + 24.0, tip.1 + 24.0), 6.5);
+                    hex(dot_color(b.state), 1.0).setFill();
+                    c.fill();
+                    hex(0xFFFFFF, 1.0).setStroke();
+                    c.setLineWidth(1.5);
+                    c.stroke();
                 }
             }
-            // A press: the arrow dips for a moment as it lands, like a click.
-            let press = b
-                .ripple
-                .filter(|(_, at)| b.time - at < 0.14)
-                .map_or(1.0, |(_, at)| 1.0 - 0.14 * (std::f64::consts::PI * (b.time - at) / 0.14).sin());
-            let (ox, oy) = buddy::ember_origin(tip);
-            let n = buddy::CURSOR_SIZE * press;
-            let (hx, hy) = (tip.0 - ox, tip.1 - oy);
-            self.ivars().ember.drawInRect(rect([tip.0 - hx * press, tip.1 - hy * press, n, n]));
-            // A small state badge (the cursor itself stays Ember orange).
-            if matches!(b.state, State::Waiting | State::Paused | State::Error | State::Done) {
-                let c = circle((tip.0 + 24.0, tip.1 + 24.0), 6.5);
-                hex(dot_color(b.state), 1.0).setFill();
-                c.fill();
-                hex(0xFFFFFF, 1.0).setStroke();
-                c.setLineWidth(1.5);
-                c.stroke();
-            }
             if let Some(bubble) = &b.bubble {
-                draw_bubble(&bubble.text, bubble.transcript, (center.0 + 24.0, center.1));
+                if docked {
+                    draw_bubble(&bubble.text, bubble.transcript, (center.0 - 150.0, center.1 + 24.0), true);
+                } else {
+                    draw_bubble(&bubble.text, bubble.transcript, (center.0 + 24.0, center.1), false);
+                }
             }
             let surface = hex(0xFFFFFF, 0.94);
             let hair = hex(INK, 0.12);
@@ -370,7 +385,7 @@ impl OverlayView {
                 now.draw(x + 9.0, py);
                 buttons.push((Hit::Now, nr));
                 pill = Some(r);
-            } else if b.state != State::Idle && !b.label.is_empty() {
+            } else if b.state != State::Idle && !b.label.is_empty() && !docked {
                 let t = Text::new(&b.label, 12.0, unsafe { NSFontWeightSemibold }, INK);
                 let w = 10.0 + 6.0 + 7.0 + t.width() + 7.0 + 18.0 + 4.0;
                 let r = [center.0 - w / 2.0, py - 13.0, w, 26.0];
@@ -394,9 +409,9 @@ impl OverlayView {
     }
 }
 
-/// A speech bubble left-aligned at `at` (vertically centred), wrapped at ~34
-/// characters, at most 4 lines.
-fn draw_bubble(text: &str, transcript: bool, at: (f64, f64)) {
+/// A speech bubble left-aligned at `at` (vertically centred, or with its top
+/// edge there), wrapped at ~34 characters, at most 4 lines.
+fn draw_bubble(text: &str, transcript: bool, at: (f64, f64), top: bool) {
     let mut lines: Vec<String> = Vec::new();
     for w in text.split_whitespace() {
         match lines.last_mut() {
@@ -412,7 +427,7 @@ fn draw_bubble(text: &str, transcript: bool, at: (f64, f64)) {
     let texts: Vec<Text> = lines.iter().map(|l| Text::new(l, 13.5, unsafe { NSFontWeightMedium }, color)).collect();
     let w = texts.iter().map(Text::width).fold(0.0, f64::max) + 24.0;
     let h = 18.0 * texts.len() as f64 + 18.0;
-    let r = [at.0, at.1 - h / 2.0, w, h];
+    let r = [at.0, if top { at.1 } else { at.1 - h / 2.0 }, w, h];
     let p = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect(r), 14.0, 14.0);
     hex(0xFFFFFF, 0.96).setFill();
     p.fill();

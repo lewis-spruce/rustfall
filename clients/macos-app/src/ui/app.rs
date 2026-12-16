@@ -26,7 +26,7 @@ use objc2_foundation::{
 use objc2_web_kit::WKWebView;
 use serde_json::{Value, json};
 
-use rustfall_client_core::protocol::Mode;
+use rustfall_client_core::protocol::{MemoryClear, MemorySet, MemoryState, Mode};
 use rustfall_client_core::transport::WsTransport;
 use rustfall_client_core::ui::{GuideKind, UiEvent};
 use rustfall_macos::audio::MicStreamer;
@@ -45,6 +45,7 @@ use super::overlay::{self, Overlay};
 use super::web;
 use crate::model::buddy::{Buddy, Mark, Out, State};
 use crate::model::composer::{self, Activity, Cmd, PillControl};
+use crate::model::flow::{Flow, TaskState};
 use crate::model::history::{self, History};
 use crate::model::settings::{self, Settings, Store};
 use crate::model::{TALK_SHORTCUT, VERSION, disclosure};
@@ -98,6 +99,12 @@ pub struct App {
     brain_note: Option<String>,
     session: Option<SessionHandle>,
     pending: Vec<String>,
+    /// Text added to a running task, the queue and how runs ended.
+    flow: Flow,
+    /// What rustfall remembers, as the brain last said.
+    memory: Option<MemoryState>,
+    /// `--shot`: the buddy's clock, held still for the frame.
+    shot_clock: Option<f64>,
     brain: Arc<Mutex<BrainProcess>>,
     brain_tx: Sender<BrainMsg>,
     brain_rx: Receiver<BrainMsg>,
@@ -267,6 +274,9 @@ impl App {
             brain_note: None,
             session: None,
             pending: Vec::new(),
+            flow: Flow::new(),
+            memory: None,
+            shot_clock: None,
             brain: Arc::new(Mutex::new(brain)),
             brain_tx,
             brain_rx,
@@ -576,8 +586,15 @@ impl App {
         if t.is_empty() {
             return;
         }
-        // Spin at once: the brain's own label comes a round trip later.
-        self.buddy.borrow_mut().set(State::Thinking, None);
+        // Text typed during a run goes into it (the brain steers it in or
+        // queues it): the run is not starting over, so nothing resets.
+        let running = self.flow.running()
+            || matches!(self.buddy.borrow().state, State::Thinking | State::Working | State::Waiting | State::Paused);
+        self.flow.asked(t);
+        if !running {
+            // Spin at once: the brain's own label comes a round trip later.
+            self.buddy.borrow_mut().set(State::Thinking, None);
+        }
         self.dirty = true;
         match &self.session {
             Some(s) if self.status == Status::Connected => s.send_text(t),
@@ -695,6 +712,7 @@ impl App {
         let t = Instant::now();
         let now = self.ticks as f64 / 60.0;
         let _ = t;
+        self.flow.tick(now);
         // Brain.
         while let Ok(m) = self.brain_rx.try_recv() {
             match m {
@@ -723,8 +741,10 @@ impl App {
         }
         // Overlay.
         let pointer = overlay::pointer(self.mtm);
+        let home = self.composer.as_ref().and_then(|c| c.home(self.mtm));
         let outs = {
             let mut b = self.buddy.borrow_mut();
+            b.set_home(home);
             b.mic_level = f64::from_bits(self.level.load(Ordering::Relaxed));
             b.advance(pointer, now)
         };
@@ -783,6 +803,7 @@ impl App {
                     for t in self.pending.drain(..) {
                         s.send_text(&t);
                     }
+                    s.memory_get(); // Settings > Memory shows what the brain holds
                 }
             }
             SessionEvent::Say(s) => {
@@ -801,7 +822,13 @@ impl App {
                 self.history.task(&id, &t.state, &t.title, mode, history::now());
                 self.save_history();
                 self.demo_progress(&id, &t.state);
+                if let Some(state) = TaskState::parse(&t.state) {
+                    self.flow.task(&id, state, t.outcome.as_deref());
+                }
             }
+            SessionEvent::Show(UiEvent::TaskInput(i)) => self.flow.input(&i.action, i.position),
+            SessionEvent::Show(UiEvent::Error(e)) => self.flow.error(&e.message),
+            SessionEvent::Show(UiEvent::Memory(m)) => self.memory = Some(m),
             SessionEvent::Show(UiEvent::Command { cmd_id, line, at }) => {
                 self.history.command(&cmd_id, &line);
                 self.started.insert(cmd_id, Instant::now());
@@ -854,6 +881,7 @@ impl App {
             }
             SessionEvent::Paused => self.buddy.borrow_mut().set(State::Paused, None),
             SessionEvent::Stopped { .. } => {
+                self.flow.stopped();
                 self.buddy.borrow_mut().set(State::Idle, Some(String::new()));
                 self.history.stop_active(history::now());
                 self.save_history();
@@ -866,6 +894,7 @@ impl App {
             SessionEvent::Error(e) => self.fail(e),
             SessionEvent::Ended => {
                 self.session = None;
+                self.flow.stopped();
                 if matches!(self.buddy.borrow().state, State::Thinking | State::Working) {
                     self.buddy.borrow_mut().set(State::Idle, Some(String::new()));
                 }
@@ -961,6 +990,7 @@ impl App {
                 },
             },
             "demo": demo,
+            "memory": self.memory,
             "spec": brain_launch::spec(&s.provider, &s.model),
             "tolerances": PointerTolerance::ALL.iter().map(|t| json!({"id": t.as_str(), "title": t.title(), "note": t.note()})).collect::<Vec<_>>(),
             "talk": TALK_SHORTCUT,
@@ -1040,6 +1070,25 @@ impl App {
                     self.connect();
                 }
             }
+            "memoryGet" => {
+                if let Some(s) = &self.session {
+                    s.memory_get();
+                }
+            }
+            "memorySet" => {
+                let preferences = msg.get("preferences").and_then(|v| serde_json::from_value(v.clone()).ok());
+                let app_notes = msg.get("app_notes").and_then(|v| serde_json::from_value(v.clone()).ok());
+                if let Some(s) = &self.session
+                    && (preferences.is_some() || app_notes.is_some())
+                {
+                    s.memory_set(MemorySet { preferences, app_notes });
+                }
+            }
+            "memoryClear" => {
+                if let Some(s) = &self.session {
+                    s.memory_clear(MemoryClear { scope: Some("all".into()), app: None });
+                }
+            }
             "demo" => self.run_demo(msg.get("instant").and_then(Value::as_bool) == Some(true)),
             "finish" => {
                 // Only the first finish reveals the composer (a second click
@@ -1096,6 +1145,21 @@ impl App {
                 }
             }
             Cmd::Stop => self.stop(),
+            Cmd::Continue => {
+                // A run that ran out of time picks up where it was.
+                if let Some(id) = self.flow.clear_ending().and_then(|e| e.task)
+                    && let Some(s) = &self.session
+                {
+                    s.activate_task(&id);
+                    self.buddy.borrow_mut().set(State::Thinking, None);
+                }
+            }
+            Cmd::Retry => {
+                self.flow.clear_ending();
+                if let Some(text) = self.flow.last_request().map(String::from) {
+                    self.ask(&text);
+                }
+            }
             Cmd::Hide => self.hide_composer(),
             Cmd::Pill(w) => {
                 if let Some(c) = &mut self.composer {
@@ -1122,19 +1186,32 @@ impl App {
             dry_run: self.mode() == Mode::DryRun,
             approval: b.confirm.as_ref().map(|c| c.summary.clone()),
             error,
+            feedback: self.flow.feedback(),
+            ending: self.flow.ending().cloned(),
+            waiting: self.flow.queued(),
         }
     }
 
     /// Minimal state for the composer: no settings, keys or history.
     fn composer_state(&self) -> Value {
         let a = self.activity();
-        let pill = a.pill().map(|p| json!({"text": p.text, "notice": p.notice, "end": p.control == PillControl::End}));
+        let pill = a.pill().map(|p| {
+            let act = match p.control {
+                PillControl::Act(x) => Some(json!({"id": x.id(), "label": x.label()})),
+                _ => None,
+            };
+            json!({"text": p.text, "notice": p.notice, "calm": p.calm, "end": p.control == PillControl::End, "act": act})
+        });
         json!({
             "listening": a.listening,
             "busy": a.busy(),
+            "queued": a.waiting,
+            "reply": a.ending.as_ref().is_some_and(|e| e.wants_reply()),
             "pill": pill,
             "micOff": matches!(permissions::microphone(), MicStatus::Denied | MicStatus::Restricted),
             "glass": self.composer.as_ref().is_some_and(Composer::glass),
+            // The overlay draws the cursor in the slot unless the buddy is off.
+            "cursor": self.buddy.borrow().visible,
             "talk": TALK_SHORTCUT,
         })
     }
@@ -1388,6 +1465,19 @@ impl App {
             task("6", "Find the Kitehouse invoice in Mail", "done", 14400.0, 22.0, vec![]),
             task("5", "Book Thursday 3 pm with Sam", "stopped", 90000.0, 9.0, vec![]),
         ];
+        self.memory = Some(MemoryState {
+            preferences: vec![
+                "Use British English".into(),
+                "Keep replies short".into(),
+                "Never send an email without asking".into(),
+            ],
+            app_notes: [
+                ("Mail".to_string(), vec!["Sign emails with Best, Sam".to_string()]),
+                ("Finder".to_string(), vec!["Projects live in ~/Work".to_string(), "Shared files go in Shared".to_string()]),
+            ]
+            .into(),
+            limits: Some(json!({"preferences_chars": 2000, "apps": 10, "app_lines": 5, "app_line_chars": 200})),
+        });
         self.status = Status::Connected;
         self.settings.mode = "background".into();
         self.settings.provider = "OpenAI".into();
@@ -1408,29 +1498,102 @@ impl App {
         w.windowNumber()
     }
 
-    /// The composer: idle (""), "-draft", "-working" or "-listening".
+    /// The composer, with the cursor and the overlay: idle ("", the cursor in
+    /// its slot), "-draft", "-thinking", "-pop-NN" and "-return-NN" (percent
+    /// through the flight out of the slot or back), "-working" (out at its
+    /// target), "-listening", and the coworker lines "-adding", "-queued",
+    /// "-stuck", "-timeout", "-declined" and "-error".
     fn shot_composer(&mut self, variant: &str) -> isize {
-        {
-            let mut b = self.buddy.borrow_mut();
-            match variant {
-                "-working" => b.set(State::Working, Some("Pressing Search".into())),
-                _ => b.set(State::Idle, Some(String::new())),
-            }
-        }
+        let mtm = self.mtm;
         self.listening = variant == "-listening"; // the look only: no microphone
-        let c = Composer::new(self.mtm, on_action);
+        let c = Composer::new(mtm, on_action);
         c.set_visible_to_capture(true); // shot only: let screencapture see it
         self.composer = Some(c);
-        self.render_composer(None);
         let c = self.composer.as_mut().expect("just made");
-        c.show_for_shot(self.mtm);
-        // Busy content behind the glass: dark on the left, light on the right.
+        c.show_for_shot(mtm);
+        let home = c.home(mtm);
         let f = c.frame();
-        let size = (f.size.width + 80.0, 150.0);
-        let stage = make_window(self.mtm, size, "Stage");
+        self.overlay.show(mtm);
+        self.overlay.set_visible_to_capture(true);
+        // The cursor: docked, then the variant's moment.
+        let pointer = (0.0, 0.0);
+        let step = |v: &str| v.rsplit('-').next().and_then(|p| p.parse::<f64>().ok());
+        let tall = matches!(variant, "-working" | "-adding" | "-queued")
+            || variant.starts_with("-pop-")
+            || variant.starts_with("-return-");
+        {
+            let mut b = self.buddy.borrow_mut();
+            b.visible = true;
+            b.set(State::Idle, Some(String::new())); // sample() leaves it working
+            b.set_home(home);
+            b.advance(pointer, 2.0);
+            let h = home.expect("the composer is up");
+            let target = (h.mid_x + 70.0, h.bottom + 190.0);
+            let fly_out = |b: &mut Buddy| {
+                b.set_label("Working", Some("Pressing Search"));
+                b.fly(target);
+            };
+            match variant {
+                "-thinking" => {
+                    b.set(State::Thinking, None);
+                    self.shot_clock = Some(2.0 + 0.3);
+                }
+                "-working" | "-adding" | "-queued" => {
+                    fly_out(&mut b);
+                    b.advance(pointer, 2.7); // landed: the click's ripple has faded by 3.4
+                    self.shot_clock = Some(3.4);
+                }
+                v if v.starts_with("-pop-") => {
+                    b.set(State::Thinking, None);
+                    b.advance(pointer, 2.0);
+                    fly_out(&mut b);
+                    let d = b.hop.map_or(0.4, |h| h.flight.duration);
+                    self.shot_clock = Some(2.0 + d * step(v).unwrap_or(50.0) / 100.0);
+                }
+                v if v.starts_with("-return-") => {
+                    fly_out(&mut b);
+                    b.advance(pointer, 2.7);
+                    b.set(State::Done, None);
+                    b.advance(pointer, 3.8); // the end gap passed: the flight home begins
+                    let d = b.hop.map_or(0.45, |h| h.flight.duration);
+                    self.shot_clock = Some(3.8 + d * step(v).unwrap_or(50.0) / 100.0);
+                }
+                _ => self.shot_clock = Some(2.6),
+            }
+        }
+        // The coworker lines.
+        let ended = |flow: &mut Flow, outcome: &str| {
+            flow.task("1", TaskState::Active, None);
+            flow.task("1", TaskState::Stopped, Some(outcome));
+        };
+        match variant {
+            "-adding" => {
+                self.flow.task("1", TaskState::Active, None);
+                self.flow.input("steered", None);
+            }
+            "-queued" => {
+                self.flow.task("1", TaskState::Active, None);
+                self.flow.task("2", TaskState::Queued, None);
+                self.flow.task("3", TaskState::Queued, None);
+                self.flow.input("queued", Some(2));
+            }
+            "-stuck" => ended(&mut self.flow, "stuck"),
+            "-timeout" => ended(&mut self.flow, "timeout"),
+            "-declined" => ended(&mut self.flow, "declined"),
+            "-error" => {
+                self.flow.task("1", TaskState::Active, None);
+                self.flow.error("The model did not answer in time");
+                self.flow.task("1", TaskState::Stopped, Some("error"));
+            }
+            _ => {}
+        }
+        self.render_composer(None);
+        // Busy content behind the glass: dark on the left, light on the right.
+        let size = (f.size.width + 80.0, if tall { 330.0 } else { 150.0 });
+        let stage = make_window(mtm, size, "Stage");
         stage.setStyleMask(NSWindowStyleMask::Borderless);
         stage.setLevel(objc2_app_kit::NSFloatingWindowLevel);
-        let web = web::html(self.mtm, size, SHOT_BACKDROP);
+        let web = web::html(mtm, size, SHOT_BACKDROP);
         stage.setContentView(Some(&web));
         stage.setFrameOrigin(NSPoint::new(f.origin.x - 40.0, f.origin.y + f.size.height + 16.0 - size.1));
         stage.orderFrontRegardless();
@@ -1442,8 +1605,14 @@ impl App {
     pub fn shot_tick(&mut self, page: Option<usize>, name: &str) {
         let mut v = self.state_json();
         v["shotPage"] = json!(page);
-        if name == "settings-models" {
-            v["shotPane"] = json!("Models");
+        match name {
+            "settings-models" => v["shotPane"] = json!("Models"),
+            "settings-memory" => v["shotPane"] = json!("Memory"),
+            _ => {}
+        }
+        if let Some(t) = self.shot_clock {
+            self.buddy.borrow_mut().advance((0.0, 0.0), t);
+            self.overlay.refresh((0.0, 0.0));
         }
         let json = v.to_string();
         for (_, w) in self.windows.values() {

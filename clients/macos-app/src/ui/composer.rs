@@ -19,6 +19,7 @@ use objc2_foundation::{MainThreadMarker, NSObject, NSPoint, NSRect, NSSize};
 use objc2_web_kit::WKWebView;
 
 use super::web;
+use crate::model::buddy::Home;
 use crate::model::composer;
 
 define_class!(
@@ -162,6 +163,21 @@ impl Composer {
         let [x, y, w, _] = composer::place([v.origin.x, v.origin.y, v.size.width, v.size.height], h);
         let top = super::overlay::main_height(mtm) - (y + h);
         (x + w / 2.0, top + composer::HEIGHT / 2.0)
+    }
+
+    /// The cursor's slot, while there is one to show: the composer is up and
+    /// no longer opening or folding (the page's own layout, from the frame).
+    pub fn home(&self, mtm: MainThreadMarker) -> Option<Home> {
+        if !self.is_shown() || self.anim.is_some() {
+            return None;
+        }
+        let f = self.panel.frame();
+        let (center, mid_x, bottom) = composer::slot_home(
+            [f.origin.x, f.origin.y, f.size.width, f.size.height],
+            f.size.width,
+            super::overlay::main_height(mtm),
+        );
+        Some(Home { center, mid_x, bottom })
     }
 
     /// Show by opening out from the middle, as the arrow lands.

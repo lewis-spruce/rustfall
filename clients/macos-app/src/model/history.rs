@@ -29,7 +29,7 @@ pub struct Step {
 pub struct TaskRecord {
     pub id: String,
     pub title: String,
-    /// active | queued | done | stopped
+    /// active | queued | paused | done | stopped | declined
     pub state: String,
     /// Unix seconds.
     pub started: f64,
@@ -134,7 +134,7 @@ impl History {
 
     /// `task.updated`.
     pub fn task(&mut self, id: &str, state: &str, title: &str, mode: &str, at: f64) {
-        let ended = matches!(state, "done" | "stopped");
+        let ended = matches!(state, "done" | "stopped" | "declined");
         if let Some(t) = self.tasks.iter_mut().find(|t| t.id == id) {
             t.state = state.into();
             t.title = title.into();

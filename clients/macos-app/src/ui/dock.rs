@@ -17,7 +17,7 @@ use crate::model::buddy::Launch;
 const ARROW: [(f64, f64); 7] = [(3.0, 3.0), (20.8, 15.9), (14.0, 16.6), (18.5, 25.1), (14.6, 27.0), (10.1, 18.4), (5.0, 23.4)];
 const SHINE: [(f64, f64); 3] = [(4.6, 5.6), (6.1, 19.7), (7.6, 16.6)];
 /// Tip to tail height of the arrow in drawing units.
-const HEIGHT: f64 = 24.0;
+const HEIGHT: f64 = crate::model::buddy::ARROW_HEIGHT;
 
 /// Where the arrow sits in the app icon, as fractions of the icon's side:
 /// the tip, and the arrow's height.
@@ -56,13 +56,18 @@ fn path(points: &[NSPoint]) -> Retained<NSBezierPath> {
 
 /// Draw the arrow in a flipped (y down) view: a soft shadow, an extruded
 /// darker side for depth, the face, the outline and the shine.
-pub fn draw_arrow(tip: (f64, f64), height: f64, tilt: f64, alpha: f64, stretch: (f64, f64)) {
+///
+/// `lift` scales that depth: 1 is the big launch arrow, 0 an arrow lying flat
+/// on the glass (the slot, and the ends of a hop).
+pub fn draw_arrow(tip: (f64, f64), height: f64, tilt: f64, alpha: f64, stretch: (f64, f64), lift: f64) {
     let place = |shape: &[(f64, f64)], tip, height, tilt| place(shape, tip, height, tilt, stretch);
     let k = height / HEIGHT;
-    let depth = (height * 0.07).clamp(1.0, 6.0);
-    let shadow = path(&place(&ARROW, (tip.0 + depth * 1.6, tip.1 + depth * 2.4), height, tilt));
-    overlay::hex(0x000000, 0.22 * alpha).setFill();
-    shadow.fill();
+    let depth = (height * 0.07).clamp(1.0, 6.0) * lift;
+    if depth > 0.05 {
+        let shadow = path(&place(&ARROW, (tip.0 + depth * 1.6, tip.1 + depth * 2.4), height, tilt));
+        overlay::hex(0x000000, 0.22 * alpha * lift.min(1.0)).setFill();
+        shadow.fill();
+    }
     let steps = depth.ceil() as usize;
     for i in (1..=steps).rev() {
         let d = depth * i as f64 / steps as f64;
@@ -94,7 +99,9 @@ pub fn draw_launch(l: &Launch, t: f64, local: impl Fn((f64, f64)) -> (f64, f64),
     let (tilt, stretch) = (l.tilt(t), l.stretch(t));
     let body = (tip.0 + size * 0.32, tip.1 + size * 0.45);
     // A soft warm glow, strongest mid-flight.
-    let glow = ((1.0 - m) * (0.35 + (stretch.0 - 1.0) / 0.28 * 0.65)).clamp(0.0, 1.0);
+    // A hop glows as it lifts off or comes in to land.
+    let glow =
+        ((1.0 - m) * (0.35 + (stretch.0 - 1.0) / 0.28 * 0.65) + if l.hop { 0.35 * l.lift(t) } else { 0.0 }).clamp(0.0, 1.0);
     if glow > 0.01 {
         let g = NSGradient::initWithStartingColor_endingColor(
             NSGradient::alloc(),
@@ -116,7 +123,8 @@ pub fn draw_launch(l: &Launch, t: f64, local: impl Fn((f64, f64)) -> (f64, f64),
         // Shrinks into the capsule's middle as it melts.
         let s = size * (1.0 - 0.45 * m);
         let tip = (tip.0 - s * 0.2 * m, tip.1 - s * 0.35 * m);
-        draw_arrow(tip, s, tilt * (1.0 - m), 1.0 - m, (1.0 + (stretch.0 - 1.0) * (1.0 - m), stretch.1));
+        let lift = if l.hop { l.lift(t) } else { 1.0 };
+        draw_arrow(tip, s, tilt * (1.0 - m), 1.0 - m, (1.0 + (stretch.0 - 1.0) * (1.0 - m), stretch.1), lift);
     }
     if m > 0.0 {
         // The capsule swells out of the arrow: round, then the composer's shape.

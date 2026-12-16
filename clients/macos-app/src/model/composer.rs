@@ -5,6 +5,8 @@
 
 use serde_json::Value;
 
+use super::flow::{Action, End, Ending, Feedback};
+
 /// Editor size (points), its gap below the visible top and the side margin
 /// it keeps on a narrow screen.
 pub const WIDTH: f64 = 400.0;
@@ -17,6 +19,11 @@ pub const SIDES: f64 = 24.0;
 /// The pill row below the editor: its gap and height.
 pub const PILL_GAP: f64 = 6.0;
 pub const PILL_HEIGHT: f64 = 28.0;
+/// The cursor's slot, a round well at the left end of the capsule: its
+/// diameter and its gap to the capsule's edge (the page lays out the same
+/// numbers, so the overlay can find the slot without asking it).
+pub const SLOT_SIZE: f64 = 40.0;
+pub const SLOT_INSET: f64 = 9.0;
 /// Longest request the page may send.
 pub const MAX_TEXT: usize = 4000;
 
@@ -47,6 +54,17 @@ pub fn surfaces(w: f64, pill_w: Option<f64>) -> ([f64; 4], Option<[f64; 4]>) {
     (shell, pill)
 }
 
+/// The slot's middle in Quartz global points (y down) and the capsule's
+/// middle and bottom, for a panel `frame` (Cocoa, y up) on a main screen
+/// `main_h` tall. `width` is the page's own width: the panel narrows while
+/// it opens, but the page keeps its width and stays centred.
+pub fn slot_home(frame: [f64; 4], width: f64, main_h: f64) -> ((f64, f64), f64, f64) {
+    let [x, y, w, h] = frame;
+    let mid_x = x + w / 2.0;
+    let top = main_h - (y + h);
+    ((mid_x - width / 2.0 + SLOT_INSET + SLOT_SIZE / 2.0, top + HEIGHT / 2.0), mid_x, top + HEIGHT)
+}
+
 /// What the composer page may ask for. Anything else is dropped.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cmd {
@@ -60,6 +78,9 @@ pub enum Cmd {
     Hide,
     /// The pill's width in points, for the glass behind it.
     Pill(f64),
+    /// The pill's button after a run ended: carry on, or ask again.
+    Continue,
+    Retry,
 }
 
 /// Parse one action from the composer page.
@@ -78,6 +99,11 @@ pub fn parse(msg: &Value) -> Option<Cmd> {
             let w = msg.get("w")?.as_f64()?;
             (w > 0.0 && w <= WIDTH).then_some(Cmd::Pill(w))
         }
+        "pillAct" => match msg.get("id")?.as_str()? {
+            "continue" => Some(Cmd::Continue),
+            "retry" => Some(Cmd::Retry),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -104,6 +130,12 @@ pub struct Activity {
     /// Waiting for an approval: its summary.
     pub approval: Option<String>,
     pub error: Option<String>,
+    /// Text typed during a run was added to it or queued.
+    pub feedback: Option<Feedback>,
+    /// How the last run ended, when it did not finish.
+    pub ending: Option<Ending>,
+    /// Tasks waiting behind the running one.
+    pub waiting: usize,
 }
 
 /// The control on the pill.
@@ -112,6 +144,8 @@ pub enum PillControl {
     None,
     /// End voice.
     End,
+    /// Continue or Retry.
+    Act(Action),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -120,6 +154,8 @@ pub struct Pill {
     pub control: PillControl,
     /// Error or approval: shown in the notice colour.
     pub notice: bool,
+    /// A run ended or text was taken: said quietly, not as a problem.
+    pub calm: bool,
 }
 
 impl Activity {
@@ -131,15 +167,26 @@ impl Activity {
     /// The pill, or none when there is nothing to say. Error or approval
     /// first, then Listening, Connecting, then the current action.
     pub fn pill(&self) -> Option<Pill> {
-        let pill = |text: String, control, notice| Some(Pill { text, control, notice });
+        let pill = |text: String, control, notice| Some(Pill { text, control, notice, calm: false });
+        let calm = |text: String, control| Some(Pill { text, control, notice: false, calm: true });
         if let Some(e) = self.error.as_ref().filter(|e| !e.is_empty()) {
             return pill(e.clone(), PillControl::None, true);
         }
         if let Some(a) = &self.approval {
             return pill(format!("Waiting for you: {a}"), PillControl::None, true);
         }
+        if let Some(f) = self.feedback {
+            return calm(f.text(), PillControl::None);
+        }
         if self.listening {
             return pill("Listening".into(), PillControl::End, false);
+        }
+        if let Some(e) = &self.ending {
+            let control = e.action().map_or(PillControl::None, PillControl::Act);
+            if matches!(e.end, End::Failed(_)) {
+                return pill(e.line(), control, true);
+            }
+            return calm(e.line(), control);
         }
         if self.connecting && self.queued {
             return pill("Connecting".into(), PillControl::None, false);
@@ -189,6 +236,22 @@ mod tests {
         assert_eq!(shell, [0.0, 34.0, 400.0, 58.0]);
         assert_eq!(pill, Some([110.0, 0.0, 180.0, 28.0]));
         assert_eq!(surfaces(300.0, Some(900.0)).1, Some([0.0, 0.0, 300.0, 28.0]));
+    }
+
+    #[test]
+    fn the_slot_is_where_the_page_lays_it_out() {
+        // Panel on a 982 pt main screen, 12 pt below a 945 pt visible top.
+        let frame = [556.0, 945.0 - TOP - HEIGHT, WIDTH, HEIGHT];
+        let (centre, mid, bottom) = slot_home(frame, WIDTH, 982.0);
+        assert_eq!(centre, (556.0 + 9.0 + 20.0, 37.0 + 12.0 + 29.0));
+        assert_eq!((mid, bottom), (756.0, 37.0 + 12.0 + 58.0));
+        // The page is as wide as the shell's full size, whatever the panel is
+        // now: opening, the panel is narrow and centred, the slot stays put.
+        let narrow = [756.0 - START_WIDTH / 2.0, frame[1], START_WIDTH, HEIGHT];
+        assert_eq!(slot_home(narrow, WIDTH, 982.0).0, centre);
+        // The pill row grows the panel downward: the slot keeps its place.
+        let tall = [frame[0], frame[1] - PILL_GAP - PILL_HEIGHT, WIDTH, height(true)];
+        assert_eq!(slot_home(tall, WIDTH, 982.0).0, centre);
     }
 
     #[test]
@@ -249,5 +312,44 @@ mod tests {
         assert_eq!((p.text.as_str(), p.notice), ("Waiting for you: Send the email", true));
         let error = Activity { error: Some("Microphone unavailable".into()), ..approval };
         assert_eq!(text(&error), Some("Microphone unavailable".into()));
+    }
+
+    #[test]
+    fn coworker_lines_are_calm_and_come_in_order() {
+        use crate::model::flow::{End, Ending};
+        let busy = Activity { working: Some("Pressing Search".into()), ..Activity::default() };
+        let added = Activity { feedback: Some(Feedback::Steered), ..busy.clone() };
+        let p = added.pill().unwrap();
+        assert_eq!((p.text.as_str(), p.calm, p.notice), ("Added", true, false), "over the working line");
+        let queued = Activity { feedback: Some(Feedback::Queued(Some(2))), waiting: 2, ..busy.clone() };
+        assert_eq!(queued.pill().unwrap().text, "Queued · 2nd");
+        let approval = Activity { approval: Some("Send".into()), ..added };
+        assert!(approval.pill().unwrap().text.starts_with("Waiting for you"), "a question outranks the thanks");
+        let ending = |end, task: Option<&str>| Activity {
+            ending: Some(Ending { end, task: task.map(String::from) }),
+            ..Activity::default()
+        };
+        let stuck = ending(End::Stuck, Some("4")).pill().unwrap();
+        assert_eq!(
+            (stuck.text.as_str(), stuck.control, stuck.calm),
+            ("Got stuck — tell me how to go on", PillControl::None, true)
+        );
+        let late = ending(End::OutOfTime, Some("4")).pill().unwrap();
+        assert_eq!((late.text.as_str(), late.control), ("Ran out of time — Continue?", PillControl::Act(Action::Continue)));
+        let failed = ending(End::Failed("The model did not answer".into()), None).pill().unwrap();
+        assert_eq!((failed.control, failed.notice, failed.calm), (PillControl::Act(Action::Retry), true, false));
+        assert_eq!(ending(End::Declined, None).pill().unwrap().text, "Cancelled — you said no");
+        let talking = Activity { listening: true, ..ending(End::Stuck, None) };
+        assert_eq!(talking.pill().unwrap().text, "Listening", "voice first, then the ending again");
+    }
+
+    #[test]
+    fn the_pill_button_can_only_continue_or_retry() {
+        assert_eq!(parse(&json!({"action": "pillAct", "id": "continue"})), Some(Cmd::Continue));
+        assert_eq!(parse(&json!({"action": "pillAct", "id": "retry"})), Some(Cmd::Retry));
+        for id in [json!("quit"), json!(3), Value::Null] {
+            assert_eq!(parse(&json!({"action": "pillAct", "id": id})), None);
+        }
+        assert_eq!(parse(&json!({"action": "pillAct"})), None);
     }
 }

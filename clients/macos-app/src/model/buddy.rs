@@ -204,6 +204,9 @@ pub struct Launch {
     /// Arrow height in points at the start and at the end.
     pub sizes: (f64, f64),
     pub opening: bool,
+    /// A hop between the composer's slot and a point on screen: the same
+    /// glow and smear, but no capsule to melt into.
+    pub hop: bool,
 }
 
 /// The composer's fold into its capsule (ui/composer.rs ANIM_SECONDS).
@@ -217,7 +220,18 @@ impl Launch {
         let at = if opening { at } else { at + FOLD_SECONDS };
         let mut flight = Flight::plan(from, to, at);
         flight.duration = Self::SECONDS;
-        Launch { flight, sizes, opening }
+        Launch { flight, sizes, opening, hop: false }
+    }
+
+    /// The cursor popping out of its slot (`out`) or flying back into it.
+    pub fn hop(flight: Flight, sizes: (f64, f64), out: bool) -> Launch {
+        Launch { flight, sizes, opening: out, hop: true }
+    }
+
+    /// 0 at either end of a hop, 1 mid-flight: how far the arrow is lifted
+    /// off the glass (it casts depth only while it is).
+    pub fn lift(&self, t: f64) -> f64 {
+        (std::f64::consts::PI * self.raw(t)).sin().powf(0.7)
     }
 
     /// Progress 0..1 at `t`, eased like the path.
@@ -235,7 +249,12 @@ impl Launch {
     /// little wobble reads as depth.
     pub fn tilt(&self, t: f64) -> f64 {
         let k = self.progress(t);
-        let lean = if self.opening { -24.0 } else { 18.0 };
+        let lean = match (self.hop, self.opening) {
+            (true, true) => -9.0,
+            (true, false) => 7.0,
+            (false, true) => -24.0,
+            (false, false) => 18.0,
+        };
         lean * (std::f64::consts::PI * k).sin()
     }
 
@@ -256,6 +275,9 @@ impl Launch {
             let u = ((x - a) / (b - a)).clamp(0.0, 1.0);
             u * u * (3.0 - 2.0 * u)
         };
+        if self.hop {
+            return 0.0;
+        }
         let u = self.raw(t);
         if self.opening { smooth(0.7, 1.0, u) } else { 1.0 - smooth(0.0, 0.3, u) }
     }
@@ -284,6 +306,63 @@ impl Launch {
     }
 }
 
+// ------------------------------------------------------------------- slot
+
+/// How big the cursor is in the composer's slot, against the full size.
+pub const SLOT_SCALE: f64 = 0.8;
+/// From the arrow's tip to the middle of its body, in drawing units.
+const BODY: (f64, f64) = (8.9, 12.0);
+/// Tip to tail height of the arrow in drawing units at full size.
+pub const ARROW_HEIGHT: f64 = 24.0;
+/// A task has ended or paused for this long with no action: the cursor
+/// flies back (shorter once the task is over).
+const IDLE_GAP: f64 = 2.6;
+const END_GAP: f64 = 0.9;
+
+/// The tip's spot for an arrow `scale` times full size resting with the
+/// middle of its body on `center`.
+pub fn tip_for(center: (f64, f64), scale: f64) -> (f64, f64) {
+    (center.0 - BODY.0 * scale, center.1 - BODY.1 * scale)
+}
+
+/// Where the cursor lives when it is not working: the composer's slot, in
+/// Quartz global points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Home {
+    /// The middle of the slot's well.
+    pub center: (f64, f64),
+    /// The composer's middle (x) and the bottom of its capsule (y): where
+    /// a confirmation pill goes while the cursor is still at home.
+    pub mid_x: f64,
+    pub bottom: f64,
+}
+
+/// Where the cursor is, with a home: resting in the slot, out on screen,
+/// or on its way back. Without a home (the composer is hidden) it is
+/// `Away` and acts as before: by the pointer, gone when idle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Perch {
+    #[default]
+    Away,
+    Docked,
+    Out,
+    Returning,
+}
+
+/// The cursor's size multiplier for the landing bounce `since` seconds
+/// after it settles into the slot: a dip, a small overshoot, rest.
+pub fn landing(since: f64) -> f64 {
+    let u = since / 0.5;
+    if u >= 1.0 { 1.0 } else { 1.0 - 0.17 * (-5.5 * u).exp() * (std::f64::consts::TAU * 1.5 * u).sin() }
+}
+
+/// The multiplier while it first appears in the slot (the composer just
+/// opened): grows from nothing with a soft overshoot.
+pub fn appear(since: f64) -> f64 {
+    let u = since / 0.55;
+    if u >= 1.0 { 1.0 } else { 1.0 - (-6.0 * u).exp() * (std::f64::consts::TAU * 1.15 * u).cos() }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Buddy {
     pub state: State,
@@ -300,6 +379,15 @@ pub struct Buddy {
     pub marks: Vec<Mark>,
     pub ripple: Option<((f64, f64), f64)>,
     pub launch: Option<Launch>,
+    /// The slot, while the composer shows one.
+    pub home: Option<Home>,
+    pub perch: Perch,
+    /// When it last settled into the slot, and how: a bounce coming back,
+    /// growing in when the composer opened.
+    perched_at: f64,
+    arrived: bool,
+    /// The decoration of a pop-out or return flight (glow, smear).
+    pub hop: Option<Launch>,
     pub mic_level: f64,
     pub time: f64,
     reset_at: Option<f64>,
@@ -336,6 +424,10 @@ impl Buddy {
             // A label alone moves nothing on screen; a confirm needs its pill.
             State::Waiting => self.touch(),
             _ => {}
+        }
+        // A task that just ended: the cursor out on screen heads home soon.
+        if matches!(s, State::Idle | State::Done | State::Error) && self.perch == Perch::Out {
+            self.acted_at = self.time;
         }
         self.label = text.unwrap_or_else(|| s.word().to_string());
         self.reset_at = matches!(s, State::Error | State::Done).then_some(self.time + 4.0);
@@ -375,7 +467,89 @@ impl Buddy {
     pub fn fly(&mut self, target: (f64, f64)) {
         self.hold_until = None;
         self.touch();
-        self.flight = Some(Flight::plan(self.tip, target, self.time));
+        let mut flight = Flight::plan(self.tip, target, self.time);
+        if matches!(self.perch, Perch::Docked | Perch::Returning) {
+            // Pops out: lifts, grows and glows in the first stretch of one
+            // flight, so it still lands inside the session's travel wait.
+            let from_h =
+                self.hop.filter(|_| self.perch == Perch::Returning).map_or(SLOT_SCALE * ARROW_HEIGHT, |h| h.size(self.time));
+            flight.duration = flight.duration.clamp(0.34, 0.42);
+            self.hop = Some(Launch::hop(flight, (from_h, ARROW_HEIGHT), true));
+            self.perch = Perch::Out;
+        } else if self.perch == Perch::Out {
+            self.hop = None;
+        }
+        self.flight = Some(flight);
+    }
+
+    /// Fly back into the slot: slower than the work, no click on arrival.
+    fn go_home(&mut self, home: Home) {
+        let to = tip_for(home.center, SLOT_SCALE);
+        let mut flight = Flight::plan(self.tip, to, self.time);
+        flight.duration = flight.duration.clamp(0.42, 0.55);
+        self.hop = Some(Launch::hop(flight, (ARROW_HEIGHT, SLOT_SCALE * ARROW_HEIGHT), false));
+        self.flight = Some(flight);
+        self.perch = Perch::Returning;
+    }
+
+    /// The composer's slot: where it is now (None: hidden, or opening or
+    /// closing). A cursor with no home acts as it always did.
+    pub fn set_home(&mut self, home: Option<Home>) {
+        let before = self.home;
+        self.home = home;
+        match home {
+            Some(h) => {
+                let tip = tip_for(h.center, SLOT_SCALE);
+                match self.perch {
+                    Perch::Away => {
+                        self.perch = Perch::Docked;
+                        self.perched_at = self.time;
+                        self.arrived = false;
+                        self.acting = false;
+                        self.flight = None;
+                        self.tip = tip;
+                    }
+                    Perch::Docked => self.tip = tip,
+                    Perch::Returning => {
+                        if before != home
+                            && let Some(f) = &mut self.flight
+                        {
+                            f.end = tip;
+                        }
+                    }
+                    Perch::Out => {}
+                }
+            }
+            None => {
+                if matches!(self.perch, Perch::Docked | Perch::Returning) {
+                    self.acting = false;
+                    self.flight = None;
+                }
+                self.hop = None;
+                self.perch = Perch::Away;
+            }
+        }
+    }
+
+    /// Resting in the slot.
+    pub fn docked(&self) -> bool {
+        self.perch == Perch::Docked
+    }
+
+    /// How big the arrow is drawn at `t`, against full size: the slot's size
+    /// with its landing bounce while docked; the hop's own size while one
+    /// runs; full size out on screen.
+    pub fn scale(&self, t: f64) -> f64 {
+        if let Some(h) = self.hop.filter(|h| h.started(t)) {
+            return h.size(t) / ARROW_HEIGHT;
+        }
+        match self.perch {
+            Perch::Docked => {
+                let since = t - self.perched_at;
+                SLOT_SCALE * if self.arrived { landing(since) } else { appear(since) }
+            }
+            _ => 1.0,
+        }
     }
 
     /// Guide: fly there and stay, with a mark.
@@ -414,6 +588,9 @@ impl Buddy {
 
     /// Drawn while a task is under way (thinking or acting), never at rest.
     pub fn shown(&self) -> bool {
+        if self.perch != Perch::Away {
+            return self.visible;
+        }
         let busy = matches!(self.state, State::Thinking | State::Working);
         self.visible && (self.acting || busy || self.flight.is_some() || !self.marks.is_empty())
     }
@@ -437,19 +614,52 @@ impl Buddy {
         }
         if let Some(f) = self.flight {
             self.tip = f.point(t);
-            if f.finished(t) && self.ripple.is_none_or(|(p, _)| p != f.end) {
-                self.acted_at = t;
-                self.ripple = Some((f.end, t));
-            }
-            if f.finished(t) && f.trail(t).is_empty() {
+            let landed = f.finished(t);
+            if landed && self.perch == Perch::Returning {
+                // Back in its slot: a bounce, and no click.
+                self.perch = Perch::Docked;
+                self.perched_at = t;
+                self.arrived = true;
+                self.acting = false;
                 self.flight = None;
+                self.hop = None;
+            } else {
+                if landed && self.ripple.is_none_or(|(p, _)| p != f.end) {
+                    self.acted_at = t;
+                    self.ripple = Some((f.end, t));
+                }
+                if landed && f.trail(t).is_empty() {
+                    self.flight = None;
+                }
             }
-        } else if !self.acting {
+        } else if self.perch == Perch::Docked {
+            if let Some(h) = self.home {
+                self.tip = tip_for(h.center, SLOT_SCALE);
+            }
+        } else if !self.acting && self.perch == Perch::Away {
             // Hidden or thinking: wait by the pointer so the next flight starts there.
             self.tip = (pointer.0 + REST_OFFSET.0, pointer.1 + REST_OFFSET.1);
         }
+        if self.hop.is_some_and(|h| h.flight.finished(t)) && self.perch != Perch::Returning {
+            self.hop = None;
+        }
+        // Out on screen, done with its work: back to the slot.
+        if self.perch == Perch::Out
+            && let Some(home) = self.home
+            && self.flight.is_none()
+            && self.confirm.is_none()
+            && self.marks.is_empty()
+            && self.state != State::Waiting
+            && self.hold_until.is_none_or(|h| t > h)
+        {
+            let gap = if matches!(self.state, State::Working | State::Thinking | State::Paused) { IDLE_GAP } else { END_GAP };
+            if t - self.acted_at > gap {
+                self.go_home(home);
+            }
+        }
         // Never left standing: hide some time after the last action.
         if self.acting
+            && self.perch == Perch::Away
             && self.state != State::Waiting
             && self.confirm.is_none()
             && self.flight.is_none()
@@ -607,5 +817,124 @@ mod tests {
         b.fly((300.0, 300.0));
         b.visible = false;
         assert!(!b.shown(), "the setting is the master switch");
+    }
+
+    const HOME: Home = Home { center: (600.0, 41.0), mid_x: 760.0, bottom: 70.0 };
+
+    fn docked(at: f64) -> Buddy {
+        let mut b = Buddy::new((900.0, 500.0));
+        b.advance((900.0, 500.0), at);
+        b.set_home(Some(HOME));
+        b
+    }
+
+    #[test]
+    fn with_a_slot_the_cursor_rests_there_and_thinks_there() {
+        let mut b = Buddy::new((900.0, 500.0));
+        b.set_home(None);
+        assert!(!b.shown() && b.perch == Perch::Away, "no slot: as before");
+        b.set_home(Some(HOME));
+        assert!(b.docked() && b.shown(), "the composer opened: it grows into the slot");
+        assert!(b.scale(b.time) < 0.05, "from nothing");
+        assert!((b.scale(b.time + 1.0) - SLOT_SCALE).abs() < 1e-9, "then rests at slot size");
+        b.advance((900.0, 500.0), 1.0);
+        assert_eq!(b.tip, tip_for(HOME.center, SLOT_SCALE), "never by the pointer");
+        b.set(State::Thinking, None);
+        b.advance((10.0, 10.0), 1.1);
+        assert!(b.docked() && b.thinking(), "thinking waits in the slot");
+        assert_eq!(b.tip, tip_for(HOME.center, SLOT_SCALE));
+        b.touch(); // a key press or typing has no point to go to
+        b.advance((10.0, 10.0), 1.2);
+        assert!(b.docked(), "no point, no pop");
+        b.visible = false;
+        assert!(!b.shown(), "the setting is still the master switch");
+    }
+
+    #[test]
+    fn the_first_action_pops_out_and_the_task_end_flies_it_home() {
+        let mut b = docked(1.0);
+        b.set(State::Thinking, None);
+        b.advance((0.0, 0.0), 2.0);
+        b.set_label("Working", Some("Pressing Search"));
+        b.fly((300.0, 400.0));
+        let hop = b.hop.expect("a pop-out");
+        assert_eq!((b.perch, hop.hop, hop.opening), (Perch::Out, true, true));
+        assert_eq!(hop.flight.start, tip_for(HOME.center, SLOT_SCALE), "leaves from the slot");
+        assert!(hop.flight.duration <= 0.42, "inside the session's travel wait");
+        assert_eq!((hop.sizes.0 / ARROW_HEIGHT * 100.0).round(), 80.0);
+        assert_eq!(hop.morph(2.2), 0.0, "never melts into a capsule");
+        assert!(hop.lift(2.0).abs() < 1e-9 && hop.lift(2.0 + hop.flight.duration / 2.0) > 0.9, "lifted mid-flight only");
+        b.advance((0.0, 0.0), 2.2);
+        assert!(b.scale(2.2) > SLOT_SCALE && b.scale(2.2) < 1.0, "grows on the way");
+        b.advance((0.0, 0.0), 2.6);
+        assert_eq!((b.tip, b.hop), ((300.0, 400.0), None));
+        assert!(b.ripple.is_some() && b.scale(2.6) == 1.0, "clicks at the target, full size");
+        // Working with no action for a while: still out until the idle gap passes.
+        b.advance((0.0, 0.0), 4.0);
+        assert_eq!(b.perch, Perch::Out);
+        b.advance((0.0, 0.0), 5.5);
+        assert_eq!(b.perch, Perch::Returning, "after a short gap with nothing to do");
+        let back = b.hop.expect("the return flight");
+        assert!(!back.opening && back.flight.end == tip_for(HOME.center, SLOT_SCALE));
+        b.ripple = None;
+        let end = b.time + back.flight.duration + 0.05;
+        b.advance((0.0, 0.0), end);
+        assert!(b.docked() && b.hop.is_none() && b.ripple.is_none(), "settles in the slot with no click");
+        assert!(b.scale(end + 0.08) < SLOT_SCALE, "squashes as it lands");
+        assert!((b.scale(end + 1.0) - SLOT_SCALE).abs() < 1e-9);
+        assert!(!b.acting);
+    }
+
+    #[test]
+    fn a_finished_task_sends_it_home_quickly_and_a_confirmation_keeps_it_out() {
+        let mut b = docked(1.0);
+        b.set_label("Working", Some("Pressing Search"));
+        b.fly((300.0, 400.0));
+        b.advance((0.0, 0.0), 2.0);
+        b.set(State::Done, None);
+        b.advance((0.0, 0.0), 2.5);
+        assert_eq!(b.perch, Perch::Out, "lingers a moment after the last action");
+        b.advance((0.0, 0.0), 3.2);
+        assert_eq!(b.perch, Perch::Returning);
+        let mut c = docked(1.0);
+        c.fly((300.0, 400.0));
+        c.advance((0.0, 0.0), 2.0);
+        c.request_confirm("c1", "Send", 30.0);
+        c.advance((0.0, 0.0), 9.0);
+        assert_eq!(c.perch, Perch::Out, "waits where it is for the answer");
+        assert!(c.confirm.is_some());
+    }
+
+    #[test]
+    fn a_new_action_cancels_the_flight_home_and_a_hidden_composer_drops_the_slot() {
+        let mut b = docked(1.0);
+        b.fly((300.0, 400.0));
+        b.advance((0.0, 0.0), 2.0);
+        b.set(State::Idle, Some(String::new()));
+        b.advance((0.0, 0.0), 3.5);
+        assert_eq!(b.perch, Perch::Returning);
+        b.fly((500.0, 200.0));
+        assert_eq!(b.perch, Perch::Out, "another action: out again, from where it is");
+        assert_eq!(b.hop.map(|h| h.opening), Some(true));
+        b.advance((0.0, 0.0), 4.5);
+        b.set_home(None);
+        assert_eq!((b.perch, b.hop), (Perch::Away, None), "composer hidden: as before");
+        let mut d = docked(1.0);
+        d.set_home(None);
+        assert!(!d.shown(), "nothing left standing");
+        d.set(State::Thinking, None);
+        assert!(d.shown(), "and thinking spins by the pointer again");
+    }
+
+    #[test]
+    fn the_bounce_and_the_growth_end_at_rest() {
+        assert_eq!((landing(0.0), landing(0.5), landing(3.0)), (1.0, 1.0, 1.0));
+        assert!(landing(0.1) < 0.95, "dips");
+        assert!((0..50).any(|i| landing(i as f64 * 0.01) > 1.0), "and overshoots");
+        assert_eq!((appear(0.0), appear(0.55)), (0.0, 1.0));
+        assert!((0..55).any(|i| appear(i as f64 * 0.01) > 1.02), "grows with a little overshoot");
+        let c = (100.0, 50.0);
+        let t = tip_for(c, 1.0);
+        assert_eq!((t.0 + BODY.0, t.1 + BODY.1), c);
     }
 }

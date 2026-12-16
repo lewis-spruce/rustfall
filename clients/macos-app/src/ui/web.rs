@@ -12,6 +12,8 @@ use objc2_foundation::{
 };
 use objc2_web_kit::{WKScriptMessage, WKScriptMessageHandler, WKUserContentController, WKWebView, WKWebViewConfiguration};
 
+use crate::model::composer;
+
 const PAGE: &str = include_str!("../web/index.html");
 
 /// Gets (view, action JSON).
@@ -113,7 +115,10 @@ pub fn make(mtm: MainThreadMarker, view: &str, size: (f64, f64), on: impl Fn(&st
         web.setValue_forKey(Some(&NSNumber::new_bool(false)), ns_string!("drawsBackground"));
         let html = PAGE
             .replace("__EMBER__", include_str!("../../../../assets/cursors/ember.svg"))
-            .replace("__WIN__", if view == "composer" { "" } else { "win" }).replace("__VIEW__", view);
+            .replace("__SLOT__", &composer::SLOT_SIZE.to_string())
+            .replace("__INSET__", &composer::SLOT_INSET.to_string())
+            .replace("__WIN__", if view == "composer" { "" } else { "win" })
+            .replace("__VIEW__", view);
         web.loadHTMLString_baseURL(&NSString::from_str(&html), None);
         web
     }

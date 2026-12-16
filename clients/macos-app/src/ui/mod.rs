@@ -4,4 +4,5 @@ pub mod dock;
 pub mod hotkey;
 pub mod overlay;
 pub mod shots;
+pub mod slot;
 pub mod web;
