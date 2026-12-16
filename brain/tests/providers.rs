@@ -66,10 +66,43 @@ async fn anthropic_stream() {
     let seen = mock.seen();
     let b = body(&seen[0]);
     assert_eq!(seen[0].header("x-api-key"), Some("k"));
-    assert!(b["system"] == "sys" && b["stream"] == true);
+    assert!(b["system"][0]["text"] == "sys" && b["stream"] == true);
     assert_eq!(b["messages"][0]["content"][0]["type"], "image");
     let t = p.timing().unwrap();
     assert!(t.input_tokens == Some(12) && t.first_token_at.is_some());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn anthropic_marks_the_system_prompt_as_a_cache_breakpoint() {
+    let mock = MockTransport::new(|_| {
+        sse(json!([
+            {"type": "message_start", "message": {"usage": {
+                "input_tokens": 12, "cache_read_input_tokens": 3400, "cache_creation_input_tokens": 0}}},
+            {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "wait 5\n"}},
+            {"type": "message_stop"},
+        ]))
+    });
+    let p = anthropic::create("claude-haiku-5-5", &cfg(&[("ANTHROPIC_API_KEY", "k")])).unwrap().with_transport(mock.clone());
+    collect(&p, vec![frame()]).await.unwrap();
+    let b = body(&mock.seen()[0]);
+    // A block array, so the block can carry cache_control; the user turn follows it and stays uncached.
+    assert_eq!(b["system"], json!([{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}]));
+    assert!(b["messages"].as_array().unwrap().iter().all(|m| m["role"] != "system"));
+    assert!(b["messages"][0]["content"].as_array().unwrap().iter().all(|c| c.get("cache_control").is_none()));
+    let t = p.timing().unwrap();
+    assert_eq!((t.input_tokens, t.cache_read_tokens, t.cache_write_tokens), (Some(12), Some(3400), Some(0)));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn openai_style_requests_send_the_stable_system_prompt_first() {
+    let mock = MockTransport::new(|_| sse(json!([{"choices": [{"delta": {"content": "wait 5\n"}}]}])));
+    let c = cfg(&[("OPENROUTER_API_KEY", "o")]);
+    let p = openai_compatible::create_openrouter("any/model", &c).unwrap().with_transport(mock.clone());
+    collect(&p, vec![frame()]).await.unwrap();
+    let b = body(&mock.seen()[0]);
+    assert_eq!(b["messages"][0]["role"], "system");
+    assert!(b["messages"][0]["content"].to_string().contains("sys"));
+    assert!(b.get("cache_control").is_none(), "no Anthropic-only fields on this route");
 }
 
 #[tokio::test(flavor = "current_thread")]

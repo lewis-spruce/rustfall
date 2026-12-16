@@ -1215,7 +1215,8 @@ impl Brain {
                 .with("prose", last_n(&prose, 5).to_vec())
                 .with("ttft_ms", ttft)
                 .with("input_tokens", pt.and_then(|t| t.input_tokens))
-                .with("output_tokens", pt.and_then(|t| t.output_tokens)),
+                .with("output_tokens", pt.and_then(|t| t.output_tokens))
+                .with("cache_read_tokens", pt.and_then(|t| t.cache_read_tokens)),
         );
         if n_cmds == 0 {
             self.st().feedback.push("Your last reply had no valid command lines. Reply with commands only.".into());

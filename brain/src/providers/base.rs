@@ -35,8 +35,13 @@ pub struct StreamTiming {
     /// first non-empty text delta
     pub first_token_at: Option<Instant>,
     pub done_at: Option<Instant>,
+    /// Uncached input tokens (Anthropic reports cached ones separately).
     pub input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
+    /// Input tokens served from the provider's prompt cache, when it says.
+    pub cache_read_tokens: Option<i64>,
+    /// Input tokens written to the prompt cache by this request.
+    pub cache_write_tokens: Option<i64>,
 }
 
 impl Default for StreamTiming {
@@ -54,6 +59,8 @@ impl StreamTiming {
             done_at: None,
             input_tokens: None,
             output_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
         }
     }
     pub fn mark_headers(&mut self) {
