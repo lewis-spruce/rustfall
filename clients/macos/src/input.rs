@@ -158,8 +158,55 @@ impl MacInput {
                 return Ok(via);
             }
         }
+        if evs.iter().any(|e| e.point().is_some()) && ignores_background_pointer(pid) {
+            return self.borrow_pointer(evs, pid, cancel);
+        }
         self.post_all(evs, PostTarget::Process(pid), cancel)?;
         Ok(if evs.is_empty() { "noop" } else { "pid-events" })
+    }
+
+    /// For an app that drops pointer events sent to its process: post them
+    /// as real input, then put the user's pointer back where it was.
+    /// Real input lands on whatever window is on top, so the target is
+    /// brought to the front first, and nothing is posted if it is still not
+    /// in front and under the point.
+    fn borrow_pointer(&mut self, evs: &[OsEvent], pid: i32, cancel: &Cancel) -> Result<&'static str, String> {
+        let own = std::process::id() as i32;
+        let on_top = |p| pid_at(&sys::window_rows(true), p, own) == Some(pid);
+        let p = evs.iter().find_map(OsEvent::point).expect("checked by the caller");
+        // A click on a window of an app in the back only brings it forward
+        // (the browser swallows that first click), so it must be in front.
+        // The window list, not NSWorkspace: that one goes stale off the main run loop.
+        let in_front = || sys::window_rows(true).iter().find(|w| w.layer == 0 && w.pid != own).is_some_and(|w| w.pid == pid);
+        if !in_front() || !on_top(p) {
+            // AXFrontmost works from a background process; activateWithOptions
+            // is refused there since macOS 14.
+            let app = AxNode::application(pid);
+            if !app.set("AXFrontmost", objc2_core_foundation::CFBoolean::new(true)) {
+                sys::activate(pid);
+            }
+            cancel.sleep(Duration::from_millis(250))?;
+            if !in_front() || !on_top(p) {
+                return Err("target_covered".into());
+            }
+        }
+        let home = sys::pointer();
+        let posted = self.post_all(evs, PostTarget::System, cancel);
+        let back = OsEvent {
+            kind: Kind::MouseMove,
+            x: Some(home.0),
+            y: Some(home.1),
+            click_state: 0,
+            key: None,
+            flags: 0,
+            text: None,
+            dx: 0,
+            dy: 0,
+            ms: 0,
+            ..evs[0].clone()
+        };
+        let _ = self.poster.post(&back, PostTarget::System);
+        posted.map(|()| "hid-borrowed")
     }
 
     fn drive(&mut self, evs: &[OsEvent], target: Option<TargetBinding>, cancel: &Cancel) -> Result<&'static str, String> {
@@ -184,6 +231,20 @@ impl MacInput {
         self.post_all(evs, PostTarget::System, cancel)?;
         Ok(if evs.is_empty() { "noop" } else { "hid-events" })
     }
+}
+
+/// Gecko browsers (Firefox, Zen, LibreWolf, Floorp, Waterfox, Tor) ignore
+/// mouse events posted to their process: tested on Zen, clicks did nothing
+/// while keys worked, frontmost or not.
+const BACKGROUND_POINTER_IGNORED: &[&str] =
+    &["org.mozilla.", "app.zen-browser.", "io.gitlab.librewolf", "one.ablaze.floorp", "net.waterfox.", "org.torproject."];
+
+fn ignores_background_pointer(pid: i32) -> bool {
+    sys::running_apps()
+        .into_iter()
+        .find(|a| a.pid == pid)
+        .and_then(|a| a.bundle_id)
+        .is_some_and(|id| BACKGROUND_POINTER_IGNORED.iter().any(|p| id.starts_with(p)))
 }
 
 impl Input for MacInput {

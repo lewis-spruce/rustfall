@@ -305,8 +305,9 @@ impl Config {
             ring_size: 8,
             display: 0,
             exclude_bundle_ids: Vec::new(),
-            max_turns: 6,
-            max_seconds: 120.0,
+            // Room for real tasks (a game, a form): 6 turns ended them early.
+            max_turns: 40,
+            max_seconds: 600.0,
             // Room for a reasoning model's thinking as well as its lines:
             // at 600 a long think ended the reply before any command.
             max_tokens: 1500,
