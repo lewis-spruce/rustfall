@@ -1,7 +1,11 @@
 //! `rustfall-app --shot NAME [--theme light|dark] [--frame-file PATH]`:
 //! render one window with sample data so the design can be compared with
 //! the Swift app's shots. No brain, no microphone, no hotkey, nothing saved.
-//! Names: composer, composer-draft, composer-working, composer-listening,
+//! Names: composer (the cursor in its slot), composer-draft,
+//! composer-thinking, composer-pop-NN and composer-return-NN (percent
+//! through the flight out of the slot or back), composer-working,
+//! composer-adding, composer-queued, composer-stuck, composer-timeout,
+//! composer-declined, composer-error, composer-listening, settings-memory,
 //! onboarding, onboarding-model, onboarding-share, onboarding-try,
 //! onboarding-sayhi, disclosure, settings, settings-models, history, overlay,
 //! overlay-thinking, overlay-launch-NN (NN percent through a Dock launch).

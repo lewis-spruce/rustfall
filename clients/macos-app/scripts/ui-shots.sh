@@ -15,7 +15,11 @@ shot() {  # name theme
   : > "$FRAME"
   "$APP" --shot "$1" --theme "$2" --frame-file "$FRAME" >/dev/null 2>&1 &
   pid=$!
-  sleep 3
+  # The app writes the rect once its window is up; give it time, then let
+  # the page settle (the shot exits itself after 4 s).
+  n=0
+  while [ ! -s "$FRAME" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+  sleep 1.5
   if [ "$1" = overlay ]; then
     screencapture -x -R "$(cat "$FRAME")" "$OUT/overlay-waiting-$2.png"
   elif [ "${1#overlay-}" != "$1" ]; then
@@ -28,7 +32,7 @@ shot() {  # name theme
   wait "$pid" 2>/dev/null || true
   echo "$OUT/$1-$2.png"
 }
-ALL="composer composer-draft composer-working composer-listening onboarding onboarding-model onboarding-share onboarding-try onboarding-sayhi disclosure settings settings-models history overlay overlay-thinking"
+ALL="composer composer-draft composer-thinking composer-pop-15 composer-pop-50 composer-pop-85 composer-working composer-return-30 composer-return-80 composer-adding composer-queued composer-stuck composer-timeout composer-declined composer-error composer-listening settings-memory onboarding onboarding-model onboarding-share onboarding-try onboarding-sayhi disclosure settings settings-models history overlay overlay-thinking"
 for theme in light dark; do
   for w in ${*:-$ALL}; do
     shot "$w" "$theme"
