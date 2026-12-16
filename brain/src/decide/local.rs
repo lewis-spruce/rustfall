@@ -11,6 +11,7 @@ use regex::Regex;
 
 use super::base::{Answer, DecideInput, Decider, Kind, Question};
 use crate::error::Result;
+use crate::safety::names;
 
 /// Irreversible, high-risk actions only: sending, deleting, paying, credentials.
 static RISKY: LazyLock<Regex> = LazyLock::new(|| {
@@ -26,10 +27,13 @@ static IMPERATIVE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w+").unwrap());
 
-/// 0 .. levels-1.
+/// 0 .. levels-1. The caller passes the action and its target element's
+/// text; a task that says "send" is only scored where the caller leaves it in.
+/// Risk words are also read in other languages and through lookalike letters
+/// (see `safety::names`), which only ever adds confirmations.
 pub fn risk_level(text: &str, levels: i64) -> f64 {
     let top = levels - 1;
-    if RISKY.is_match(text) {
+    if RISKY.is_match(text) || names::risky(text) {
         return top as f64;
     }
     if MILD.is_match(text) {
