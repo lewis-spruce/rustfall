@@ -179,7 +179,7 @@ fn recent_tasks_reach_the_model_but_not_the_run_log() {
         ws.send("input.text.append", json!({"text": "redo the rename"})).await;
         ws.command().await;
         let all = seen.lock().unwrap().last().cloned().unwrap();
-        assert!(all.contains("Recent tasks") && all.contains("rename the report") && all.contains("untrusted"), "{all}");
+        assert!(all.contains("Earlier tasks") && all.contains("rename the report") && all.contains("untrusted"), "{all}");
         s.stop(true).await;
     });
 }
