@@ -28,7 +28,7 @@ use rustfall_client_core::privacy::{ProcessProbe, TargetBinding};
 use rustfall_client_core::protocol::Mode;
 use rustfall_client_core::safety::Cancel;
 
-use crate::ax::{AxNode, ax_click, ax_confirm, ax_insert};
+use crate::ax::{AxNode, ax_click, ax_confirm};
 use crate::events::{self, HeldState, Kind, OsEvent};
 use crate::geometry::{click_stack, off_target, off_target_message, pid_at};
 use crate::own_windows;
@@ -84,6 +84,8 @@ pub struct MacInput {
     last_target: Option<PostTarget>,
     poster: Box<dyn Poster>,
     probe: MacProbe,
+    /// The app the opener just brought forward: keys with no target go there.
+    pub front: sys::FrontHint,
 }
 
 impl MacInput {
@@ -104,6 +106,7 @@ impl MacInput {
             last_target: None,
             poster,
             probe: MacProbe,
+            front: Default::default(),
         }
     }
 
@@ -138,6 +141,13 @@ impl MacInput {
         {
             return Some(pid);
         }
+        // An app the opener just brought forward beats the last one typed to.
+        if let Some((pid, at)) = self.front.get()
+            && at.elapsed() < sys::HINT_TTL
+            && pid != own
+        {
+            return Some(pid);
+        }
         if let Some(PostTarget::Process(pid)) = self.last_target {
             return Some(pid);
         }
@@ -150,7 +160,9 @@ impl MacInput {
             let app = AxNode::application(pid);
             let via = match ax_shortcut(evs) {
                 Some(AxShortcut::Click((x, y))) => app.element_or_deepest(x, y).and_then(|hit| ax_click(&hit)),
-                Some(AxShortcut::Type(text)) => app.focused().filter(|f| f.pid() == pid).and_then(|f| ax_insert(&f, &text)),
+                // Typed text is never set as a value: it goes in as key events,
+                // a character at a time (see `typing`), as a person types it.
+                Some(AxShortcut::Type(_)) => None,
                 Some(AxShortcut::Key(k)) => ax_confirm(&app, &k),
                 None => None,
             };

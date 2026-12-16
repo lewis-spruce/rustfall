@@ -186,6 +186,45 @@ pub fn activate(pid: i32) -> bool {
         .is_some_and(|a| a.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions::empty()))
 }
 
+/// Bundle id prefixes of the browsers a person might already be looking at.
+const BROWSERS: [&str; 10] = [
+    "com.apple.Safari",
+    "com.google.Chrome",
+    "org.mozilla.firefox",
+    "company.thebrowser.Browser",
+    "com.brave.Browser",
+    "com.microsoft.edgemac",
+    "app.zen-browser.",
+    "com.operasoftware.Opera",
+    "com.vivaldi.Vivaldi",
+    "org.chromium.Chromium",
+];
+
+/// Is this bundle id a web browser? Pure.
+pub fn is_browser(bundle_id: &str) -> bool {
+    BROWSERS.iter().any(|b| bundle_id.starts_with(b))
+}
+
+/// The process whose normal window is in front, from the window list (the
+/// workspace's own answer goes stale off the main run loop). Ours excluded.
+pub fn front_window_pid() -> Option<i32> {
+    let own = std::process::id() as i32;
+    window_rows(true).into_iter().find(|r| r.layer == 0 && r.pid != own && r.alpha > 0.0).map(|r| r.pid)
+}
+
+/// Where scripted keys go next: an app the opener just brought to the front,
+/// and until when. Shared by the opener and the input backend.
+pub type FrontHint = std::rc::Rc<std::cell::Cell<Option<(i32, std::time::Instant)>>>;
+
+/// How long a hint is believed.
+pub const HINT_TTL: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The bundle path of the app that opens https links by default.
+pub fn default_browser_path() -> Option<String> {
+    let url = objc2_foundation::NSURL::URLWithString(&objc2_foundation::NSString::from_str("https://"))?;
+    NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url)?.path().map(|p| p.to_string())
+}
+
 pub fn frontmost_app() -> Option<RunningApp> {
     NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| running(&a))
 }
@@ -193,6 +232,16 @@ pub fn frontmost_app() -> Option<RunningApp> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browsers_are_told_by_bundle_id() {
+        for b in ["com.apple.Safari", "com.google.Chrome.canary", "org.mozilla.firefox", "app.zen-browser.zen"] {
+            assert!(is_browser(b), "{b}");
+        }
+        for n in ["com.apple.finder", "com.microsoft.VSCode", "com.apple.Terminal"] {
+            assert!(!is_browser(n), "{n}");
+        }
+    }
 
     #[test]
     fn apps_match_bundle_then_name_then_executable() {

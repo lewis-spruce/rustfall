@@ -182,6 +182,21 @@ mod mac {
     pub struct MacOpener {
         /// The target's name, as the user picked it.
         pub target_name: String,
+        /// Told which app was brought forward, for the keys that follow.
+        pub front: sys::FrontHint,
+    }
+
+    /// The name the brain uses for "a browser, whichever the user has".
+    const DEFAULT_BROWSER: &str = "default browser";
+
+    /// The browser in front now (so a new tab opens beside what is on screen),
+    /// else the default one. Its bundle path.
+    fn browser_path() -> Option<String> {
+        let own = std::process::id() as i32;
+        sys::frontmost_app()
+            .filter(|a| a.pid != own && a.bundle_id.as_deref().is_some_and(sys::is_browser))
+            .and_then(|a| a.bundle_path)
+            .or_else(sys::default_browser_path)
     }
 
     fn home() -> String {
@@ -196,8 +211,65 @@ mod mac {
         std::fs::read_dir(dir).map(|rd| rd.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect()).unwrap_or_default()
     }
 
+    impl MacOpener {
+        /// Bring the browser to the front, even in background mode: the user
+        /// asked to watch, and the keys that follow must reach it. Waits
+        /// (bounded) until its window is in front; else an error, and the
+        /// script stops before it types into the wrong app.
+        fn open_browser(&mut self, target: Option<TargetBinding>, how: OpenHow) -> Result<OpenKind, String> {
+            if target.is_some() {
+                return Err("off_target_app".into());
+            }
+            let path = browser_path().ok_or("open_not_found")?;
+            if how == OpenHow::Resolve {
+                return Ok(OpenKind::App);
+            }
+            let status = Command::new("/usr/bin/open")
+                .arg("-a")
+                .arg(&path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map_err(|_| "open_failed")?;
+            if !status.success() {
+                return Err("open_failed".into());
+            }
+            let bundle = sys::running_apps().into_iter().find(|a| a.bundle_path.as_deref() == Some(path.as_str()));
+            let deadline = Instant::now() + Duration::from_secs(4);
+            loop {
+                let front = sys::front_window_pid();
+                if let (Some(pid), Some(app)) = (front, &bundle)
+                    && pid == app.pid
+                {
+                    self.front.set(Some((pid, Instant::now())));
+                    // Let the window finish coming up before the first key.
+                    std::thread::sleep(Duration::from_millis(250));
+                    return Ok(OpenKind::App);
+                }
+                // A browser that was not running has no entry yet: look again.
+                if bundle.is_none() {
+                    if let Some(app) = sys::running_apps().into_iter().find(|a| a.bundle_path.as_deref() == Some(path.as_str()))
+                        && front == Some(app.pid)
+                    {
+                        self.front.set(Some((app.pid, Instant::now())));
+                        std::thread::sleep(Duration::from_millis(250));
+                        return Ok(OpenKind::App);
+                    }
+                }
+                if Instant::now() >= deadline {
+                    return Err("open_timeout: the browser did not come to the front".into());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+
     impl Opener for MacOpener {
         fn open(&mut self, name: &str, target: Option<TargetBinding>, how: OpenHow) -> Result<OpenKind, String> {
+            if name.eq_ignore_ascii_case(DEFAULT_BROWSER) {
+                return self.open_browser(target, how);
+            }
             let found = resolve(name, &home(), &is_folder, &list).or_else(|| {
                 // A running app by name or bundle id (not a path).
                 (!name.starts_with('/') && !name.starts_with('~'))

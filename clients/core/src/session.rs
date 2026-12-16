@@ -26,6 +26,7 @@ use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
 use crate::safety::{self, Cancel, Decision, GUIDE_REFUSAL, Safety, UserEvent};
 use crate::transport::{Incoming, Transport};
+use crate::typing;
 use crate::ui::{GuideKind, GuideMark, NoUi, Ui, UiEvent};
 
 #[derive(Debug, Clone)]
@@ -49,7 +50,9 @@ pub struct ClientConfig {
     pub interrupt_on_input: Option<bool>,
     /// An unchanged frame is still sent this often.
     pub heartbeat: Duration,
-    /// Act at a person's pace for a UI that shows it. None: at once.
+    /// Act at a person's pace for a UI that shows it: wait for the cursor to
+    /// arrive before each command. None: no waiting. Typing is a character
+    /// at a time either way (`Pace::TYPING` when None).
     pub pace: Option<Pace>,
 }
 
@@ -68,7 +71,10 @@ pub struct Pace {
 
 impl Pace {
     pub const HUMAN: Pace =
-        Pace { travel: Duration::from_millis(450), per_char: Duration::from_millis(28), max_typing: Duration::from_millis(1800) };
+        Pace { travel: Duration::from_millis(450), per_char: Duration::from_millis(28), max_typing: Duration::from_millis(2500) };
+    /// No waiting for a cursor, but typed text still goes a character at a
+    /// time: an app that is watched or not should see typing, not a paste.
+    pub const TYPING: Pace = Pace { travel: Duration::ZERO, ..Pace::HUMAN };
 }
 
 impl ClientConfig {
@@ -746,7 +752,8 @@ impl<T: Transport> Client<T> {
             let planned: Vec<String> = events.iter().map(ToString::to_string).collect();
             return Ok(json!({ "via": "dry-run", "planned": planned }));
         }
-        if let (Line::Type { text }, Some(pace)) = (&line, self.cfg.pace) {
+        if let Line::Type { text } = &line {
+            let pace = self.cfg.pace.unwrap_or(Pace::TYPING);
             return self.type_paced(text, &mapping, target, cancel, pace);
         }
         let events = plan::plan_held(&line, &mapping, &self.b.input.held())?;
@@ -754,7 +761,10 @@ impl<T: Transport> Client<T> {
         Ok(json!({ "via": via }))
     }
 
-    /// Type a character at a time, as a person would.
+    /// Type a character at a time, as a person would (see [`typing`]). The
+    /// stop check runs before every character, so Esc or the user's own
+    /// input cuts a word short, and the UI is told every few characters so
+    /// the cursor can tap along.
     fn type_paced(
         &mut self,
         text: &str,
@@ -763,15 +773,17 @@ impl<T: Transport> Client<T> {
         cancel: &Cancel,
         pace: Pace,
     ) -> Result<Value, String> {
-        let n = text.chars().count().max(1) as u32;
-        let gap = pace.per_char.min(pace.max_typing / n);
         let mut via = "";
-        for (i, ch) in text.chars().enumerate() {
-            if i > 0 {
-                cancel.sleep(gap)?;
-            }
-            let events = plan::plan_held(&Line::Type { text: ch.to_string() }, mapping, &self.b.input.held())?;
+        let mut typed = 0usize;
+        for (gap, chunk) in typing::schedule(text, pace.per_char, pace.max_typing) {
+            cancel.sleep(gap)?;
+            let events = plan::plan_held(&Line::Type { text: chunk.clone() }, mapping, &self.b.input.held())?;
             via = self.b.input.post(&events, self.cfg.mode, target, cancel)?;
+            let before = typed;
+            typed += chunk.chars().count();
+            if typed / 3 > before / 3 {
+                self.emit(UiEvent::Typing);
+            }
         }
         Ok(json!({ "via": via }))
     }
@@ -863,8 +875,37 @@ impl<T: Transport> Client<T> {
         }
         let handle = handle.ok_or("stale_target")?;
         cancel.check()?;
-        let via = self.b.ax.act(target, &current, &handle, &action, cancel)?;
+        let via = match &action {
+            AxAction::Insert(text) => self.insert_paced(target, &current, &handle, text, cancel)?,
+            _ => self.b.ax.act(target, &current, &handle, &action, cancel)?,
+        };
         Ok(json!({ "via": via, "element": read_back }))
+    }
+
+    /// `type #N "text"`: focus the field once, then put the text in a
+    /// character at a time on the same schedule as typed keys, so an app
+    /// that takes text by accessibility is not handed it in one go.
+    fn insert_paced(
+        &mut self,
+        target: TargetBinding,
+        element: &AxElement,
+        handle: &ElementHandle,
+        text: &str,
+        cancel: &Cancel,
+    ) -> Result<&'static str, String> {
+        let pace = self.cfg.pace.unwrap_or(Pace::TYPING);
+        let mut via = self.b.ax.act(target, element, handle, &AxAction::Focus, cancel)?;
+        let mut typed = 0usize;
+        for (gap, chunk) in typing::schedule(text, pace.per_char, pace.max_typing) {
+            cancel.sleep(gap)?;
+            let n = chunk.chars().count();
+            via = self.b.ax.act(target, element, handle, &AxAction::Insert(chunk), cancel)?;
+            if (typed + n) / 3 > typed / 3 {
+                self.emit(UiEvent::Typing);
+            }
+            typed += n;
+        }
+        Ok(via)
     }
 
     // ------------------------------------------------------------ user input

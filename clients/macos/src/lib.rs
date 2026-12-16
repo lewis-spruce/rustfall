@@ -86,12 +86,14 @@ pub fn resolve_target(query: &str) -> Result<Target, String> {
 #[cfg(target_os = "macos")]
 pub fn real_backends(mode: Mode, target: Option<&Target>) -> Result<Backends, String> {
     let name = target.map(|t| t.name.as_str()).unwrap_or("");
+    let input = input::MacInput::new(mode, target.is_some(), name);
+    let front = input.front.clone();
     Ok(Backends {
         capture: Box::new(capture::MacCapture::new(target.map(|t| t.binding))),
         ax: Box::new(ax::MacAccessibility::new(mode)),
-        input: Box::new(input::MacInput::new(mode, target.is_some(), name)),
+        input: Box::new(input),
         probe: Box::new(process::MacProbe),
-        open: Box::new(open::MacOpener { target_name: name.to_string() }),
+        open: Box::new(open::MacOpener { target_name: name.to_string(), front }),
     })
 }
 

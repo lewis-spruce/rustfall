@@ -455,6 +455,10 @@ impl Accessibility for MacAccessibility {
         // SAFETY: plain setter on a valid element.
         unsafe { root.set_messaging_timeout(FOCUS_TIMEOUT_S) };
         let el = AxNode(root).focused()?;
+        // Never our own composer or settings field: the cursor is not sent there.
+        if target.is_none() && el.pid() == std::process::id() as i32 {
+            return None;
+        }
         // SAFETY: as above, on the element the app returned.
         unsafe { el.0.set_messaging_timeout(FOCUS_TIMEOUT_S) };
         let f = el.frame()?;

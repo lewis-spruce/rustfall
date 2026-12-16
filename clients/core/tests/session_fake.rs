@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use rustfall_client_core::backend::{Change, Frontmost, OpenHow};
+use rustfall_client_core::backend::{AxAction, Change, Frontmost, OpenHow};
 use rustfall_client_core::fakes::{self, Block, FakeHandles};
 use rustfall_client_core::lines::Button;
 use rustfall_client_core::media::{self, MediaKind};
@@ -209,7 +209,12 @@ fn private_background_session_acts_on_the_target_without_the_pointer() {
     assert_eq!(r[2]["error"], json!("element_disabled"));
     assert_eq!(r[3]["error"], json!("stale_target"));
     assert_eq!(r[4]["observed"]["via"], json!("pid-events"));
-    assert_eq!(h.acted.borrow().len(), 2);
+    // The press, then the field focused once and "Jev" put in a letter at a time.
+    let acted = h.acted.borrow().clone();
+    assert_eq!(acted.len(), 5, "{acted:?}");
+    let inserted: Vec<String> =
+        acted.iter().filter_map(|(_, a)| if let AxAction::Insert(t) = a { Some(t.clone()) } else { None }).collect();
+    assert_eq!(inserted, ["J", "e", "v"], "never one value set");
     assert!(h.posted.borrow().iter().all(|(m, _)| *m == Mode::Background));
 
     // The element moved: the old table no longer holds.
@@ -777,4 +782,73 @@ fn a_backend_that_cannot_name_the_frontmost_app_sends_no_tables() {
     brain.expect("media.frame.meta");
     assert!(brain.idle());
     assert!(h.ax_reads.borrow().is_empty());
+}
+
+// ------------------------------------------------------------ typing like a person
+
+#[test]
+fn typing_is_a_character_at_a_time_with_no_pace_set_and_takes_human_time() {
+    let (mut c, mut brain, h, _) = session_with(Mode::Background, false, |_| {}, None);
+    c.capture_once().unwrap();
+    drain(&mut brain);
+    let started = Instant::now();
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c1", "line": "type \"lichess.org\"", "frame_seq": 1, "mode": "background"}]),
+    );
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    let typed: Vec<String> = h
+        .posted
+        .borrow()
+        .iter()
+        .filter_map(|(_, e)| if let PlannedEvent::Unicode { text } = e { Some(text.clone()) } else { None })
+        .collect();
+    assert_eq!(typed.concat(), "lichess.org");
+    assert_eq!(typed.len(), 11, "one post per character");
+    // 10 gaps of 18 to 45 ms, longer after the full stop: well over 180 ms, under the cap.
+    let took = started.elapsed();
+    assert!(took >= Duration::from_millis(180) && took < Duration::from_millis(2500), "{took:?}");
+}
+
+#[test]
+fn a_stop_between_two_characters_cuts_the_word_short() {
+    let (mut c, mut brain, h, _) = session_with(Mode::Background, false, |_| {}, None);
+    c.capture_once().unwrap();
+    drain(&mut brain);
+    let (inside_tx, inside) = channel();
+    // Block once the third character is out: Esc lands mid-word.
+    *h.block.borrow_mut() = Some(Block { after: 3, inside: inside_tx });
+    let safety = c.safety();
+    let tap = std::thread::spawn(move || {
+        inside.recv_timeout(Duration::from_secs(5)).expect("blocked mid-word");
+        let esc = |t| user(UserEventKind::KeyDown { escape: true }, t);
+        (safety.observe(esc(2.0)), safety.observe(esc(2.3)))
+    });
+    let started = Instant::now();
+    brain.say(
+        "computer.commands",
+        json!({"cmds": [{"cmd_id": "c1", "line": "type \"hello world\"", "frame_seq": 1, "mode": "background"}]}),
+    );
+    c.pump(T).unwrap();
+    assert_eq!(tap.join().unwrap(), (Decision::Ignore, Decision::KillAll));
+    assert!(started.elapsed() < Duration::from_secs(2), "stopped at once");
+    let typed: String = h
+        .posted
+        .borrow()
+        .iter()
+        .filter_map(|(_, e)| if let PlannedEvent::Unicode { text } = e { Some(text.clone()) } else { None })
+        .collect();
+    assert_eq!(typed, "hel", "nothing after the interruption");
+}
+
+#[test]
+fn dry_run_types_nothing() {
+    let (mut c, mut brain, h, _) = session_with(Mode::DryRun, false, |_| {}, None);
+    c.capture_once().unwrap();
+    drain(&mut brain);
+    let r =
+        command(&mut brain, &mut c, json!([{"cmd_id": "c1", "line": "type \"lichess.org\"", "frame_seq": 1, "mode": "dry-run"}]));
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    assert!(h.posted.borrow().is_empty() && h.acted.borrow().is_empty());
 }

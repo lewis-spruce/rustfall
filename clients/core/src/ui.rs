@@ -99,6 +99,8 @@ pub enum UiEvent {
     },
     /// Local-only note for the user; may name another app, never sent.
     Note(String),
+    /// A few more characters were typed: a cursor may tap along.
+    Typing,
     /// A command is about to run; `at` is where a pointer command acts, in
     /// global points.
     Command {
