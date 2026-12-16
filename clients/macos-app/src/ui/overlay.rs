@@ -385,7 +385,8 @@ impl OverlayView {
                 now.draw(x + 9.0, py);
                 buttons.push((Hit::Now, nr));
                 pill = Some(r);
-            } else if b.state != State::Idle && !b.label.is_empty() && !docked {
+            } else if b.state != State::Idle && !b.label.is_empty() && !docked && b.home.is_none() {
+                // With the composer up, its own status line says this: one label, not two.
                 let t = Text::new(&b.label, 12.0, unsafe { NSFontWeightSemibold }, INK);
                 let w = 10.0 + 6.0 + 7.0 + t.width() + 7.0 + 18.0 + 4.0;
                 let r = [center.0 - w / 2.0, py - 13.0, w, 26.0];
