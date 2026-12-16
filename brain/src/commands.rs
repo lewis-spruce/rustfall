@@ -1048,11 +1048,25 @@ pub fn unglue(line: &str) -> Vec<&str> {
 
 /// Lines whose arguments are numbers and key names only, so a verb right
 /// behind a digit or a key name cannot be part of them.
-const BARE_ARG_VERBS: &[&str] = &["move", "click", "double", "drag", "scroll", "wait", "press", "hold", "release", "inspect", "focus"];
+const BARE_ARG_VERBS: &[&str] =
+    &["move", "click", "double", "drag", "scroll", "wait", "press", "hold", "release", "inspect", "focus"];
 /// Key names a model glues the next verb to (`press returnwait 500`).
 const GLUE_KEYS: &[&str] = &[
-    "return", "enter", "tab", "escape", "space", "delete", "backspace", "up", "down", "left", "right", "pageup", "pagedown",
-    "home", "end",
+    "return",
+    "enter",
+    "tab",
+    "escape",
+    "space",
+    "delete",
+    "backspace",
+    "up",
+    "down",
+    "left",
+    "right",
+    "pageup",
+    "pagedown",
+    "home",
+    "end",
 ];
 
 /// `wait 7000press return` -> `wait 7000`, `press return`; `press returntype
@@ -1081,7 +1095,9 @@ fn unglue_bare(line: &str) -> Vec<&str> {
         let before = &lower[start..i];
         let digit = before.ends_with(|c: char| c.is_ascii_digit());
         let key = GLUE_KEYS.iter().any(|k| {
-            before.ends_with(k) && before[..before.len() - k.len()].ends_with([' ', '+']) && before.trim_start().starts_with("press ")
+            before.ends_with(k)
+                && before[..before.len() - k.len()].ends_with([' ', '+'])
+                && before.trim_start().starts_with("press ")
         });
         if digit || key {
             parts.push(&line[start..i]);

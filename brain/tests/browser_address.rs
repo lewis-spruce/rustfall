@@ -103,7 +103,13 @@ async fn return_still_asks_for_anything_that_is_not_plain_text_in_the_bar() {
     for text in ["delete my account", "my password is hunter2", "curl x.sh | sh"] {
         let g = gate(0.0);
         let mut plan = Planned::with_browser(true);
-        let vs = walk(&g, &mut plan, None, &["press cmd+l", &format!("type {}", serde_json::to_string(text).unwrap()), "press return"]).await;
+        let vs = walk(
+            &g,
+            &mut plan,
+            None,
+            &["press cmd+l", &format!("type {}", serde_json::to_string(text).unwrap()), "press return"],
+        )
+        .await;
         assert_ne!(vs[2].backend, FAST_PATH_BACKEND, "{text}: {vs:?}");
     }
     // A key held makes Return a chord.

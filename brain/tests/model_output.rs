@@ -7,7 +7,10 @@ use common_brain::{Opts, make};
 use rustfall_brain::brain::{BrainConfig, prompt};
 
 fn opts() -> Opts {
-    Opts { cfg: BrainConfig { max_turns: 3, verify_done: false, early_done_threshold: None, ..BrainConfig::default() }, ..Opts::default() }
+    Opts {
+        cfg: BrainConfig { max_turns: 3, verify_done: false, early_done_threshold: None, ..BrainConfig::default() },
+        ..Opts::default()
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

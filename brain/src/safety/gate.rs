@@ -173,8 +173,22 @@ pub const FAST_PATH_BACKEND: &str = "fast path";
 /// whole words of an app name or bundle id, so "Arc" is one and "Search" is not.
 pub fn is_browser_name(name: &str) -> bool {
     const WORDS: &[&str] = &[
-        "safari", "chrome", "chromium", "firefox", "zen", "arc", "brave", "edge", "edgemac", "opera", "vivaldi", "orion",
-        "librewolf", "waterfox", "floorp", "thebrowser",
+        "safari",
+        "chrome",
+        "chromium",
+        "firefox",
+        "zen",
+        "arc",
+        "brave",
+        "edge",
+        "edgemac",
+        "opera",
+        "vivaldi",
+        "orion",
+        "librewolf",
+        "waterfox",
+        "floorp",
+        "thebrowser",
     ];
     let lower = name.to_lowercase();
     lower.contains("default browser") || lower.split(|c: char| !c.is_alphanumeric()).any(|w| WORDS.contains(&w))
@@ -673,9 +687,8 @@ impl SafetyGate {
             };
             let all = names::element_names(&el);
             // A search field (AXSearchField) with no name: Return searches.
-            let bare_search = names::element_role_raw(&el) == "AXSearchField"
-                && !is_secure(&el)
-                && names::element_dialog(&el).is_empty();
+            let bare_search =
+                names::element_role_raw(&el) == "AXSearchField" && !is_secure(&el) && names::element_dialog(&el).is_empty();
             if all.is_empty() && !bare_search {
                 return Some("the focused element has no name".into());
             }
@@ -906,7 +919,11 @@ impl SafetyGate {
             } else if v.backend == FAST_PATH_BACKEND && cmd.verb == "press" && self.address_submit(cmd, hints, true).is_none() {
                 // Allowed as a web address typed in the address bar, but what ran
                 // before it did not leave that text there: nobody judged this Return.
-                v = Verdict { action: "confirm".into(), reason: "Return no longer follows the address typed in the bar".into(), ..v };
+                v = Verdict {
+                    action: "confirm".into(),
+                    reason: "Return no longer follows the address typed in the bar".into(),
+                    ..v
+                };
             } else if v.backend == FAST_PATH_BACKEND && (!self.held_set(&[]).is_empty() || self.mouse_held(&[])) {
                 // The fast path was granted with nothing held; a key now held
                 // makes the line a chord the decider never saw: fail closed.

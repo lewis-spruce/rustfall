@@ -16,7 +16,15 @@ fn opts(delay: f64) -> Opts {
     Opts {
         delay,
         chunk: 5,
-        cfg: BrainConfig { max_turns: 2, replan_check: Some(true), dry_run: false, verify_done: false, early_done_threshold: None, app_response_timeout_s: 0.05, ..BrainConfig::default() },
+        cfg: BrainConfig {
+            max_turns: 2,
+            replan_check: Some(true),
+            dry_run: false,
+            verify_done: false,
+            early_done_threshold: None,
+            app_response_timeout_s: 0.05,
+            ..BrainConfig::default()
+        },
         ..Opts::default()
     }
     .fake(FakeDecider::with(&[("risk", json!(0)), ("step_done", json!(0.9)), ("needs_replan", json!(1.0))]))

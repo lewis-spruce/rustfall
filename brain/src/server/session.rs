@@ -2100,7 +2100,13 @@ mod tests {
 
     #[test]
     fn a_cancelled_confirmation_is_history_not_a_refusal_of_the_next_task() {
-        let r = |title: &str, outcome: &str| Recent { id: 1, title: title.into(), ago_s: 5.0, outcome: outcome.into(), by_user: true };
+        let r = |title: &str, outcome: &str| Recent {
+            id: 1,
+            title: title.into(),
+            ago_s: 5.0,
+            outcome: outcome.into(),
+            by_user: true,
+        };
         let hint = recent_hint(&[r("open lichess and win", "declined: Stopped: you said no to a confirmation")]).unwrap();
         assert!(hint.contains("context only") && hint.contains("carry it out"), "{hint}");
         assert!(hint.contains("stopped at one confirmation the user cancelled"), "{hint}");
