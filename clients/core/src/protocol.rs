@@ -169,6 +169,10 @@ pub struct SessionCreate {
     /// Some(false) when the user turned confirmations off; omitted otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confirmations: Option<bool>,
+    /// Some(true) when the user wants to watch the work (see the schema);
+    /// omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_work: Option<bool>,
 }
 
 /// `input.text.append`. While a task runs, the text steers it, unless it

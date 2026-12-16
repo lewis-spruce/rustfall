@@ -81,6 +81,7 @@ fn client_payloads_fit_the_spec() {
             drive_consent: Some(false),
             capture: Some("app".into()),
             confirmations: Some(false),
+            show_work: Some(true),
         },
     );
     keys_fit(&s, "LiveStart", &LiveStart { provider: Some("fake-live".into()) });

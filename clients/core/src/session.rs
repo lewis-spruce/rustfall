@@ -38,6 +38,10 @@ pub struct ClientConfig {
     /// Ask before sending, deleting, paying or entering credentials. Off: the
     /// brain never asks (its deny rules still apply).
     pub confirmations: bool,
+    /// Tell the brain the user wants to watch the work: it scripts "open a
+    /// site" as the keys a person would press. Off by default; only a client
+    /// with macOS key bindings sets it.
+    pub show_work: bool,
     /// Stop a running command when the user touches the mouse or keyboard.
     /// None: by mode, on for drive and dry-run, off for background (the user
     /// keeps working while the agent acts inside another app) and guide
@@ -75,6 +79,7 @@ impl ClientConfig {
             scope: CaptureScope::FullScreen { display: 1 },
             drive_consent: false,
             confirmations: true,
+            show_work: false,
             interrupt_on_input: None,
             heartbeat: Duration::from_secs(1),
             pace: None,
@@ -242,6 +247,7 @@ impl<T: Transport> Client<T> {
             capabilities,
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
             confirmations: (!self.cfg.confirmations).then_some(false),
+            show_work: self.cfg.show_work.then_some(true),
         };
         self.send(ev::SESSION_CREATE, &create)?;
         let deadline = Instant::now() + timeout;

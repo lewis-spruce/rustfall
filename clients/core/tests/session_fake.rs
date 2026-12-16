@@ -572,6 +572,10 @@ fn session_create_names_the_capture_and_confirmations_off() {
     assert_eq!(create["capture"], json!("app"));
     assert!(create.get("confirmations").is_none());
     assert_eq!(create["capabilities"], json!(["ax.query", "ax.elements", "live", "voice.out"]));
+    // Showing its work is announced only when on.
+    assert!(create.get("show_work").is_none());
+    let (_c, _b, _h, create) = session_with(Mode::Background, false, |cfg| cfg.show_work = true, None);
+    assert_eq!(create["show_work"], json!(true));
 }
 
 // ------------------------------------------------------------ frames, queries, live
