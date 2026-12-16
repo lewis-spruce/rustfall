@@ -127,6 +127,28 @@ fn set_of<'a>(keys: impl IntoIterator<Item = &'a str>) -> HashSet<&'a str> {
     keys.into_iter().collect()
 }
 
+static SEND_TASK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"(?i)\b(send|sent|message|msg|dm|email|e-mail|mail|post|reply|respond|tweet|text|chat|comment|tell|say)\b")
+        .unwrap()
+});
+static WEB_ADDRESS: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)^(\w+://\S+|[\w-]+(\.[\w-]+)+(/\S*)?)$").unwrap());
+
+/// Return (or cmd/ctrl+return) right after typing a message, in a task about
+/// sending one: that keypress sends it. The judge sees the screenshot from
+/// before the typing, so it cannot tell; this rule asks first. A name or a
+/// web address typed into a search or address bar is not a message.
+pub fn sends_typed_message(task: &str, cmd: &Command, last_typed: Option<&str>) -> bool {
+    let submit = cmd.verb == "press" && {
+        let keys: Vec<String> = cmd.keys().iter().map(|k| k.to_lowercase()).collect();
+        matches!(keys.last().map(String::as_str), Some("return" | "enter"))
+            && keys[..keys.len() - 1].iter().all(|k| matches!(k.as_str(), "cmd" | "rightcmd" | "ctrl" | "control" | "shift"))
+    };
+    let Some(text) = last_typed.map(str::trim).filter(|t| !t.is_empty()) else { return false };
+    let message = !WEB_ADDRESS.is_match(text) && (text.split_whitespace().count() >= 3 || text.ends_with(['!', '?', '.']));
+    submit && message && SEND_TASK.is_match(task)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Verdict {
     /// allow | confirm | deny
@@ -444,6 +466,23 @@ pub fn terminal_confirm() -> ConfirmFn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn return_after_typing_a_message_asks_first() {
+        let cmd = |l: &str| match crate::commands::parse_line(l, crate::commands::LineOpts::default()) {
+            Some(crate::commands::Parsed::Command(c)) => c,
+            other => panic!("{other:?}"),
+        };
+        let task = "open slack, find jack adams and send him a message";
+        let ret = cmd("press return");
+        assert!(sends_typed_message(task, &ret, Some("hi from rustfall")));
+        assert!(sends_typed_message(task, &cmd("press cmd+return"), Some("Done!")));
+        assert!(!sends_typed_message(task, &ret, Some("Jack Adams")), "a name in a search box");
+        assert!(!sends_typed_message(task, &ret, Some("https://lichess.org/some page")), "an address");
+        assert!(!sends_typed_message(task, &ret, None), "nothing typed");
+        assert!(!sends_typed_message(task, &cmd("press tab"), Some("hi from rustfall")));
+        assert!(!sends_typed_message("open lichess in zen", &ret, Some("lichess dot org please")));
+    }
 
     fn cmd(line: &str) -> Command {
         crate::commands::parse_line(line, Default::default()).unwrap().command().unwrap().clone()

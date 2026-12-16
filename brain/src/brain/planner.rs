@@ -151,6 +151,8 @@ struct State {
     said: Vec<String>,
     table: Option<ElementTable>,
     last_point: Option<crate::point::PointResult>,
+    /// Text of the last `type`, until another acting command runs.
+    last_typed: Option<String>,
 }
 
 pub struct Brain {
@@ -492,9 +494,26 @@ impl Brain {
         format!("Task: {}\nRecent: {}", s.task, last_n(&s.confirmed, 4).join("; "))
     }
 
-    fn spawn_assess(&self, cmd: &Command, frame: &Frame) -> JoinHandle<Verdict> {
+    /// `before`: this reply's earlier lines. They run before this one but the
+    /// screenshot predates them, so the judge must read them: a `press
+    /// return` after `type "Hi Jack"` sends a message.
+    /// Never a silent send: Return after typing a message asks, whatever
+    /// the judge scored from a screenshot taken before the typing.
+    fn send_floor(&self, cmd: &Command, v: Verdict) -> Verdict {
+        let st = self.st();
+        if v.action == "allow" && crate::safety::gate::sends_typed_message(&st.task, cmd, st.last_typed.as_deref()) {
+            return Verdict { action: "confirm".into(), reason: "sends the typed message".into(), ..v };
+        }
+        v
+    }
+
+    fn spawn_assess(&self, cmd: &Command, frame: &Frame, before: &[String]) -> JoinHandle<Verdict> {
         let gate = self.gate.clone();
-        let (cmd, frame, context) = (cmd.clone(), frame.clone(), self.context_line());
+        let mut context = self.context_line();
+        if !before.is_empty() {
+            context += &format!("\nRuns just before this, after the screenshot: {}", last_n(before, 4).join("; "));
+        }
+        let (cmd, frame) = (cmd.clone(), frame.clone());
         tokio::spawn(async move { gate.assess(&cmd, Some(&frame), &context).await })
     }
 
@@ -619,6 +638,7 @@ impl Brain {
                     self.gate.assess(&cmd, Some(&frame), &context).await
                 }
             };
+            let verdict = self.send_floor(&cmd, verdict);
             let mut verdict = self.gate.finalize(&cmd, verdict).await;
             if verdict.action == "confirm" && (!self.cfg.dry_run || self.gate.live) {
                 // Nobody was asked, yet this run is not a pure dry run (the
@@ -643,6 +663,11 @@ impl Brain {
                 return Ok(());
             }
             let res = self.executor.execute(&cmd, Some(&frame)).await?;
+            if cmd.verb == "type" {
+                self.st().last_typed = cmd.text().map(str::to_string);
+            } else if is_mutating(&cmd.verb) {
+                self.st().last_typed = None;
+            }
             let dispatched = res.posted_t.unwrap_or_else(|| self.clock.now());
             timing.lock().unwrap().dispatched_t = Some(dispatched);
             if is_mutating(&cmd.verb) {
@@ -959,6 +984,7 @@ impl Brain {
                 let mut stream =
                     self.provider.stream(StreamRequest { messages, images, tools: vec![], max_tokens: self.cfg.max_tokens });
                 let mut line_start: Option<f64> = None;
+                let mut before: Vec<String> = Vec::new();
                 let mut handle = |parsed: Vec<Parsed>, now: f64, ls: Option<f64>| {
                     let headers_t = self.provider.timing().and_then(|t| t.headers_at).map(|h| self.clock.from_instant(h));
                     for p in parsed {
@@ -985,7 +1011,8 @@ impl Brain {
                         t.line_start_t = Some(ls.unwrap_or(now));
                         t.line_done_t = Some(now);
                         self.say(&format!("cmd {turn}.{n_cmds}  {}", c.raw));
-                        let assessment = self.spawn_assess(&c, &frame);
+                        let assessment = self.spawn_assess(&c, &frame, &before);
+                        before.push(c.raw.clone());
                         assessments.push(assessment.abort_handle());
                         let is_done = c.verb == "done";
                         let _ = tx.send(Some((c, Arc::new(Mutex::new(t)), Some(assessment))));
