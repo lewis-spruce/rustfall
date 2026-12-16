@@ -1519,7 +1519,7 @@ impl Session {
         let status = if declined { "declined" } else { result.status.as_str() };
         if status == "done" {
             let note = if result.summary.is_empty() { &result.status } else { &result.summary };
-            let _ = self.tasks.note(note, Some(t.id));
+            let _ = self.tasks.note(&crate::brain::planner::app_text(note), Some(t.id));
             return ("done".into(), result.summary);
         }
         let detail = |fallback: &str| {
