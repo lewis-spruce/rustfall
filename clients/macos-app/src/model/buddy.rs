@@ -333,6 +333,14 @@ impl Launch {
     }
 }
 
+/// Whether the Dock tile shows the icon without its arrow: the arrow is out
+/// while it flies in either direction (until it lands back in the Dock) and
+/// while the composer is up with the cursor on. Never otherwise, so a launch
+/// that did not happen or a composer closed some other way restores it.
+pub fn dock_arrow_out(cursor_on: bool, launch: Option<&Launch>, composer_shown: bool) -> bool {
+    cursor_on && (composer_shown || launch.is_some_and(|l| l.opening || !l.landed))
+}
+
 // ------------------------------------------------------------------- slot
 
 /// How big the cursor is in the composer's slot, against the full size.
@@ -822,6 +830,21 @@ mod tests {
         let l = b.launch.unwrap();
         assert!(!l.started(0.8 + FOLD_SECONDS / 2.0), "waits for the fold");
         assert_eq!(l.morph(l.flight.start_time), 1.0, "leaves as the capsule");
+    }
+
+    #[test]
+    fn the_dock_tile_is_empty_only_while_the_arrow_is_out() {
+        let mut b = Buddy::new((0.0, 0.0));
+        assert!(!dock_arrow_out(true, None, false), "at rest the icon has its arrow");
+        b.launch((500.0, 1400.0), (900.0, 40.0), (64.0, 22.0), true);
+        assert!(dock_arrow_out(true, b.launch.as_ref(), false), "flying out");
+        assert!(dock_arrow_out(true, None, true), "composer up");
+        assert!(!dock_arrow_out(false, None, true), "no cursor, no empty tile");
+        b.launch((900.0, 40.0), (500.0, 1400.0), (22.0, 64.0), false);
+        assert!(dock_arrow_out(true, b.launch.as_ref(), false), "closing: out until it lands");
+        let end = b.launch.unwrap().flight.start_time + Launch::SECONDS + 0.01;
+        b.advance((0.0, 0.0), end);
+        assert!(!dock_arrow_out(true, b.launch.as_ref(), false), "landed back: the icon has its arrow again");
     }
 
     #[test]

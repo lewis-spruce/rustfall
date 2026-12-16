@@ -43,7 +43,7 @@ use super::dock;
 use super::hotkey::{self, Hotkey};
 use super::overlay::{self, Overlay};
 use super::web;
-use crate::model::buddy::{Buddy, Mark, Out, State};
+use crate::model::buddy::{Buddy, Mark, Out, State, dock_arrow_out};
 use crate::model::composer::{self, Activity, Cmd, PillControl};
 use crate::model::flow::{Flow, TaskState};
 use crate::model::history::{self, History};
@@ -105,6 +105,8 @@ pub struct App {
     memory: Option<MemoryState>,
     /// `--shot`: the buddy's clock, held still for the frame.
     shot_clock: Option<f64>,
+    /// The Dock tile shows the icon without its arrow: the arrow is out.
+    arrow_out: bool,
     brain: Arc<Mutex<BrainProcess>>,
     brain_tx: Sender<BrainMsg>,
     brain_rx: Receiver<BrainMsg>,
@@ -277,6 +279,7 @@ impl App {
             flow: Flow::new(),
             memory: None,
             shot_clock: None,
+            arrow_out: false,
             brain: Arc::new(Mutex::new(brain)),
             brain_tx,
             brain_rx,
@@ -399,13 +402,30 @@ impl App {
             if self.buddy.borrow().launch.is_none() && !c.is_shown() {
                 let (from, size) = dock::home(mtm);
                 let to = c.landing(mtm);
-                dock::set_arrow_out(mtm, true);
                 self.buddy.borrow_mut().launch(from, to, (size, 22.0), true);
             }
         } else {
             c.show(mtm);
         }
         self.dirty = true;
+    }
+
+    /// The Dock tile shows its arrow again the moment the arrow is back, from
+    /// state every tick, so no way of closing the composer or ending a flight
+    /// can leave the tile stuck empty.
+    fn sync_dock_icon(&mut self) {
+        if self.launch.demo || self.shot_clock.is_some() {
+            return;
+        }
+        let shown = self.composer.as_ref().is_some_and(Composer::is_shown);
+        let out = {
+            let b = self.buddy.borrow();
+            dock_arrow_out(b.visible, b.launch.as_ref(), shown)
+        };
+        if out != self.arrow_out {
+            self.arrow_out = out;
+            dock::set_arrow_out(self.mtm, out);
+        }
     }
 
     /// Hide, keeping the draft. A held or clicked mic ends first. The
@@ -762,9 +782,10 @@ impl App {
                         c.open_animated(self.mtm);
                     }
                 }
-                Out::Landed { opening: false } => dock::set_arrow_out(self.mtm, false),
+                Out::Landed { opening: false } => {}
             }
         }
+        self.sync_dock_icon();
         self.overlay.refresh(pointer);
         if let Some(c) = &mut self.composer {
             c.step();
