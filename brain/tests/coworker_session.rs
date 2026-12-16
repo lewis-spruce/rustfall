@@ -328,3 +328,25 @@ fn keys_the_last_run_held_do_not_carry_into_the_next_task() {
         s.stop(true).await;
     });
 }
+
+#[test]
+fn typed_text_never_reaches_the_task_history() {
+    run(async {
+        let p = fake(&["type \"hunter2-secret\"\n", "done \"ok\""]);
+        let (mut ws, s) = client(config("fake", "fake", "fake:search"), with_provider(p), create("dry-run", json!({}))).await;
+        ws.send("input.text.append", json!({"text": "log in"})).await;
+        let id = {
+            let c = ws.command().await;
+            let id = s.current().unwrap();
+            ws.ack(&c, true, None).await;
+            id
+        };
+        let c = ws.command().await;
+        ws.ack(&c, true, None).await;
+        assert!(s.wait_idle(3.0).await);
+        let rows = s.tasks.history(id, "confirmed", 20).unwrap();
+        assert!(!rows.is_empty(), "the run is still logged");
+        assert!(rows.iter().all(|r| !r.contains("hunter2")), "{rows:?}");
+        assert!(rows.iter().any(|r| r.contains("[14 chars]")), "{rows:?}");
+    });
+}

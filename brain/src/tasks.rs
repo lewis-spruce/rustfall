@@ -37,7 +37,34 @@ CREATE TABLE IF NOT EXISTS history (
   text TEXT NOT NULL,
   created REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS history_task_kind ON history (task_id, kind);
+CREATE INDEX IF NOT EXISTS notes_task ON notes (task_id);
+CREATE INDEX IF NOT EXISTS tasks_status ON tasks (status);
 ";
+
+/// History older than this is deleted when the store opens.
+const HISTORY_KEEP_S: f64 = 30.0 * 86_400.0;
+
+/// A line for the run history without what was typed or any credential:
+/// `type "hunter2" (ok)` is kept as `type "[7 chars]" (ok)`. The history
+/// is a plain file; a password must never land in it.
+pub fn history_line(line: &str) -> String {
+    let typed = line.starts_with("type ") || line.starts_with("type\t");
+    let line = if typed {
+        match line.find('"') {
+            Some(open) => {
+                let rest = &line[open + 1..];
+                // the closing quote is the last one before the trailing "(status)"
+                let close = rest.rfind("\" (").unwrap_or_else(|| rest.rfind('"').unwrap_or(rest.len()));
+                format!("{}\"[{} chars]{}", &line[..open], rest[..close].chars().count(), &rest[close..])
+            }
+            None => "type [text hidden]".to_string(),
+        }
+    } else {
+        line.to_string()
+    };
+    crate::redact::redact(&line)
+}
 
 /// A task from the last few minutes, for the planner's "recent tasks" hint.
 #[derive(Debug, Clone, PartialEq)]
@@ -86,9 +113,24 @@ impl TaskStore {
                 // Private like the brain's control socket, which shares this folder.
                 create_private_dir(parent)?;
             }
+            // Owner-only from the first byte (an empty file is a valid database).
+            let mut o = std::fs::OpenOptions::new();
+            o.write(true).create(true).truncate(false);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                o.mode(0o600);
+            }
+            let _ = o.open(path);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+            }
             Connection::open(path).map_err(db_err)?
         };
         conn.execute_batch(SCHEMA).map_err(db_err)?;
+        conn.execute("DELETE FROM history WHERE created < ?", params![now() - HISTORY_KEEP_S]).map_err(db_err)?;
         Ok(TaskStore { db: Mutex::new(conn), session: session.to_string() })
     }
 
@@ -111,6 +153,9 @@ impl TaskStore {
             db.last_insert_rowid()
         };
         self.log("task_add", title, Some(id))?;
+        if status == "active" {
+            self.log("owner", &std::process::id().to_string(), Some(id))?;
+        }
         Ok(Task { id, title: title.to_string(), status: status.into() })
     }
 
@@ -124,6 +169,7 @@ impl TaskStore {
             db.execute("UPDATE tasks SET status='active', updated=? WHERE id=?", params![now(), task_id]).map_err(db_err)?;
         }
         self.log("task_activate", "", Some(task_id))?;
+        self.log("owner", &std::process::id().to_string(), Some(task_id))?;
         self.get(task_id)
     }
 
@@ -288,9 +334,28 @@ impl TaskStore {
             )
             .map_err(db_err)?;
             let mut st = db.prepare("SELECT id FROM tasks WHERE status='active'").map_err(db_err)?;
-            let ids = st.query_map([], |r| r.get(0)).map_err(db_err)?.collect::<Result<_, _>>().map_err(db_err)?;
-            db.execute("UPDATE tasks SET status='queued', updated=? WHERE status='active'", params![t]).map_err(db_err)?;
-            ids
+            let active: Vec<i64> = st.query_map([], |r| r.get(0)).map_err(db_err)?.collect::<Result<_, _>>().map_err(db_err)?;
+            let mut paused = Vec::new();
+            for id in active {
+                // Another live process (a CLI run, a second server) may still
+                // own it: only what no live process claims is paused.
+                let owner: Option<String> = db
+                    .query_row(
+                        "SELECT text FROM history WHERE task_id=? AND kind='owner' ORDER BY id DESC LIMIT 1",
+                        params![id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(db_err)?;
+                let other_alive = owner
+                    .and_then(|o| o.trim().parse::<u32>().ok())
+                    .is_some_and(|pid| pid != std::process::id() && process_alive(pid));
+                if !other_alive {
+                    db.execute("UPDATE tasks SET status='queued', updated=? WHERE id=?", params![t, id]).map_err(db_err)?;
+                    paused.push(id);
+                }
+            }
+            paused
         };
         for id in &ids {
             self.log("paused", "paused because rustfall quit", Some(*id))?;
@@ -339,6 +404,19 @@ impl TaskStore {
     }
 }
 
+/// Whether a process with this id exists (signal 0 checks without sending).
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool {
+    // SAFETY: kill with signal 0 only tests that the process exists.
+    let r = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(not(unix))]
+fn process_alive(_pid: u32) -> bool {
+    false
+}
+
 /// mkdir -p with mode 0700 for the new directories (an existing one keeps its mode).
 pub fn create_private_dir(path: &Path) -> Result<()> {
     let mut b = std::fs::DirBuilder::new();
@@ -348,5 +426,106 @@ pub fn create_private_dir(path: &Path) -> Result<()> {
         use std::os::unix::fs::DirBuilderExt;
         b.mode(0o700);
     }
-    b.create(path).map_err(|e| Error::new("OSError", e.to_string()))
+    b.create(path).map_err(|e| Error::new("OSError", e.to_string()))?;
+    // A folder an older version made world-readable is tightened too.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_lines_never_keep_typed_text() {
+        assert_eq!(history_line("type \"hunter2\" (ok)"), "type \"[7 chars]\" (ok)");
+        assert_eq!(history_line("type #3 \"a \\\"quoted\\\" pw\" (ok)"), "type #3 \"[15 chars]\" (ok)");
+        assert_eq!(history_line("click 4 6 (ok)"), "click 4 6 (ok)");
+        assert!(!history_line("type \"sk-abcdefghijklmnop\"").contains("abcdef"));
+    }
+
+    fn tmp(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("rf-tasks-{tag}-{}-{}", std::process::id(), crate::telemetry::random_hex(6)))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_and_database_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp("perm");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let file = dir.join("tasks.sqlite");
+        std::fs::write(&file, b"").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let t = TaskStore::open(&file, "s").unwrap();
+        t.add("x", true).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&dir), mode(&file)), (0o700, 0o600));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn indexes_exist_and_old_history_is_pruned_on_open() {
+        let dir = tmp("prune");
+        let file = dir.join("tasks.sqlite");
+        let t = TaskStore::open(&file, "s").unwrap();
+        let task = t.add("x", true).unwrap();
+        {
+            let db = t.db.lock().unwrap();
+            db.execute(
+                "INSERT INTO history (task_id, session, kind, text, created) VALUES (?, 's', 'confirmed', 'old', ?)",
+                params![task.id, now() - 40.0 * 86_400.0],
+            )
+            .unwrap();
+            let n: i64 = db
+                .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN ('history_task_kind','notes_task','tasks_status')", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 3);
+        }
+        drop(t);
+        let t = TaskStore::open(&file, "s").unwrap();
+        assert!(t.history(task.id, "confirmed", 10).unwrap().is_empty(), "40-day-old rows are gone");
+        assert!(!t.history(task.id, "task_add", 10).unwrap().is_empty(), "recent rows stay");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn recover_leaves_a_task_another_live_process_owns() {
+        let t = TaskStore::memory();
+        let mine = t.add("crashed earlier", true).unwrap();
+        // The owner of a second active row is some other live process (the parent shell).
+        #[cfg(unix)]
+        let other_pid = unsafe { libc::getppid() } as u32;
+        #[cfg(not(unix))]
+        let other_pid = 0u32;
+        let theirs = {
+            let db = t.db.lock().unwrap();
+            db.execute(
+                "INSERT INTO tasks (title, status, created, updated) VALUES ('cli run','active',?,?)",
+                params![now(), now()],
+            )
+            .unwrap();
+            db.last_insert_rowid()
+        };
+        t.log("owner", &other_pid.to_string(), Some(theirs)).unwrap();
+        t.recover(3600.0).unwrap();
+        #[cfg(unix)]
+        assert_eq!(t.get(theirs).unwrap().unwrap().status, "active", "a live owner keeps its task");
+        assert_eq!(t.get(mine.id).unwrap().unwrap().status, "queued", "this process's old task is paused");
+        // A dead owner's task is paused.
+        let dead = {
+            let db = t.db.lock().unwrap();
+            db.execute("INSERT INTO tasks (title, status, created, updated) VALUES ('gone','active',?,?)", params![now(), now()])
+                .unwrap();
+            db.last_insert_rowid()
+        };
+        t.log("owner", "2147483646", Some(dead)).unwrap();
+        t.recover(3600.0).unwrap();
+        assert_eq!(t.get(dead).unwrap().unwrap().status, "queued");
+    }
 }

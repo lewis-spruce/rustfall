@@ -1944,7 +1944,7 @@ impl DispatchHooks for CoworkerHooks {
                 std::mem::replace(&mut *logged, confirmed.len())
             };
             for line in confirmed.iter().skip(from) {
-                let _ = brain.tasks.log("confirmed", take_chars(line, 200), Some(self.task));
+                let _ = brain.tasks.log("confirmed", take_chars(&crate::tasks::history_line(line), 200), Some(self.task));
             }
         })
     }
