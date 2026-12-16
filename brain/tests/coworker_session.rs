@@ -267,3 +267,64 @@ fn frames_decode_off_the_read_loop_and_keep_their_order() {
         assert_eq!(s.ring.newest().unwrap().seq, 2);
     });
 }
+
+#[test]
+fn text_that_lands_after_the_models_last_look_runs_as_a_queued_task() {
+    run(async {
+        let (f, ready, _seen) = recorder();
+        let (mut ws, s) = client(config("fake", "fake", "fake:search"), f, create("dry-run", json!({}))).await;
+        ws.send("input.text.append", json!({"text": "summarise the report"})).await;
+        let c = ws.command().await;
+        ws.ack(&c, true, None).await;
+        // The model is mid-reply: this turn's request is already built.
+        ws.send("input.text.append", json!({"text": "and the other one too"})).await;
+        ws.until("task.input", json!({"action": "steered"})).await;
+        ready.notify_one();
+        let c = ws.command().await;
+        ws.ack(&c, true, None).await;
+        // The run ended on that turn, so the model never saw the text: it
+        // must now start as its own task, not be dropped.
+        for _ in 0..400 {
+            if s.tasks.list(None).unwrap().iter().any(|t| t.title == "and the other one too" && t.status == "active") {
+                s.stop(true).await;
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the steering text vanished: {:?}", s.tasks.list(None).unwrap());
+    });
+}
+
+#[test]
+fn esc_while_a_run_ends_with_a_queue_leaves_nothing_running() {
+    run(async {
+        for _ in 0..20 {
+            let (f, ready, _seen) = recorder();
+            let (mut ws, s) = client(config("fake", "fake", "fake:search"), f, create("dry-run", json!({}))).await;
+            ws.send("input.text.append", json!({"text": "summarise the report"})).await;
+            let c = ws.command().await;
+            ws.send("input.text.append", json!({"text": "also email it to Sam"})).await;
+            ws.until("task.input", json!({"action": "queued"})).await;
+            ws.ack(&c, true, None).await;
+            // The first run ends and Esc lands at the same moment.
+            ready.notify_one();
+            s.stop(true).await;
+            assert!(s.wait_idle(3.0).await, "a task B was left running");
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            assert!(!s.busy() && s.current().is_none(), "task B started after the stop");
+        }
+    });
+}
+
+#[test]
+fn keys_the_last_run_held_do_not_carry_into_the_next_task() {
+    run(async {
+        let (f, _ready, _seen) = recorder();
+        let (mut ws, s) = client(config("fake", "fake", "fake:search"), f, create("dry-run", json!({}))).await;
+        s.set_held(["cmd".to_string()].into());
+        ws.send("input.text.append", json!({"text": "summarise the report"})).await;
+        ws.command().await;
+        assert!(s.held().is_empty(), "{:?}", s.held());
+        s.stop(true).await;
+    });
+}

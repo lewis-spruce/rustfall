@@ -652,3 +652,13 @@ async fn space_and_return_ask_on_any_known_focus_but_a_plain_text_field() {
     run(&g, &line(&t, "focus #5")).await;
     assert_eq!(run(&g, &cmd("press return")).await.action, "allow");
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn clear_held_forgets_every_key() {
+    let g = gate(&scored(0.0));
+    run_lines(&g, &["hold cmd"]).await;
+    assert_eq!(run(&g, &cmd("press return")).await.action, "confirm");
+    g.clear_held();
+    assert_eq!(run(&g, &cmd("press return")).await.reason, "the focused element is unknown");
+    assert!(g.held.lock().unwrap().is_empty());
+}

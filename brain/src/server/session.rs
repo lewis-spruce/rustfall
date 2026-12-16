@@ -29,7 +29,7 @@ use crate::live::LiveAgent;
 use crate::memory::{Memory, sanitize};
 use crate::privacy::FrameGuard;
 use crate::providers::base::{Provider, StreamRequest, StreamTiming, TextStream};
-use crate::pyfmt::{J, py_repr, take_chars};
+use crate::pyfmt::{J, take_chars};
 use crate::tasks::{Recent, Task, TaskStore};
 use crate::telemetry::Telemetry;
 use crate::types::Frame;
@@ -193,6 +193,10 @@ struct State {
     outcomes: HashMap<i64, String>,
     /// Tasks started or queued in this session.
     mine: HashSet<i64>,
+    /// A run owns the session, from its start until `end_task` has either
+    /// started the next queued task or found the queue empty (one lock).
+    /// Text arriving meanwhile is steered, queued or starts a task, never lost.
+    active: bool,
 }
 
 /// The task store of the data dir (`tasks.sqlite`), or None without a usable
@@ -1132,32 +1136,45 @@ impl Session {
         if text.is_empty() {
             return Err(Error::value("empty task"));
         }
-        let steer_to = {
-            let st = self.st();
-            if st.stopping {
-                return Err(Error::value("busy, stop the active task first"));
-            }
-            if !running(&st.job) { None } else { Some(st.live_brain.clone()) }
-        };
-        let Some(brain) = steer_to else {
-            return self.start(text, None, None, None, None);
-        };
+        enum Route {
+            Start,
+            Enqueue(String),
+            Steered(Option<i64>),
+        }
         let new_task = match queue {
             Some(q) => q.then(|| queue_intent(text).unwrap_or_else(|| text.to_string())),
             None => queue_intent(text),
         };
-        match (new_task, brain) {
-            (Some(title), _) => self.enqueue(&title),
-            // A run without a planner (instant command, `act`) has nobody to steer.
-            (None, None) => self.enqueue(text),
-            (None, Some(brain)) => Ok(self.steer(&brain, text)),
+        // One lock decides: steer, queue or start. A run that has ended
+        // cannot be steered, and text that lands between a run's end and the
+        // next start is queued behind the same lock `end_task` takes.
+        let route = {
+            let st = self.st();
+            if st.stopping {
+                return Err(Error::value("busy, stop the active task first"));
+            }
+            if !st.active && !running(&st.job) {
+                Route::Start
+            } else {
+                match (new_task, st.live_brain.clone()) {
+                    (Some(title), _) => Route::Enqueue(title),
+                    // A run without a planner (instant command, `act`) has nobody to steer.
+                    (None, None) => Route::Enqueue(text.to_string()),
+                    (None, Some(brain)) => {
+                        brain.steer(text);
+                        Route::Steered(st.current)
+                    }
+                }
+            }
+        };
+        match route {
+            Route::Start => self.start(text, None, None, None, None),
+            Route::Enqueue(title) => self.enqueue(&title),
+            Route::Steered(current) => Ok(self.steered(current, text)),
         }
     }
 
-    fn steer(&self, brain: &Brain, text: &str) -> Value {
-        brain.add_utterance(text);
-        brain.push_feedback(&format!("The user added: {}", py_repr(text)));
-        let current = self.current();
+    fn steered(&self, current: Option<i64>, text: &str) -> Value {
         if let Some(id) = current {
             let _ = self.tasks.log("steer", take_chars(text, 300), Some(id));
         }
@@ -1165,7 +1182,14 @@ impl Session {
         json!({"task_id": current, "action": "steered"})
     }
 
-    fn enqueue(&self, title: &str) -> Result<Value> {
+    fn enqueue(self: &Arc<Self>, title: &str) -> Result<Value> {
+        self.enqueue_at(title, false)
+    }
+
+    /// Queue a task (`front`: ahead of the others, for a follow-up to the run
+    /// that just ended). If the run ended while this was being stored, it
+    /// starts now instead of waiting for a `start_next` that already ran.
+    fn enqueue_at(self: &Arc<Self>, title: &str, front: bool) -> Result<Value> {
         if self.st().queue.len() >= MAX_QUEUE {
             return Err(Error::value("too many tasks waiting"));
         }
@@ -1175,9 +1199,28 @@ impl Session {
         let _ = self.tasks.log("task_user", "", Some(t.id));
         let position = {
             let mut st = self.st();
-            st.queue.push_back(t.id);
-            st.mine.insert(t.id);
-            st.queue.len()
+            if !st.active && !running(&st.job) && !st.stopping {
+                st.active = true; // reserved for this task
+                None
+            } else {
+                if front {
+                    st.queue.push_front(t.id);
+                } else {
+                    st.queue.push_back(t.id);
+                }
+                st.mine.insert(t.id);
+                Some(st.queue.len())
+            }
+        };
+        let Some(position) = position else {
+            return match self.start_inner(title, None, None, None, Some(t.id)) {
+                Ok(v) => Ok(v),
+                Err(e) => {
+                    self.st().active = false;
+                    let _ = self.tasks.done(t.id);
+                    Err(e)
+                }
+            };
         };
         self.emit("task.input", json!({"task_id": t.id, "action": "queued", "text": title, "position": position}));
         self.publish_tasks();
@@ -1251,6 +1294,12 @@ impl Session {
         let b = Arc::new(b);
         {
             let mut st = self.st();
+            if st.stopping {
+                // Esc landed while the previous run was ending: nothing starts.
+                drop(st);
+                let _ = self.tasks.done(t.id);
+                return Err(Error::value("busy, stop the active task first"));
+            }
             st.stopped.remove(&t.id);
             st.outcomes.remove(&t.id);
             st.queue.retain(|q| *q != t.id);
@@ -1258,26 +1307,42 @@ impl Session {
             st.declined = false;
             st.current = Some(t.id);
             st.live_brain = Some(b.clone());
+            // keys the last run left held do not carry over
+            st.held.clear();
+            st.active = true;
         }
         let me = self.clone();
         let task = t.clone();
         let job = tokio::spawn(async move { me.plan(b, task).await });
-        self.st().job = Some(job);
+        self.keep_job(job);
         self.describe(Some(t))
+    }
+
+    /// Remember the running job so `stop` can abort it. A stop that began in
+    /// the meantime has already collected the handles: abort this one now.
+    fn keep_job(&self, job: JoinHandle<()>) {
+        let mut st = self.st();
+        if st.stopping {
+            job.abort();
+        } else {
+            st.job = Some(job);
+        }
     }
 
     /// Context only the model sees, never the run log: the user's memory,
     /// the last few tasks ("do that again"), and where a resumed task left off.
     fn add_context_hints(&self, b: &Brain, task_id: i64, resumed: bool) {
-        if let Some(hint) = self.memory_hint() {
+        // A hint is a nicety: whatever goes wrong building one (even a panic)
+        // drops that hint and never stops the task from starting.
+        if let Some(hint) = guarded(|| self.memory_hint()) {
             b.push_hint(&hint);
         }
         if resumed {
-            if let Some(hint) = self.resume_hint(task_id) {
+            if let Some(hint) = guarded(|| self.resume_hint(task_id)) {
                 b.push_hint(&hint);
             }
         }
-        if let Some(hint) = self.recent_hint(task_id) {
+        if let Some(hint) = guarded(|| self.recent_hint(task_id)) {
             b.push_hint(&hint);
         }
     }
@@ -1332,18 +1397,30 @@ impl Session {
 
     /// A task ended: record how, then run the next queued one. A stop or a
     /// declined confirmation also drops what was waiting.
-    fn end_task(self: &Arc<Self>, id: i64, outcome: &str, summary: &str) {
+    fn end_task(self: &Arc<Self>, id: i64, outcome: &str, summary: &str, brain: Option<&Brain>) {
         let _ = self.tasks.log("task_end", &format!("{outcome}: {}", take_chars(summary, 200)), Some(id));
         let _ = self.tasks.done(id);
         let keep_queue = !matches!(outcome, "stopped" | "declined");
-        {
+        let (stopping, leftovers) = {
             let mut st = self.st();
             st.outcomes.insert(id, outcome.to_string());
             st.current = None;
             st.live_brain = None;
+            // The run is over: what the user said after the model's last look
+            // is taken here, under the lock `submit` steers under, so none of
+            // it is lost or "steered" into a finished run.
+            let left = brain.map(Brain::take_unsent_steers).unwrap_or_default();
+            (st.stopping, left)
+        };
+        if stopping {
+            return; // `stop` clears the queue and the rest
         }
         if !keep_queue {
             self.drop_queue();
+        } else {
+            for text in leftovers.iter().rev() {
+                let _ = self.enqueue_at(text, true);
+            }
         }
         self.publish_tasks();
         if !self.start_next() {
@@ -1367,7 +1444,19 @@ impl Session {
     /// away, say) is reported and skipped. True when one is running.
     fn start_next(self: &Arc<Self>) -> bool {
         loop {
-            let Some(id) = self.st().queue.pop_front() else { return false };
+            let id = {
+                let mut st = self.st();
+                if st.stopping {
+                    return false;
+                }
+                match st.queue.pop_front() {
+                    Some(id) => id,
+                    None => {
+                        st.active = false; // the same lock `submit` decides under
+                        return false;
+                    }
+                }
+            };
             let Ok(Some(task)) = self.tasks.get(id) else { continue };
             match self.start_inner(&task.title, None, None, None, Some(id)) {
                 Ok(_) => return true,
@@ -1420,7 +1509,7 @@ impl Session {
                 ("timeout".to_string(), m.to_string())
             }
         };
-        self.end_task(t.id, &outcome, &summary);
+        self.end_task(t.id, &outcome, &summary, Some(&b));
     }
 
     /// Report how a run ended: the real status and reason, not one line for
@@ -1470,11 +1559,13 @@ impl Session {
             st.outcomes.remove(&t.id);
             st.mine.insert(t.id);
             st.current = Some(t.id);
+            st.held.clear();
+            st.active = true;
         }
         let me = self.clone();
         let (task, decider) = (t.clone(), decider.map(str::to_string));
         let job = tokio::spawn(async move { me.run_instant(task, intent, decider).await });
-        self.st().job = Some(job);
+        self.keep_job(job);
         self.describe(Some(t))
     }
 
@@ -1569,7 +1660,7 @@ impl Session {
                 outcome = ("timeout", "Task exceeded its time limit".into());
             }
         }
-        self.end_task(t.id, outcome.0, &outcome.1);
+        self.end_task(t.id, outcome.0, &outcome.1, None);
     }
 
     // ------------------------------------------------------------------ stop
@@ -1577,22 +1668,32 @@ impl Session {
         if let Some(live) = self.live() {
             live.cancel_tools();
         }
-        let jobs = {
+        {
             let mut st = self.st();
             st.stopping = true;
             st.audio.clear();
             st.fresh_after = Some(self.clock.now());
-            [st.transcription.take(), st.job.take()]
-        };
+        }
         let me = tokio::task::try_id();
-        for job in jobs.into_iter().flatten() {
-            if me.is_some() && me == Some(job.id()) {
-                continue;
+        // A run that was ending when Esc landed may have started the next
+        // task before it saw `stopping`: take handles again until none is left.
+        loop {
+            let jobs = {
+                let mut st = self.st();
+                [st.transcription.take(), st.job.take()]
+            };
+            if jobs.iter().all(Option::is_none) {
+                break;
             }
-            if !job.is_finished() {
-                job.abort();
+            for job in jobs.into_iter().flatten() {
+                if me.is_some() && me == Some(job.id()) {
+                    continue;
+                }
+                if !job.is_finished() {
+                    job.abort();
+                }
+                let _ = job.await;
             }
-            let _ = job.await;
         }
         let current = self.st().current.take();
         if let Some(id) = current {
@@ -1606,7 +1707,12 @@ impl Session {
         }
         // Esc stops everything, including what was waiting.
         self.drop_queue();
-        self.st().stopping = false;
+        {
+            let mut st = self.st();
+            st.live_brain = None;
+            st.active = false;
+            st.stopping = false;
+        }
         if notify {
             self.label("Paused");
             self.publish_tasks();
@@ -1709,7 +1815,7 @@ impl Session {
                     let _ = tx.send(r);
                 });
                 let _abort = AbortOnDrop(Some(job.abort_handle()));
-                self.st().job = Some(job);
+                self.keep_job(job);
                 let r = rx.await;
                 self.label("Listening");
                 // Text queued while this ran has nothing else to wait for.
@@ -1771,6 +1877,11 @@ fn queue_intent(text: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Run a hint builder, treating a panic as "no hint".
+fn guarded<T>(f: impl FnOnce() -> Option<T>) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok().flatten()
 }
 
 /// "Recent tasks" as labelled, untrusted context.
@@ -1895,4 +2006,16 @@ fn decode_frame(payload: &[u8], want_gray: bool) -> Result<Decoded> {
     }
     let rgb = crate::capture::gate::decode_jpeg(payload).map_err(|e| bad(&e.message))?;
     Ok(Decoded { w, h, gray: want_gray.then(|| crate::capture::gate::to_gray(&rgb)) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::guarded;
+
+    #[test]
+    fn a_failing_hint_is_dropped_not_fatal() {
+        assert_eq!(guarded(|| Some(3)), Some(3));
+        assert_eq!(guarded::<i32>(|| None), None);
+        assert_eq!(guarded::<i32>(|| panic!("hint blew up")), None);
+    }
 }

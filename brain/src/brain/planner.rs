@@ -160,6 +160,8 @@ struct State {
     task: String,
     confirmed: Vec<String>,
     feedback: Vec<String>,
+    /// Steering text not yet shown to the model (cleared when a turn is sent).
+    steers: Vec<String>,
     transcript: Vec<String>,
     hints: Vec<String>,
     timings: Vec<TimingRef>,
@@ -248,6 +250,7 @@ impl Drop for ReleaseGuard<'_> {
                 w.abort();
             }
             let released = self.brain.executor.release_all();
+            self.brain.gate.clear_held();
             if !released.is_empty() {
                 (self.brain.print)(&format!("released held input: {}", describe_all(&released)));
             }
@@ -349,6 +352,20 @@ impl Brain {
 
     pub fn push_feedback(&self, text: &str) {
         self.st().feedback.push(text.to_string());
+    }
+
+    /// The user adds to the running task: the model hears it on its next turn.
+    pub fn steer(&self, text: &str) {
+        self.add_utterance(text);
+        let mut s = self.st();
+        s.feedback.push(format!("The user added: {}", py_repr(text)));
+        s.steers.push(text.to_string());
+    }
+
+    /// Steering text the model never saw because the run ended first. The
+    /// session turns it into a queued task.
+    pub fn take_unsent_steers(&self) -> Vec<String> {
+        std::mem::take(&mut self.st().steers)
     }
 
     pub fn push_hint(&self, text: &str) {
@@ -1008,6 +1025,7 @@ impl Brain {
             };
             let context = build_context(&a, &frame);
             s.feedback.clear();
+            s.steers.clear();
             let mut images = frames.clone();
             images.append(&mut s.extra_images);
             (context, images)
@@ -1437,6 +1455,7 @@ impl Brain {
 
     fn release_and_report(&self) {
         let released = self.executor.release_all();
+        self.gate.clear_held();
         if !released.is_empty() {
             self.say(&format!("released held input: {}", describe_all(&released)));
         }
