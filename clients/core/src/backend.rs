@@ -112,8 +112,9 @@ pub trait Accessibility {
 pub trait Input {
     /// `input_backend` in session.create.
     fn name(&self) -> &'static str;
-    /// Post events. Background mode delivers to `target` only (no pointer
-    /// takeover); drive mode posts system input. Checks `cancel` before every
+    /// Post events. Background mode delivers to `target` only, or with no
+    /// target to the app under the events' point (never rustfall's own), and
+    /// never moves the pointer; drive mode posts system input. Checks `cancel` before every
     /// event and sleeps through `cancel.sleep`, so the user can cut a command
     /// short; then returns Err and leaves what it holds for `release_all`.
     /// Returns `observed.via`.
@@ -135,6 +136,7 @@ pub trait Input {
 pub enum OpenKind {
     App,
     Folder,
+    Web,
 }
 
 impl OpenKind {
@@ -142,6 +144,7 @@ impl OpenKind {
         match self {
             OpenKind::App => "app",
             OpenKind::Folder => "folder",
+            OpenKind::Web => "web",
         }
     }
 }
@@ -156,16 +159,16 @@ pub enum OpenHow {
     Foreground,
 }
 
-/// `open "name"`: an app or a folder by name. Posts no input.
+/// `open "name"`: an app, a folder or a web address. Posts no input.
 pub trait Opener {
     /// Resolve `name` and, unless `how` is `Resolve`, open it. With a
-    /// `target`, only that app may be opened and no folder: Err
+    /// `target`, only that app may be opened, no folder or web address: Err
     /// `off_target_app`, checked before anything opens. Err `open_not_found`
     /// when nothing matches. The result names the kind, never another app.
     fn open(&mut self, name: &str, target: Option<TargetBinding>, how: OpenHow) -> Result<OpenKind, String>;
 }
 
-/// A client that cannot open apps or folders.
+/// A client that cannot open anything.
 pub struct NoOpener;
 
 impl Opener for NoOpener {

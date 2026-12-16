@@ -1,7 +1,7 @@
 //! Instant commands: a small English grammar matched before any model call.
 //!
 //! ```text
-//! open <app or folder>       -> open "<name>"
+//! open <app, folder or site> -> open "<name>"
 //! scroll up|down [N]         -> scroll X Y 0 DY   (N notches of 3 lines, default 3)
 //! next tab | previous tab    -> press control+tab | press control+shift+tab
 //! zoom in | zoom out         -> press cmd+= | press cmd+-

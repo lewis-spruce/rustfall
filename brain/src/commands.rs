@@ -10,7 +10,7 @@
 //! inspect X Y W H     say "short spoken reply"                done "summary"
 //! task add "..." | task activate ID | task done ID | note "..."
 //! point "Click the Apply button"   (hand one mouse step to the pointer lane)
-//! open "Safari" | open "Downloads"  (the client resolves the name)
+//! open "Safari" | open "Downloads" | open "lichess.org"  (the client resolves the name)
 //! press #N | click #N  type #N "text"  focus #N   (element N of the AX table)
 //! point X Y ["label"] | point #N ["label"]        (Guide: show, never act)
 //! circle X Y R    arrow X1 Y1 X2 Y2    highlight X Y W H    clear   (ink)
@@ -740,7 +740,7 @@ pub fn parse_line(line: &str, opts: LineOpts) -> Option<Parsed> {
             return cx.bad(format!("point needs one short instruction (1-{MAX_POINT_CHARS} printable chars)"));
         }
         if verb == "open" && !(!text.trim().is_empty() && char_len(&text) <= MAX_OPEN_CHARS && is_printable(&text)) {
-            return cx.bad(format!("open needs an app or folder name (1-{MAX_OPEN_CHARS} printable chars)"));
+            return cx.bad(format!("open needs an app, folder or web address (1-{MAX_OPEN_CHARS} printable chars)"));
         }
         return cx.ok(&verb, Args::Text { text });
     }
@@ -987,14 +987,16 @@ impl<'a> LineParser<'a> {
         while let Some(pos) = self.buffer.find('\n') {
             let line = self.buffer[..pos].to_string();
             self.buffer.drain(..=pos);
-            out.extend(self.line(&line));
+            for part in unglue(&line) {
+                out.extend(self.line(part));
+            }
         }
         out
     }
 
     pub fn flush(&mut self) -> Vec<Parsed> {
         let line = std::mem::take(&mut self.buffer);
-        if line.trim().is_empty() { Vec::new() } else { self.line(&line) }
+        if line.trim().is_empty() { Vec::new() } else { unglue(&line).into_iter().flat_map(|p| self.line(p)).collect() }
     }
 
     fn line(&mut self, line: &str) -> Vec<Parsed> {
@@ -1034,6 +1036,42 @@ impl<'a> LineParser<'a> {
             }
         }
     }
+}
+
+/// Split lines a model glued together without a newline, after a closing
+/// quote: `open "Slack"say "Hi"` -> `open "Slack"`, `say "Hi"`. Otherwise the
+/// rest would become part of the quoted text (an app named `Slack"say "Hi`).
+pub fn unglue(line: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut quotes = 0;
+    let mut escaped = false;
+    for (i, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' => escaped = true,
+            '"' => {
+                quotes += 1;
+                let rest = &line[i + 1..];
+                let verb = rest.split([' ', '"']).next().unwrap_or("");
+                let after = rest.get(verb.len()..).unwrap_or("");
+                if quotes % 2 == 0
+                    && VERBS.contains(&verb)
+                    && (after.is_empty() || after.starts_with(' ') || after.starts_with('"'))
+                {
+                    parts.push(&line[start..=i]);
+                    start = i + 1;
+                    quotes = 0;
+                }
+            }
+            _ => {}
+        }
+    }
+    parts.push(&line[start..]);
+    parts
 }
 
 pub fn parse_all(

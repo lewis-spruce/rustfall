@@ -653,7 +653,7 @@ impl<T: Transport> Client<T> {
             _ => {}
         }
         let target = self.binding();
-        safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent, target.is_some())?;
+        safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent)?;
         if line.is_show() {
             return self.run_show(c, &line);
         }

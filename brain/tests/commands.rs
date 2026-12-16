@@ -133,3 +133,24 @@ fn code_fences_and_flush() {
     assert_eq!(verbs(&out), vec!["click", "press", "done"]);
     assert_eq!(out.iter().map(|p| p.command().unwrap().index).collect::<Vec<_>>(), vec![0, 1, 2]);
 }
+
+#[test]
+fn lines_glued_after_a_closing_quote_are_split() {
+    use rustfall_brain::commands::unglue;
+    assert_eq!(unglue(r#"open "Slack"say "Hi Jack""#), [r#"open "Slack""#, r#"say "Hi Jack""#]);
+    assert_eq!(unglue(r#"open "Notes"open "Notes""#), [r#"open "Notes""#, r#"open "Notes""#]);
+    // A verb inside quoted text stays put.
+    assert_eq!(unglue(r#"type "please say hi""#), [r#"type "please say hi""#]);
+    assert_eq!(unglue(r#"type "a \"say\" b""#), [r#"type "a \"say\" b""#]);
+    assert_eq!(unglue("click 1 2"), ["click 1 2"]);
+    let mut p = LineParser::pixels(Some(100), Some(100));
+    let cmds: Vec<_> = p
+        .feed("open \"Slack\"say \"Hi\"\n")
+        .into_iter()
+        .filter_map(|c| match c {
+            Parsed::Command(c) => Some(c.raw),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cmds, [r#"open "Slack""#, r#"say "Hi""#]);
+}

@@ -140,7 +140,7 @@ impl Executor {
             return Ok(res);
         }
         if cmd.verb == "open" && self.live {
-            // Opening apps and folders is done by the rustfall app client.
+            // Opening apps, folders and web addresses is done by the rustfall app client.
             res.error = Some("open needs the rustfall app client".into());
             return Ok(res);
         }

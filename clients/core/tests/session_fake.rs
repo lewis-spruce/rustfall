@@ -508,6 +508,28 @@ fn open_resolves_in_dry_run_and_stays_on_the_target() {
     assert_eq!(*h.opened.borrow(), [("FixtureApp".to_string(), OpenHow::Background)]);
 }
 
+#[test]
+fn background_without_a_target_opens_and_posts_to_the_app_under_the_point() {
+    let (mut c, mut brain, h) = session(Mode::Background, false);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "o1", "line": "open \"Safari\"", "mode": "background"},
+            {"cmd_id": "o2", "line": "open \"Downloads\"", "mode": "background"},
+            {"cmd_id": "o3", "line": "click 640 360", "frame_seq": 1, "mode": "background"},
+        ]),
+    );
+    assert_eq!(r[0]["observed"], json!({"via": "workspace", "open": "app"}));
+    assert_eq!(r[1]["observed"], json!({"via": "workspace", "open": "folder"}));
+    assert!(r[2]["error"].is_null(), "{}", r[2]);
+    assert!(h.posted.borrow().iter().all(|(m, _)| *m == Mode::Background));
+    assert!(!h.posted.borrow().is_empty());
+}
+
 // ------------------------------------------------------------ confirmations
 
 #[test]

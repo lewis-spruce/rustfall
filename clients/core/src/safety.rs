@@ -287,16 +287,16 @@ impl Cancel {
 
 /// May a command with `cmd_mode` run in a session in `session_mode`?
 /// Err is the `bad_command` reason sent back.
-pub fn check_mode(session_mode: Mode, cmd_mode: Option<Mode>, drive_consent: bool, bound: bool) -> Result<(), String> {
+/// Background needs no bound app: unbound, input goes to the app under the
+/// point (the `Input` backend picks it); a Private session keeps its target.
+pub fn check_mode(session_mode: Mode, cmd_mode: Option<Mode>, drive_consent: bool) -> Result<(), String> {
     if let Some(m) = cmd_mode
         && m != session_mode
     {
         return Err(format!("bad_command: mode {} in a {} session", m.as_str(), session_mode.as_str()));
     }
     match session_mode {
-        Mode::DryRun | Mode::Guide => Ok(()),
-        Mode::Background if !bound => Err("no_target_app".into()),
-        Mode::Background => Ok(()),
+        Mode::DryRun | Mode::Guide | Mode::Background => Ok(()),
         Mode::Drive if !drive_consent => Err("bad_command: drive needs consent".into()),
         Mode::Drive => Ok(()),
     }
@@ -334,12 +334,12 @@ mod tests {
 
     #[test]
     fn modes_gate_commands() {
-        assert!(check_mode(Mode::DryRun, Some(Mode::DryRun), false, false).is_ok());
-        assert!(check_mode(Mode::DryRun, Some(Mode::Drive), true, true).is_err());
-        assert_eq!(check_mode(Mode::Background, None, false, false), Err("no_target_app".into()));
-        assert!(check_mode(Mode::Drive, None, false, true).is_err());
-        assert!(check_mode(Mode::Drive, None, true, false).is_ok());
-        assert!(check_mode(Mode::Guide, Some(Mode::Guide), false, false).is_ok());
+        assert!(check_mode(Mode::DryRun, Some(Mode::DryRun), false).is_ok());
+        assert!(check_mode(Mode::DryRun, Some(Mode::Drive), true).is_err());
+        assert!(check_mode(Mode::Background, None, false).is_ok());
+        assert!(check_mode(Mode::Drive, None, false).is_err());
+        assert!(check_mode(Mode::Drive, None, true).is_ok());
+        assert!(check_mode(Mode::Guide, Some(Mode::Guide), false).is_ok());
     }
 
     #[test]

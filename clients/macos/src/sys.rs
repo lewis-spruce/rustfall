@@ -180,6 +180,12 @@ pub fn is_package(path: &str) -> bool {
     NSWorkspace::sharedWorkspace().isFilePackageAtPath(&objc2_foundation::NSString::from_str(path))
 }
 
+/// Bring `pid`'s app to the front. False if it is not running.
+pub fn activate(pid: i32) -> bool {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .is_some_and(|a| a.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions::empty()))
+}
+
 pub fn frontmost_app() -> Option<RunningApp> {
     NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| running(&a))
 }

@@ -3,7 +3,9 @@
 use crate::commands::NORM1000;
 use crate::types::Frame;
 
-const MAC_SHORTCUTS: &str = "- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps.
+const MAC_SHORTCUTS: &str = "- To start or switch to any app, folder or website, write open \"name\" (open \"Slack\"): it works in every mode and whatever is on screen. Never use Spotlight (cmd+space) or cmd+tab for that: in Background mode keys reach only one app, so they do nothing.
+- If the app you need is not on screen, open it yourself; never ask the user to open or switch apps.
+- Prefer keyboard shortcuts inside the app: cmd+l focuses a browser address bar, cmd+t opens a new tab.
 - Use app menus by keyboard, never by clicking the menu bar (in drive mode that click is refused): press the item's shortcut (cmd+o, cmd+s, cmd+,), or press cmd+shift+/ to search the Help menu, type the item name, then press down and return.";
 const WINDOWS_SHORTCUTS: &str =
     "- Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps.
@@ -25,7 +27,7 @@ press KEY[+KEY]           (e.g. press {modifier}+l, press return, press {modifie
 hold KEY | release KEY    (modifiers only, release what you hold)
 hold mouse [left|right|middle] | release mouse   (press or release a button at the pointer; move while held drags)
 wait MS                   (max 10000)
-inspect X Y W H           (zoom into a region; you get it next turn)
+{open}inspect X Y W H           (zoom into a region; you get it next turn)
 say "short reply"         (spoken/printed to the user, keep it brief)
 note "text"               (remember something for later turns)
 task add "..." | task activate ID | task done ID
@@ -42,16 +44,22 @@ How to work:
 - When the task is complete, write done "summary". If you need the user, use say "...".
 "#;
 
-fn fill(os_name: &str, modifier: &str, shortcuts: &str) -> String {
-    TEMPLATE.replace("{os_name}", os_name).replace("{modifier}", modifier).replace("{shortcuts}", shortcuts)
+const MAC_OPEN: &str = "open \"name\"               (an app, a folder or a web address: open \"Safari\", open \"Downloads\", open \"lichess.org\"; a web address opens in the default browser)\n";
+
+fn fill(os_name: &str, modifier: &str, shortcuts: &str, open: &str) -> String {
+    TEMPLATE
+        .replace("{os_name}", os_name)
+        .replace("{modifier}", modifier)
+        .replace("{shortcuts}", shortcuts)
+        .replace("{open}", open)
 }
 
 pub fn mac_prompt() -> String {
-    fill("macOS", "cmd", MAC_SHORTCUTS)
+    fill("macOS", "cmd", MAC_SHORTCUTS, MAC_OPEN)
 }
 
 pub fn windows_prompt() -> String {
-    fill("Windows", "ctrl", WINDOWS_SHORTCUTS)
+    fill("Windows", "ctrl", WINDOWS_SHORTCUTS, "")
 }
 
 fn platform_prompt() -> String {
