@@ -152,6 +152,35 @@ pub fn resolve(
     })
 }
 
+/// App names of web browsers, lowercase, for an app found by path or name
+/// before it runs (its bundle id is not known then). Pure.
+const BROWSER_APPS: &[&str] = &[
+    "safari",
+    "google chrome",
+    "chromium",
+    "firefox",
+    "firefox developer edition",
+    "zen",
+    "zen browser",
+    "arc",
+    "brave browser",
+    "microsoft edge",
+    "opera",
+    "vivaldi",
+    "orion",
+    "librewolf",
+    "waterfox",
+    "floorp",
+];
+
+/// Is the app bundle at `path` a web browser, by its name (`Zen.app`)?
+pub fn is_browser_app(path: &str) -> bool {
+    let stem = standardize(path);
+    let stem = stem.rsplit('/').next().unwrap_or_default();
+    let stem = stem.strip_suffix(".app").unwrap_or(stem).to_lowercase();
+    BROWSER_APPS.contains(&stem.as_str())
+}
+
 /// Whether the app at `path` is the target: the running target's own bundle,
 /// or a bundle named like the target (`FixtureApp.app` for "FixtureApp").
 pub fn is_target_app(path: &str, target_name: &str, target_bundle: Option<&str>) -> bool {
@@ -221,6 +250,12 @@ mod mac {
                 return Err("off_target_app".into());
             }
             let path = browser_path().ok_or("open_not_found")?;
+            self.bring_browser_forward(&path, how)
+        }
+
+        /// The browser at `path`, in front and noted for the keys that follow.
+        fn bring_browser_forward(&mut self, path: &str, how: OpenHow) -> Result<OpenKind, String> {
+            let path = path.to_string();
             if how == OpenHow::Resolve {
                 return Ok(OpenKind::App);
             }
@@ -249,6 +284,23 @@ mod mac {
                 }
                 if Instant::now() >= deadline {
                     return Err("open_timeout: the browser did not come to the front".into());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+
+    impl MacOpener {
+        /// Remember the app at `path` as where keys go next, once it runs (bounded wait).
+        fn note_opened(&mut self, path: &str) {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                if let Some(app) = sys::running_apps().into_iter().find(|a| a.bundle_path.as_deref() == Some(path)) {
+                    self.front.set(Some((app.pid, Instant::now())));
+                    return;
+                }
+                if Instant::now() >= deadline {
+                    return;
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -286,6 +338,15 @@ mod mac {
             if how == OpenHow::Resolve {
                 return Ok(kind);
             }
+            // A browser named as an app (`open "Zen"`) is brought forward like
+            // `open "default browser"`: the user watches it, and the keys that
+            // follow must reach it (Firefox-family browsers drop keys sent to
+            // them in the back). `open -g` would leave another app in front.
+            if let (OpenTarget::App(path), None) = (&found, target) {
+                if is_browser_app(path) {
+                    return self.bring_browser_forward(path, how);
+                }
+            }
             let mut cmd = Command::new("/usr/bin/open");
             if how == OpenHow::Background {
                 cmd.arg("-g");
@@ -302,7 +363,14 @@ mod mac {
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
                 match child.try_wait() {
-                    Ok(Some(status)) if status.success() => return Ok(kind),
+                    Ok(Some(status)) if status.success() => {
+                        // Keys with no target go to the app just opened, not to
+                        // whichever app happens to be in front.
+                        if let (OpenTarget::App(path), None) = (&found, target) {
+                            self.note_opened(path);
+                        }
+                        return Ok(kind);
+                    }
                     Ok(Some(_)) | Err(_) => return Err("open_failed".into()),
                     Ok(None) if Instant::now() >= deadline => {
                         let _ = child.kill();
@@ -320,6 +388,23 @@ mod tests {
     use super::*;
 
     const HOME: &str = "/home/tester";
+
+    #[test]
+    fn browsers_are_told_by_app_name() {
+        for p in
+            ["/Applications/Zen.app", "/Applications/Safari.app", "/Applications/Google Chrome.app", "/Applications/Firefox.app"]
+        {
+            assert!(is_browser_app(p), "{p}");
+        }
+        for p in [
+            "/Applications/Slack.app",
+            "/Applications/Notes.app",
+            "/Applications/Zenmap.app",
+            "/Applications/Archive Utility.app",
+        ] {
+            assert!(!is_browser_app(p), "{p}");
+        }
+    }
 
     fn fs(path: &str) -> bool {
         ["/home/tester", "/home/tester/Downloads", "/Applications", "/tmp/work"].contains(&path)
