@@ -241,7 +241,8 @@ impl OverlayView {
             super::dock::draw_launch(&l, b.time, |p| self.local(p), capsule);
         }
         if b.shown() {
-            let tip = self.local(b.tip);
+            let mut tip = self.local(b.tip);
+            tip.1 += b.tap(b.time);
             let still = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
             let docked = b.docked();
             let hop = b.hop.filter(|h| h.started(b.time));
@@ -450,21 +451,6 @@ pub struct Overlay {
 /// Height of the main screen: Cocoa (bottom-left) to Quartz (top-left).
 pub fn main_height(mtm: MainThreadMarker) -> f64 {
     NSScreen::screens(mtm).firstObject().map_or(0.0, |s| s.frame().size.height)
-}
-
-/// The middle of the screen under the pointer in Quartz global points
-/// (where an app that is opening shows up).
-pub fn screen_center(mtm: MainThreadMarker) -> (f64, f64) {
-    let p = NSEvent::mouseLocation();
-    let screens = NSScreen::screens(mtm);
-    let under = screens.iter().find(|s| {
-        let f = s.frame();
-        p.x >= f.origin.x && p.x < f.origin.x + f.size.width && p.y >= f.origin.y && p.y < f.origin.y + f.size.height
-    });
-    under.or_else(|| screens.firstObject()).map_or((0.0, 0.0), |s| {
-        let f = s.frame();
-        (f.origin.x + f.size.width / 2.0, main_height(mtm) - (f.origin.y + f.size.height / 2.0))
-    })
 }
 
 /// The pointer in Quartz global points.

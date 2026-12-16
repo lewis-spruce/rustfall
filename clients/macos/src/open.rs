@@ -235,27 +235,17 @@ mod mac {
             if !status.success() {
                 return Err("open_failed".into());
             }
-            let bundle = sys::running_apps().into_iter().find(|a| a.bundle_path.as_deref() == Some(path.as_str()));
             let deadline = Instant::now() + Duration::from_secs(4);
             loop {
-                let front = sys::front_window_pid();
-                if let (Some(pid), Some(app)) = (front, &bundle)
-                    && pid == app.pid
+                // Looked up each time: a browser that was not running has no entry at first.
+                let running = sys::running_apps().into_iter().find(|a| a.bundle_path.as_deref() == Some(path.as_str()));
+                if let Some(app) = running
+                    && sys::front_window_pid() == Some(app.pid)
                 {
-                    self.front.set(Some((pid, Instant::now())));
+                    self.front.set(Some((app.pid, Instant::now())));
                     // Let the window finish coming up before the first key.
                     std::thread::sleep(Duration::from_millis(250));
                     return Ok(OpenKind::App);
-                }
-                // A browser that was not running has no entry yet: look again.
-                if bundle.is_none() {
-                    if let Some(app) = sys::running_apps().into_iter().find(|a| a.bundle_path.as_deref() == Some(path.as_str()))
-                        && front == Some(app.pid)
-                    {
-                        self.front.set(Some((app.pid, Instant::now())));
-                        std::thread::sleep(Duration::from_millis(250));
-                        return Ok(OpenKind::App);
-                    }
                 }
                 if Instant::now() >= deadline {
                     return Err("open_timeout: the browser did not come to the front".into());

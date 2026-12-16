@@ -341,10 +341,16 @@ pub const SLOT_SCALE: f64 = 0.8;
 const BODY: (f64, f64) = (8.9, 12.0);
 /// Tip to tail height of the arrow in drawing units at full size.
 pub const ARROW_HEIGHT: f64 = 24.0;
-/// A task has ended or paused for this long with no action: the cursor
-/// flies back (shorter once the task is over).
-const IDLE_GAP: f64 = 2.6;
+/// A task is over and nothing is left to show: the cursor out on screen
+/// flies back to its slot after this long.
 const END_GAP: f64 = 0.9;
+/// While a task is still going (thinking about the next step, paused) the
+/// cursor waits where it last acted. Only a task that has gone quiet for
+/// this long without ending sends it home, so it is never stranded.
+const STRANDED_GAP: f64 = 90.0;
+/// A tap of the arrow while characters go in: how long, and how far down.
+const TAP_SECONDS: f64 = 0.14;
+const TAP_DEPTH: f64 = 2.5;
 
 /// The tip's spot for an arrow `scale` times full size resting with the
 /// middle of its body on `center`.
@@ -418,6 +424,7 @@ pub struct Buddy {
     pub mic_level: f64,
     pub time: f64,
     reset_at: Option<f64>,
+    typed_at: Option<f64>,
     hold_until: Option<f64>,
     out: Vec<Out>,
 }
@@ -601,6 +608,22 @@ impl Buddy {
         self.hold_until = None;
     }
 
+    /// Characters just went in: the arrow taps once, where it is.
+    pub fn typed(&mut self) {
+        self.touch();
+        self.typed_at = Some(self.time);
+    }
+
+    /// How far the arrow dips (in points, downwards) at time `t` for the tap.
+    pub fn tap(&self, t: f64) -> f64 {
+        match self.typed_at {
+            Some(at) if (0.0..TAP_SECONDS).contains(&(t - at)) => {
+                TAP_DEPTH * (std::f64::consts::PI * (t - at) / TAP_SECONDS).sin()
+            }
+            _ => 0.0,
+        }
+    }
+
     /// Something happened on screen now.
     pub fn touch(&mut self) {
         self.acting = true;
@@ -684,7 +707,7 @@ impl Buddy {
             && self.state != State::Waiting
             && self.hold_until.is_none_or(|h| t > h)
         {
-            let gap = if matches!(self.state, State::Working | State::Thinking | State::Paused) { IDLE_GAP } else { END_GAP };
+            let gap = if matches!(self.state, State::Working | State::Thinking | State::Paused) { STRANDED_GAP } else { END_GAP };
             if t - self.acted_at > gap {
                 self.go_home(home);
             }
@@ -924,11 +947,16 @@ mod tests {
         b.advance((0.0, 0.0), 2.6);
         assert_eq!((b.tip, b.hop), ((300.0, 400.0), None));
         assert!(b.ripple.is_some() && b.scale(2.6) == 1.0, "clicks at the target, full size");
-        // Working with no action for a while: still out until the idle gap passes.
+        // Thinking about the next step: it waits right where it last acted.
+        b.set(State::Thinking, None);
         b.advance((0.0, 0.0), 4.0);
-        assert_eq!(b.perch, Perch::Out);
-        b.advance((0.0, 0.0), 5.5);
-        assert_eq!(b.perch, Perch::Returning, "after a short gap with nothing to do");
+        b.advance((0.0, 0.0), 30.0);
+        assert_eq!((b.perch, b.tip), (Perch::Out, (300.0, 400.0)), "no trip home between steps");
+        b.set(State::Done, None);
+        b.advance((0.0, 0.0), 30.5);
+        assert_eq!(b.perch, Perch::Out, "a moment to see the result");
+        b.advance((0.0, 0.0), 31.6);
+        assert_eq!(b.perch, Perch::Returning, "home when the task is over");
         let back = b.hop.expect("the return flight");
         assert!(!back.opening && back.flight.end == tip_for(HOME.center, SLOT_SCALE));
         b.ripple = None;
@@ -938,6 +966,40 @@ mod tests {
         assert!(b.scale(end + 0.08) < SLOT_SCALE, "squashes as it lands");
         assert!((b.scale(end + 1.0) - SLOT_SCALE).abs() < 1e-9);
         assert!(!b.acting);
+    }
+
+    #[test]
+    fn no_point_no_pop_and_the_cursor_stays_put() {
+        // In the slot: a key or a type with nowhere to go (touch) never pops it out.
+        let mut b = docked(1.0);
+        b.set_label("Working", Some("Typing lichess.org"));
+        b.touch();
+        b.typed();
+        b.advance((0.0, 0.0), 2.0);
+        b.advance((0.0, 0.0), 6.0);
+        assert!(b.docked() && b.hop.is_none() && b.flight.is_none(), "still in the slot");
+        assert_eq!(b.tip, tip_for(HOME.center, SLOT_SCALE));
+        // Out on screen: it stays at the last action point, nowhere else.
+        let mut c = docked(1.0);
+        c.fly((300.0, 400.0));
+        c.advance((0.0, 0.0), 2.0);
+        c.set_label("Working", Some("Pressing Return"));
+        c.touch();
+        c.advance((0.0, 0.0), 3.0);
+        c.advance((0.0, 0.0), 8.0);
+        assert_eq!((c.perch, c.tip, c.flight), (Perch::Out, (300.0, 400.0), None));
+        // Never the middle of any screen: the buddy has no such target.
+        assert!(c.tip != (0.0, 0.0));
+    }
+
+    #[test]
+    fn typing_taps_the_arrow_down_and_back() {
+        let mut b = docked(1.0);
+        b.advance((0.0, 0.0), 2.0);
+        assert_eq!(b.tap(2.0), 0.0);
+        b.typed();
+        assert!(b.tap(2.0 + TAP_SECONDS / 2.0) > 2.0 && b.tap(2.0 + TAP_SECONDS / 2.0) <= TAP_DEPTH);
+        assert_eq!(b.tap(2.0 + TAP_SECONDS + 0.01), 0.0, "back up");
     }
 
     #[test]

@@ -23,6 +23,9 @@ pub struct Settings {
     /// Seconds a confirmation waits before it counts as no.
     pub countdown: u32,
     pub show_buddy: bool,
+    /// "Show its work": open a site the way a person would (a new tab, typed
+    /// in), not in one instant open. Background and Drive only.
+    pub show_work: bool,
     pub let_model_see_rustfall: bool,
     pub onboarded: bool,
     /// Companies accepted in the disclosure; None before the first acceptance.
@@ -48,6 +51,7 @@ impl Default for Settings {
             confirm_risky: true,
             countdown: 3,
             show_buddy: true,
+            show_work: true,
             let_model_see_rustfall: false,
             onboarded: false,
             accepted_recipients: None,

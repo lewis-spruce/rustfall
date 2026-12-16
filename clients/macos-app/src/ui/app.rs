@@ -553,6 +553,7 @@ impl App {
             speak_live: true,
             // With the cursor shown, act as a person would so it can be followed.
             pace: s.show_buddy.then_some(rustfall_client_core::Pace::HUMAN),
+            show_work: s.show_work,
             ..Default::default()
         };
         self.overlay.set_visible_to_capture(s.let_model_see_rustfall);
@@ -834,16 +835,19 @@ impl App {
                 self.started.insert(cmd_id, Instant::now());
                 // Every action shows: where it lands, what it does.
                 let doing = history::doing(&line);
-                let opens = line.trim_start().starts_with("open ");
                 let mut b = self.buddy.borrow_mut();
                 if let Some(text) = doing.filter(|_| b.confirm.is_none()) {
                     b.set(State::Working, Some(text));
-                    match at.or_else(|| opens.then(|| overlay::screen_center(self.mtm))) {
+                    // Only a real point on screen takes it out of its slot: a key
+                    // or typing goes to the focused field's middle when that is
+                    // known, and otherwise the cursor stays exactly where it is.
+                    match at {
                         Some(p) => b.fly(p),
                         None => b.touch(),
                     }
                 }
             }
+            SessionEvent::Show(UiEvent::Typing) => self.buddy.borrow_mut().typed(),
             SessionEvent::Show(UiEvent::Guide(m)) => {
                 let mut b = self.buddy.borrow_mut();
                 if m.kind == GuideKind::Clear {
@@ -1251,7 +1255,7 @@ impl App {
         self.save();
         match key {
             // A mode switch is a new session.
-            "mode" | "drive_consent" | "confirm_risky" | "pointer_tolerance" | "brain_url" => {
+            "mode" | "drive_consent" | "confirm_risky" | "pointer_tolerance" | "brain_url" | "show_work" => {
                 if self.session.is_some() {
                     self.close_session();
                 }
