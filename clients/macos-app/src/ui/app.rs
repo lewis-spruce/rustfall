@@ -148,6 +148,17 @@ define_class!(
             with(|a| a.launched(self));
         }
 
+        /// A click on the Dock icon: show the composer, like the menu-bar item.
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn should_reopen(&self, _app: &NSApplication, _visible: Bool) -> Bool {
+            with(|a| {
+                if !a.composer.as_ref().is_some_and(Composer::is_shown) {
+                    a.toggle_composer();
+                }
+            });
+            Bool::NO
+        }
+
         #[unsafe(method(applicationWillTerminate:))]
         fn will_terminate(&self, _n: &NSNotification) {
             with(|a| a.shutdown());
@@ -208,12 +219,12 @@ pub fn install(app: App) {
     APP.with(|a| *a.borrow_mut() = Some(app));
 }
 
-/// Start the menu-bar app and run until quit.
+/// Start the app (Dock icon and menu-bar item) and run until quit.
 pub fn run(launch: Launch) {
     let mtm = MainThreadMarker::new().expect("the app runs on the main thread");
     let _ = rustfall_macos::keyboard_layout::warm_up();
     let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
     install(App::new(mtm, launch));
     let delegate = Delegate::new(mtm);
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
