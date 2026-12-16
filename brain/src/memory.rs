@@ -253,7 +253,7 @@ pub fn sanitize(text: &str, max_chars: usize) -> String {
     let mut out = collapsed.as_str();
     // A leading `system:` style role label.
     loop {
-        let lower = out.to_lowercase();
+        let lower = out.to_ascii_lowercase();
         let hit = ROLES.iter().find(|r| lower.strip_prefix(*r).is_some_and(|rest| rest.trim_start().starts_with(':')));
         match hit {
             Some(r) => out = out[r.len()..].trim_start().trim_start_matches(':').trim_start(),
@@ -275,12 +275,9 @@ fn strip_tokens(s: &str) -> String {
     for t in TOKENS {
         // case-insensitive removal without changing other text
         loop {
-            let lower = out.to_lowercase();
-            if lower.len() != out.len() {
-                // case folding changed the byte length: fall back to exact removal
-                out = out.replace(t, " ");
-                break;
-            }
+            // ASCII folding keeps byte offsets identical (full Unicode
+            // lowercasing can change the length: U+212A, U+0130).
+            let lower = out.to_ascii_lowercase();
             match lower.find(t) {
                 Some(i) => out.replace_range(i..i + t.len(), " "),
                 None => break,
@@ -355,6 +352,16 @@ mod tests {
         assert_eq!(sanitize(&"x".repeat(500), 10).chars().count(), 10);
         // pieces that join into a marker once one is removed
         assert!(!sanitize("<<<<<<>>>>>>", 50).contains("<<<"));
+    }
+
+    #[test]
+    fn sanitise_never_panics_on_case_folding_that_changes_length() {
+        // U+212A KELVIN folds to 'k' (3 bytes -> 1); U+023A grows when lowered.
+        for s in ["\u{23a}\u{23a}<<<\u{212a}", "\u{212a}<<<K", "a\u{130}: x", "\u{130}ai: hi", "<\u{212a}>", "[\u{130}NST]"] {
+            let _ = sanitize(s, 50);
+        }
+        assert!(!sanitize("\u{23a}\u{23a}<<<K", 50).contains("<<<"));
+        assert!(!sanitize("[INST]\u{130} [inst]", 50).to_lowercase().contains("[inst]"));
     }
 
     #[test]

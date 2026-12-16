@@ -204,6 +204,10 @@ pub fn parse_table(data: &Value) -> Result<ElementTable> {
             || e.get("subrole").and_then(Value::as_str).is_some_and(|s| SECURE_ROLES.contains(&s));
         let mut el = Map::new();
         el.insert("role".into(), Value::String(role));
+        if secure && !SECURE_ROLES.contains(&el["role"].as_str().unwrap_or("")) {
+            // Keep the marker: the safety gate reads it to ask before typing.
+            el.insert("subrole".into(), Value::String("AXSecureTextField".into()));
+        }
         for (k, v) in [("x", x), ("y", y), ("w", ew), ("h", eh)] {
             el.insert(k.into(), Value::from(v));
         }

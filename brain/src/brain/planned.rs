@@ -41,10 +41,11 @@ fn names_risky(el: &Element) -> bool {
     names::element_names(el).iter().any(|n| names::risky(n))
 }
 
+/// A field a click puts the caret in. A secure (password) field counts: focus
+/// must land on it so the gate's sensitive-field rule sees what is typed next.
 fn is_text_field(el: &Element) -> bool {
-    let role = names::element_role_raw(el);
-    let secure = format!("{role} {}", el.get("subrole").and_then(|v| v.as_str()).unwrap_or("")).to_lowercase().contains("secure");
-    matches!(role.as_str(), "AXTextField" | "AXSearchField" | "AXTextArea" | "AXComboBox") && !secure
+    matches!(names::element_role_raw(el).as_str(), "AXTextField" | "AXSearchField" | "AXTextArea" | "AXComboBox")
+        || crate::safety::gate::is_secure(el)
 }
 
 fn center(el: &Element) -> (i64, i64) {
@@ -93,9 +94,8 @@ impl Planned {
         }
         self.focus = match cmd.verb.as_str() {
             "point" => None,
-            // A plain left click on a named text field puts focus in it. A
-            // field the click may not reach (secure, unnamed, a right click
-            // or a drag) leaves focus unknown, as in the gate.
+            // A plain left click on a text field (secure ones too) puts
+            // focus in it. A right click or a drag leaves focus unknown.
             "click" | "double" => match (&cmd.args, &hints.under) {
                 (Args::Click { button, .. }, Some(el)) if button == "left" && is_text_field(el) => Some(el.clone()),
                 (Args::Xy { .. }, Some(el)) if is_text_field(el) => Some(el.clone()),

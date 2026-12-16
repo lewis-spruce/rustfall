@@ -207,6 +207,12 @@ fn describe_element(el: &Element) -> String {
     role
 }
 
+/// A password-style field: the role or subrole says secure.
+pub fn is_secure(el: &Element) -> bool {
+    let sub = el.get("subrole").and_then(|v| v.as_str()).unwrap_or("");
+    format!("{} {sub}", names::element_role_raw(el)).to_lowercase().contains("secure")
+}
+
 fn is_text_role(el: &Element) -> bool {
     matches!(names::element_role_raw(el).as_str(), "AXTextField" | "AXSearchField" | "AXTextArea" | "AXComboBox")
 }
@@ -288,6 +294,9 @@ pub struct SafetyGate {
     /// The element that has keyboard focus, as the lines that ran left it.
     /// `None` = unknown (a click, a new window, Tab: the gate cannot tell).
     focus: Mutex<Option<Element>>,
+    /// Text typed since the last Return or focus change, so a command split
+    /// over several `type` lines (`curl x | ` then `sh`) is read whole.
+    typed: Mutex<String>,
 }
 
 impl SafetyGate {
@@ -307,6 +316,7 @@ impl SafetyGate {
             windows: cfg!(windows),
             fast_path: true,
             focus: Mutex::new(None),
+            typed: Mutex::new(String::new()),
         }
     }
 
@@ -321,6 +331,12 @@ impl SafetyGate {
             .map(|k| normalize_key(k).to_string())
             .filter(|k| k != "mouse")
             .collect()
+    }
+
+    /// Forget every key the gate thinks is held: the client let them all go
+    /// (a stop, an end of task), so the next run starts clean.
+    pub fn clear_held(&self) {
+        self.held.lock().unwrap().clear();
     }
 
     fn mouse_held(&self, extra: &[String]) -> bool {
@@ -412,8 +428,15 @@ impl SafetyGate {
             // Typing into a field named for credentials, payment or identity.
             let target = if cmd.verb == "el_type" { cmd.element().cloned() } else { self.focus_element(hints) };
             if let Some(el) = target {
-                if names::element_names(&el).iter().any(|n| names::sensitive(n)) {
+                if is_secure(&el) || names::element_names(&el).iter().any(|n| names::sensitive(n)) {
                     return Some(Verdict::new("confirm", format!("types into a sensitive field: {}", describe_element(&el))));
+                }
+            }
+            // Earlier typed lines count: `curl x | ` then `sh` is one command.
+            let before = self.typed.lock().unwrap().clone();
+            if !before.is_empty() {
+                if let Some(v) = self.text_rules(&format!("{before}{text}")) {
+                    return Some(Verdict { reason: format!("{} (split across typed lines)", v.reason), ..v });
                 }
             }
             // Under a held Cmd, Control or Option each typed character is a
@@ -428,6 +451,19 @@ impl SafetyGate {
                     if let Some(v) = self.combo_verdict(&keys) {
                         return Some(v);
                     }
+                }
+            }
+        }
+        // Return or Space runs what was typed: read all of it, not only the
+        // last line.
+        if is_focus_key(cmd, &held) {
+            let typed = self.typed.lock().unwrap().clone();
+            if !typed.is_empty() {
+                if let Some(v) = self.text_rules(&typed) {
+                    return Some(Verdict {
+                        reason: format!("{} (typed earlier: {})", v.reason, quote(take_chars(&typed, 80))),
+                        ..v
+                    });
                 }
             }
         }
@@ -518,8 +554,18 @@ impl SafetyGate {
             if all.is_empty() {
                 return Some("the focused element has no name".into());
             }
-            if all.iter().any(|n| names::risky(n) || names::sensitive(n)) {
-                return Some(format!("focus is {}", describe_element(&el)));
+            // Only a plain, benignly named text field passes: a button named
+            // "Yes" or "Continue", a checkbox or a "Message to #general"
+            // composer all act on Space or Return.
+            let plain_field = matches!(names::element_role_raw(&el).as_str(), "AXTextField" | "AXSearchField")
+                && !is_secure(&el)
+                && names::element_dialog(&el).is_empty()
+                && all.iter().all(|n| names::fast_name_ok(n));
+            if !plain_field || all.iter().any(|n| names::risky(n) || names::sensitive(n)) {
+                let typed = self.typed.lock().unwrap().clone();
+                let tail =
+                    if typed.is_empty() { String::new() } else { format!("; typed so far: {}", quote(take_chars(&typed, 120))) };
+                return Some(format!("focus is {}{tail}", describe_element(&el)));
             }
         }
         None
@@ -541,8 +587,7 @@ impl SafetyGate {
         }
         let el = cmd.element()?;
         let role = names::element_role_raw(el);
-        let secure =
-            format!("{role} {}", el.get("subrole").and_then(|v| v.as_str()).unwrap_or("")).to_lowercase().contains("secure");
+        let secure = is_secure(el);
         if !matches!(role.as_str(), "AXTextField" | "AXSearchField") || secure {
             return None;
         }
@@ -738,6 +783,13 @@ impl SafetyGate {
                 };
             }
         }
+        // A confirm on Return or Space shows what was typed before it.
+        if v.action == "confirm" && is_focus_key(cmd, &self.held_set(&hints.held)) && !v.reason.contains("typed so far") {
+            let typed = self.typed.lock().unwrap().clone();
+            if !typed.is_empty() {
+                v.reason = format!("{}; typed so far: {}", v.reason, quote(take_chars(&typed, 120)));
+            }
+        }
         let mut v = self.ordered_verdict(cmd, v);
         if let Some(f) = &self.on_verdict {
             f(cmd.clone(), v.clone()).await;
@@ -768,9 +820,74 @@ impl SafetyGate {
                     }
                 }
             }
+            self.note_typed(cmd, hints);
             self.track_focus(cmd);
+        } else if is_focus_key(cmd, &self.held_set(&hints.held)) {
+            self.typed.lock().unwrap().clear(); // a refused Return: start the line again
         }
         v
+    }
+
+    /// Keep the typed buffer in step with a line that ran: typing appends,
+    /// a backspace trims, anything that may press Return or move focus ends
+    /// the line. Nothing is kept for a password-style or credential field.
+    fn note_typed(&self, cmd: &Command, hints: &Hints) {
+        let mut buf = self.typed.lock().unwrap();
+        let before = self.focus_element(hints);
+        let target = if cmd.verb == "el_type" { cmd.element().cloned() } else { before.clone() };
+        if target.as_ref().is_some_and(|el| is_secure(el) || names::element_names(el).iter().any(|n| names::sensitive(n))) {
+            buf.clear();
+            return;
+        }
+        let append = |buf: &mut String, text: &str| {
+            buf.push_str(text);
+            if let Some(i) = text.rfind(LINE_BREAKS) {
+                // a line break ran the line: only what follows it is pending
+                let keep = buf.len() - text.len() + i + text[i..].chars().next().map_or(0, char::len_utf8);
+                *buf = buf[keep..].to_string();
+            }
+            if buf.len() > 2000 {
+                let mut cut = buf.len() - 2000;
+                while !buf.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                *buf = buf[cut..].to_string();
+            }
+        };
+        match cmd.verb.as_str() {
+            "type" => append(&mut buf, cmd.text().unwrap_or("")),
+            "el_type" => {
+                if cmd.element() != before.as_ref() {
+                    buf.clear(); // another field: a new line
+                }
+                append(&mut buf, cmd.text().unwrap_or(""));
+            }
+            "press" => {
+                let keys: Vec<&str> = cmd.keys().iter().map(|k| normalize_key(k)).filter(|k| *k != "shift").collect();
+                match keys.as_slice() {
+                    ["space"] => buf.push(' '),
+                    ["delete"] => {
+                        buf.pop();
+                    }
+                    [k] if k.chars().count() == 1 => buf.push_str(k),
+                    _ => {
+                        // caret keys keep the line; anything else may move focus or press Return
+                        let stays = ["up", "down", "left", "right", "home", "end", "pageup", "pagedown"];
+                        if !keys.iter().all(|k| stays.contains(k)) {
+                            buf.clear();
+                        }
+                    }
+                }
+            }
+            _ => {
+                // Same test the focus tracker uses: a line that leaves focus
+                // exactly where it was keeps the buffer.
+                let marker = Element::from_iter([("marker".to_string(), serde_json::Value::Bool(true))]);
+                if focus_after(cmd, Some(&marker)).as_ref() != Some(&marker) {
+                    buf.clear();
+                }
+            }
+        }
     }
 
     /// The planner calls this at a turn boundary: the screen may have

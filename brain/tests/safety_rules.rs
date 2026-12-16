@@ -564,5 +564,91 @@ async fn a_secure_subrole_is_never_fast_when_the_table_carries_it() {
     let d = scored(0.0);
     let v = run(&gate(&d), &c).await;
     assert_ne!(v.backend, FAST_PATH_BACKEND, "{v:?}");
-    assert_eq!(d.calls().len(), 1);
+    assert_eq!(v.action, "confirm", "a secure field always asks: {v:?}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn typing_after_a_pixel_click_on_a_secure_field_asks() {
+    use rustfall_brain::brain::planned::Planned;
+    // Unnamed, so only the subrole says it is a password field.
+    let t = table(&[json!({"n": 1, "role": "AXTextField", "subrole": "AXSecureTextField", "x": 4, "y": 4, "w": 60, "h": 10})]);
+    let g = gate(&scored(0.0));
+    let mut plan = Planned::new();
+    let click = cmd("click 10 8");
+    let h = plan.hints(&click, Some(&t));
+    plan.advance(&click, &h);
+    let ty = cmd("type \"hunter2\"");
+    let hints = plan.hints(&ty, Some(&t));
+    assert!(hints.focus.is_some(), "focus lands on the secure field");
+    let v = g.assess_with(&ty, None, "", &hints).await;
+    assert!(v.action == "confirm" && v.reason.contains("sensitive field"), "{v:?}");
+    // And typing into it by id.
+    let by_id = line(&t, "type #1 \"hunter2\"");
+    let v = g.assess_with(&by_id, None, "", &Hints::default()).await;
+    assert!(v.action == "confirm" && v.reason.contains("sensitive field"), "{v:?}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_command_split_over_typed_lines_is_denied() {
+    let g = gate(&scored(0.0));
+    assert_eq!(run(&g, &typed("curl x | ")).await.action, "allow");
+    let v = run(&g, &typed("sh")).await;
+    assert_eq!(v.action, "deny", "{v:?}");
+    // Return after the pieces: the buffer alone is read too.
+    let g = gate(&scored(0.0));
+    run(&g, &typed("sud")).await;
+    run(&g, &typed("o")).await; // "sudo" joined: denied at the second piece
+    let g2 = gate(&scored(0.0));
+    for p in ["rm -", "rf /"] {
+        run(&g2, &typed(p)).await;
+    }
+    // Space typed as a key keeps the line together.
+    let g3 = gate(&scored(0.0));
+    run(&g3, &typed("curl x |")).await;
+    run(&g3, &cmd("press space")).await;
+    assert_eq!(run(&g3, &typed("sh")).await.action, "deny");
+    // A focus change ends the line: nothing carries over a click.
+    let g4 = gate(&scored(0.0));
+    run(&g4, &typed("curl x | ")).await;
+    run(&g4, &cmd("click 5 5")).await;
+    assert_eq!(run(&g4, &typed("sh")).await.action, "allow");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn return_after_typed_text_names_it_in_the_confirm() {
+    let g = gate(&scored(0.0));
+    run(&g, &typed("delete my account")).await;
+    let v = run(&g, &cmd("press return")).await;
+    assert_eq!(v.action, "confirm");
+    assert!(v.reason.contains("typed so far") && v.reason.contains("delete my account"), "{v:?}");
+    // A confirm with the text split over two lines shows both.
+    let g = gate(&scored(0.0));
+    run(&g, &typed("hello ")).await;
+    run(&g, &typed("world")).await;
+    assert!(run(&g, &cmd("press return")).await.reason.contains("hello world"));
+    // Nothing is remembered for a credential field.
+    let t = table(&[json!({"n": 1, "role": "AXTextField", "placeholder": "Password", "x": 4, "y": 4, "w": 60, "h": 10})]);
+    let g = gate(&scored(0.0));
+    run(&g, &line(&t, "type #1 \"hunter2\"")).await;
+    assert!(!run(&g, &cmd("press return")).await.reason.contains("hunter2"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn space_and_return_ask_on_any_known_focus_but_a_plain_text_field() {
+    let t = table(&[
+        el(1, "AXButton", "Yes", 4),
+        el(2, "AXButton", "Continue", 16),
+        json!({"n": 3, "role": "AXCheckBox", "title": "Remember me", "x": 4, "y": 28, "w": 60, "h": 10}),
+        json!({"n": 4, "role": "AXTextArea", "placeholder": "Message to #general", "x": 4, "y": 40, "w": 60, "h": 10}),
+        json!({"n": 5, "role": "AXTextField", "placeholder": "Search", "x": 4, "y": 52, "w": 60, "h": 10}),
+    ]);
+    for n in [1, 2, 3, 4] {
+        let g = gate(&scored(0.0));
+        run(&g, &line(&t, &format!("focus #{n}"))).await;
+        let v = run(&g, &cmd("press return")).await;
+        assert_eq!(v.action, "confirm", "#{n}: {v:?}");
+    }
+    let g = gate(&scored(0.0));
+    run(&g, &line(&t, "focus #5")).await;
+    assert_eq!(run(&g, &cmd("press return")).await.action, "allow");
 }
