@@ -1425,8 +1425,11 @@ impl Brain {
         let line = format!("say {}", quote(&text));
         let (w, h) = frame.as_ref().map(|f| (f.width as i64, f.height as i64)).unwrap_or((1, 1));
         if let Some(Parsed::Command(cmd)) = parse_line(&line, LineOpts::size(w, h)) {
-            if let Err(e) = self.executor.execute(&cmd, frame.as_ref()).await {
-                self.say(&format!("could not deliver the stuck message: {}", e.message));
+            // Bounded: the run is over, so a client that never acks must not hold it open.
+            match tokio::time::timeout(Duration::from_secs(3), self.executor.execute(&cmd, frame.as_ref())).await {
+                Ok(Err(e)) => self.say(&format!("could not deliver the stuck message: {}", e.message)),
+                Err(_) => self.say("could not deliver the stuck message: no acknowledgement"),
+                Ok(Ok(_)) => {}
             }
         }
         self.log("stuck", J::obj().with("why", why));
