@@ -206,10 +206,15 @@ pub struct Launch {
     pub opening: bool,
 }
 
+/// The composer's fold into its capsule (ui/composer.rs ANIM_SECONDS).
+pub const FOLD_SECONDS: f64 = 0.3;
+
 impl Launch {
-    pub const SECONDS: f64 = 0.62;
+    pub const SECONDS: f64 = 0.68;
 
     pub fn new(from: (f64, f64), to: (f64, f64), sizes: (f64, f64), opening: bool, at: f64) -> Launch {
+        // Closing waits for the composer to fold into its capsule first.
+        let at = if opening { at } else { at + FOLD_SECONDS };
         let mut flight = Flight::plan(from, to, at);
         flight.duration = Self::SECONDS;
         Launch { flight, sizes, opening }
@@ -232,6 +237,50 @@ impl Launch {
         let k = self.progress(t);
         let lean = if self.opening { -24.0 } else { 18.0 };
         lean * (std::f64::consts::PI * k).sin()
+    }
+
+    /// Raw time progress 0..1 (before easing).
+    fn raw(&self, t: f64) -> f64 {
+        ((t - self.flight.start_time) / self.flight.duration).clamp(0.0, 1.0)
+    }
+
+    /// Whether anything is drawn yet (a closing launch waits for the fold).
+    pub fn started(&self, t: f64) -> bool {
+        t >= self.flight.start_time
+    }
+
+    /// How far the arrow has become the composer's capsule, 0..1: at the end
+    /// of an opening, at the start of a closing.
+    pub fn morph(&self, t: f64) -> f64 {
+        let smooth = |a: f64, b: f64, x: f64| {
+            let u = ((x - a) / (b - a)).clamp(0.0, 1.0);
+            u * u * (3.0 - 2.0 * u)
+        };
+        let u = self.raw(t);
+        if self.opening { smooth(0.7, 1.0, u) } else { 1.0 - smooth(0.0, 0.3, u) }
+    }
+
+    /// Squash and stretch along the motion: (stretch factor >= 1, heading
+    /// in degrees). Fast in mid-flight, round at rest.
+    pub fn stretch(&self, t: f64) -> (f64, f64) {
+        let dt = 0.008;
+        let (a, b) = (self.flight.point(t - dt), self.flight.point(t + dt));
+        let (vx, vy) = ((b.0 - a.0) / (2.0 * dt), (b.1 - a.1) / (2.0 * dt));
+        let (dx, dy) = (self.flight.end.0 - self.flight.start.0, self.flight.end.1 - self.flight.start.1);
+        let peak = 1.9 * dx.hypot(dy) / self.flight.duration;
+        let speed = if peak > 0.0 { (vx.hypot(vy) / peak).clamp(0.0, 1.0) } else { 0.0 };
+        (1.0 + 0.28 * speed, vy.atan2(vx).to_degrees())
+    }
+
+    /// Fading copies behind the arrow (motion blur): (tip, size, strength),
+    /// newest first.
+    pub fn ghosts(&self, t: f64) -> Vec<((f64, f64), f64, f64)> {
+        const N: usize = 28;
+        (1..=N)
+            .map(|i| (t - i as f64 * 0.0045, 1.0 - i as f64 / (N + 1) as f64))
+            .filter(|(at, _)| *at > self.flight.start_time && *at < self.flight.start_time + self.flight.duration)
+            .map(|(at, k)| (self.flight.point(at), self.size(at), k))
+            .collect()
     }
 }
 
@@ -496,9 +545,18 @@ mod tests {
         assert!((l.size(Launch::SECONDS) - 26.0).abs() < 1e-9);
         assert!(l.tilt(Launch::SECONDS / 2.0) < -20.0, "leans into the climb");
         assert!(l.tilt(Launch::SECONDS).abs() < 1e-6, "level on landing");
+        assert_eq!(l.morph(0.1), 0.0, "an arrow on the way");
+        assert_eq!(l.morph(Launch::SECONDS), 1.0, "the composer's capsule on landing");
+        assert!(l.stretch(Launch::SECONDS / 2.0).0 > 1.15, "stretched mid-flight");
+        assert!(l.stretch(0.0).0 < 1.05, "round at rest");
+        assert!(!l.ghosts(Launch::SECONDS / 2.0).is_empty() && l.ghosts(0.0).is_empty());
         assert!(b.advance((0.0, 0.0), 0.3).is_empty());
         assert_eq!(b.advance((0.0, 0.0), 0.7), [Out::Landed { opening: true }]);
         assert!(b.advance((0.0, 0.0), 0.8).is_empty() && b.launch.is_none());
+        b.launch((900.0, 40.0), (500.0, 1400.0), (26.0, 64.0), false);
+        let l = b.launch.unwrap();
+        assert!(!l.started(0.8 + FOLD_SECONDS / 2.0), "waits for the fold");
+        assert_eq!(l.morph(l.flight.start_time), 1.0, "leaves as the capsule");
     }
 
     #[test]

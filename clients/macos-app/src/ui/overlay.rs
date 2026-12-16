@@ -237,8 +237,8 @@ impl OverlayView {
         }
         // The big arrow between the Dock and the composer.
         if let Some(l) = b.launch {
-            let p = self.local(l.flight.point(b.time));
-            super::dock::draw_arrow(p, l.size(b.time), l.tilt(b.time), 1.0);
+            let capsule = (crate::model::composer::START_WIDTH, crate::model::composer::HEIGHT);
+            super::dock::draw_launch(&l, b.time, |p| self.local(p), capsule);
         }
         if b.shown() {
             let tip = self.local(b.tip);

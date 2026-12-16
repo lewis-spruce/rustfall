@@ -153,15 +153,15 @@ impl Composer {
         self.panel.frame()
     }
 
-    /// Where the arrow lands to open the composer: its left end, where the
-    /// text starts (Quartz global points, y down).
+    /// Where the arrow lands to open the composer: its middle, where it
+    /// opens out from (Quartz global points, y down).
     pub fn landing(&self, mtm: MainThreadMarker) -> (f64, f64) {
         let Some(screen) = pointer_screen(mtm) else { return (0.0, 0.0) };
         let v = screen.visibleFrame();
         let h = composer::height(self.pill);
-        let [x, y, _, _] = composer::place([v.origin.x, v.origin.y, v.size.width, v.size.height], h);
+        let [x, y, w, _] = composer::place([v.origin.x, v.origin.y, v.size.width, v.size.height], h);
         let top = super::overlay::main_height(mtm) - (y + h);
-        (x + 22.0, top + composer::HEIGHT / 2.0 - 8.0)
+        (x + w / 2.0, top + composer::HEIGHT / 2.0)
     }
 
     /// Show by opening out from the middle, as the arrow lands.
@@ -188,9 +188,9 @@ impl Composer {
         let full = self.panel.frame();
         let target_w = composer::WIDTH.min(full.size.width.max(composer::WIDTH));
         let cx = full.origin.x + full.size.width / 2.0;
-        let w = (36.0 + (target_w - 36.0) * k).round();
+        let w = (composer::START_WIDTH + (target_w - composer::START_WIDTH) * k).round();
         self.panel.setFrame_display(rect([cx - w / 2.0, full.origin.y, w, full.size.height]), true);
-        self.panel.setAlphaValue(0.25 + 0.75 * k);
+        self.panel.setAlphaValue(0.7 + 0.3 * k);
         // The page keeps its full width, centred: the shell reveals it.
         self.web.setAutoresizingMask(NSAutoresizingMaskOptions::empty());
         self.web.setFrame(rect([(w - target_w) / 2.0, 0.0, target_w, full.size.height]));

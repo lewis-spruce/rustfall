@@ -4,7 +4,7 @@
 //! Names: composer, composer-draft, composer-working, composer-listening,
 //! onboarding, onboarding-model, onboarding-share, onboarding-try,
 //! onboarding-sayhi, disclosure, settings, settings-models, history, overlay,
-//! overlay-thinking.
+//! overlay-thinking, overlay-launch-NN (NN percent through a Dock launch).
 
 use std::ptr::NonNull;
 
@@ -34,9 +34,14 @@ pub fn run(name: &str, theme: Option<&str>, frame_file: Option<String>) {
     let mut a = App::new(mtm, Launch { demo: true });
     a.sample();
     app::install(a);
-    let number =
-        app::with(|a| if name.starts_with("overlay") { a.shot_overlay(name == "overlay-thinking") } else { a.shot_window(name) })
-            .unwrap_or(0);
+    let number = app::with(|a| {
+        if name.starts_with("overlay") {
+            a.shot_overlay(name == "overlay-thinking", name.strip_prefix("overlay-launch-").and_then(|p| p.parse().ok()))
+        } else {
+            a.shot_window(name)
+        }
+    })
+    .unwrap_or(0);
     // The overlay and the composer's glass show what is behind them:
     // capture the stage's rect (`-R`) instead of one window.
     let staged = name.starts_with("overlay") || name.starts_with("composer");

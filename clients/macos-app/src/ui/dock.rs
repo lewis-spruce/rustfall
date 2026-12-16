@@ -3,13 +3,15 @@
 //! icon without its arrow while the arrow is out at the composer.
 
 use block2::RcBlock;
+use objc2::AllocAnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::Bool;
-use objc2_app_kit::{NSApplication, NSBezierPath, NSColor, NSImage, NSRunningApplication};
+use objc2_app_kit::{NSApplication, NSBezierPath, NSColor, NSGradient, NSGradientDrawingOptions, NSImage, NSRunningApplication};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 use rustfall_macos::ax::AxNode;
 
 use super::overlay;
+use crate::model::buddy::Launch;
 
 /// The Ember arrow in its 32-unit drawing (assets/cursors/ember.svg).
 const ARROW: [(f64, f64); 7] = [(3.0, 3.0), (20.8, 15.9), (14.0, 16.6), (18.5, 25.1), (14.6, 27.0), (10.1, 18.4), (5.0, 23.4)];
@@ -23,15 +25,21 @@ pub const ICON_TIP: (f64, f64) = (0.305, 0.242);
 pub const ICON_HEIGHT: f64 = 0.54;
 
 /// Points of `shape` for an arrow whose tip is at `tip`, `height` points
-/// tall, turned `tilt` degrees about the tip (y down).
-fn place(shape: &[(f64, f64)], tip: (f64, f64), height: f64, tilt: f64) -> Vec<NSPoint> {
+/// tall, turned `tilt` degrees about the tip (y down), then stretched by
+/// `stretch.0` along the heading `stretch.1` (degrees) and thinned across it.
+fn place(shape: &[(f64, f64)], tip: (f64, f64), height: f64, tilt: f64, stretch: (f64, f64)) -> Vec<NSPoint> {
     let k = height / HEIGHT;
     let (sin, cos) = tilt.to_radians().sin_cos();
+    let (f, (uy, ux)) = (stretch.0, stretch.1.to_radians().sin_cos());
     shape
         .iter()
         .map(|&(x, y)| {
             let (dx, dy) = ((x - 3.0) * k, (y - 3.0) * k);
-            NSPoint::new(tip.0 + dx * cos - dy * sin, tip.1 + dx * sin + dy * cos)
+            let (rx, ry) = (dx * cos - dy * sin, dx * sin + dy * cos);
+            let along = rx * ux + ry * uy;
+            let (px, py) = (rx - along * ux, ry - along * uy);
+            let thin = 1.0 / f.sqrt();
+            NSPoint::new(tip.0 + along * f * ux + px * thin, tip.1 + along * f * uy + py * thin)
         })
         .collect()
 }
@@ -48,7 +56,8 @@ fn path(points: &[NSPoint]) -> Retained<NSBezierPath> {
 
 /// Draw the arrow in a flipped (y down) view: a soft shadow, an extruded
 /// darker side for depth, the face, the outline and the shine.
-pub fn draw_arrow(tip: (f64, f64), height: f64, tilt: f64, alpha: f64) {
+pub fn draw_arrow(tip: (f64, f64), height: f64, tilt: f64, alpha: f64, stretch: (f64, f64)) {
+    let place = |shape: &[(f64, f64)], tip, height, tilt| place(shape, tip, height, tilt, stretch);
     let k = height / HEIGHT;
     let depth = (height * 0.07).clamp(1.0, 6.0);
     let shadow = path(&place(&ARROW, (tip.0 + depth * 1.6, tip.1 + depth * 2.4), height, tilt));
@@ -69,6 +78,62 @@ pub fn draw_arrow(tip: (f64, f64), height: f64, tilt: f64, alpha: f64) {
     face.stroke();
     overlay::hex(0xFFB875, alpha).setFill();
     path(&place(&SHINE, tip, height, tilt)).fill();
+}
+
+/// The launch at `t` in view points (`local` maps from global): a warm
+/// glow, a motion-blur smear of fading copies, the arrow squashed and
+/// stretched along its path, and at the composer end the arrow melting into
+/// the composer's capsule (`capsule` is its width and height).
+pub fn draw_launch(l: &Launch, t: f64, local: impl Fn((f64, f64)) -> (f64, f64), capsule: (f64, f64)) {
+    if !l.started(t) {
+        return;
+    }
+    let m = l.morph(t);
+    let tip = local(l.flight.point(t));
+    let size = l.size(t);
+    let (tilt, stretch) = (l.tilt(t), l.stretch(t));
+    let body = (tip.0 + size * 0.32, tip.1 + size * 0.45);
+    // A soft warm glow, strongest mid-flight.
+    let glow = ((1.0 - m) * (0.35 + (stretch.0 - 1.0) / 0.28 * 0.65)).clamp(0.0, 1.0);
+    if glow > 0.01 {
+        let g = NSGradient::initWithStartingColor_endingColor(
+            NSGradient::alloc(),
+            &overlay::hex(0xFF7A45, 0.32 * glow),
+            &overlay::hex(0xFF7A45, 0.0),
+        );
+        if let Some(g) = g {
+            let c = NSPoint::new(body.0, body.1);
+            g.drawFromCenter_radius_toCenter_radius_options(c, 0.0, c, size * 1.5, NSGradientDrawingOptions::empty());
+        }
+    }
+    // Motion blur: a smear of faint, tapering copies along the path.
+    for (q, sz, a) in l.ghosts(t) {
+        let q = local(q);
+        overlay::hex(0xFF662E, 0.075 * a * a * (1.0 - m)).setFill();
+        path(&place(&ARROW, q, sz * (0.82 + 0.18 * a), tilt, stretch)).fill();
+    }
+    if m < 1.0 {
+        // Shrinks into the capsule's middle as it melts.
+        let s = size * (1.0 - 0.45 * m);
+        let tip = (tip.0 - s * 0.2 * m, tip.1 - s * 0.35 * m);
+        draw_arrow(tip, s, tilt * (1.0 - m), 1.0 - m, (1.0 + (stretch.0 - 1.0) * (1.0 - m), stretch.1));
+    }
+    if m > 0.0 {
+        // The capsule swells out of the arrow: round, then the composer's shape.
+        let w = size * 0.8 + (capsule.0 - size * 0.8) * m;
+        let h = size * 0.8 + (capsule.1 - size * 0.8) * m;
+        let r = rect_around(tip, w / 2.0, h / 2.0);
+        let c = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(r, h / 2.0, h / 2.0);
+        NSColor::controlBackgroundColor().colorWithAlphaComponent(0.94 * m).setFill();
+        c.fill();
+        overlay::hex(0xFF662E, 0.6 * (m * (1.0 - m) * 4.0).powi(2)).setStroke();
+        c.setLineWidth(2.0);
+        c.stroke();
+    }
+}
+
+fn rect_around(c: (f64, f64), rx: f64, ry: f64) -> NSRect {
+    NSRect::new(NSPoint::new(c.0 - rx, c.1 - ry), NSSize::new(2.0 * rx, 2.0 * ry))
 }
 
 /// The Dock icon's frame in Quartz global points (y down), read through
@@ -111,7 +176,7 @@ fn empty_icon() -> Retained<NSImage> {
         r.setLineWidth(3.0);
         NSColor::colorWithWhite_alpha(1.0, 0.10).setStroke();
         r.stroke();
-        let ghost = path(&place(&ARROW, (s * ICON_TIP.0, s * ICON_TIP.1), s * ICON_HEIGHT, 0.0));
+        let ghost = path(&place(&ARROW, (s * ICON_TIP.0, s * ICON_TIP.1), s * ICON_HEIGHT, 0.0, (1.0, 0.0)));
         ghost.setLineWidth(5.0);
         ghost.setLineJoinStyle(objc2_app_kit::NSLineJoinStyle::Round);
         let dash = [14.0, 12.0];

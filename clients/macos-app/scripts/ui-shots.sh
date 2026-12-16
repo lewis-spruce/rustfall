@@ -18,7 +18,7 @@ shot() {  # name theme
   sleep 3
   if [ "$1" = overlay ]; then
     screencapture -x -R "$(cat "$FRAME")" "$OUT/overlay-waiting-$2.png"
-  elif [ "$1" = overlay-thinking ]; then
+  elif [ "${1#overlay-}" != "$1" ]; then
     screencapture -x -R "$(cat "$FRAME")" "$OUT/$1-$2.png"
   elif [ "${1#composer}" != "$1" ]; then
     screencapture -x -R "$(cat "$FRAME")" "$OUT/$1-$2.png"

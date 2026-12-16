@@ -1475,7 +1475,8 @@ Quarterly review<br>Revenue up 12% on last year<br><b style="color:#ff9f1c">Acti
 impl App {
     /// The overlay over a plain backdrop, in the Waiting state with a
     /// confirmation (the Ember cursor, its badge and the confirm pill).
-    pub fn shot_overlay(&mut self, thinking: bool) -> isize {
+    /// `launch`: percent through a Dock launch to draw instead (0-100).
+    pub fn shot_overlay(&mut self, thinking: bool, launch: Option<f64>) -> isize {
         let mtm = self.mtm;
         let w = make_window(mtm, (600.0, 360.0), "Overlay");
         w.setStyleMask(NSWindowStyleMask::Borderless);
@@ -1490,7 +1491,11 @@ impl App {
         {
             let mut b = self.buddy.borrow_mut();
             b.tip = target;
-            if thinking {
+            if let Some(pc) = launch {
+                b.visible = false; // only the launch
+                b.launch((f.origin.x + 60.0, top + 330.0), (f.origin.x + 470.0, top + 60.0), (96.0, 22.0), true);
+                b.time = crate::model::buddy::Launch::SECONDS * pc / 100.0;
+            } else if thinking {
                 b.time = 0.3; // part way round the spinner
                 b.set(State::Thinking, None);
                 b.touch(); // stay on the stage, not by the real pointer

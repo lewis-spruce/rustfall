@@ -9,6 +9,9 @@ use serde_json::Value;
 /// it keeps on a narrow screen.
 pub const WIDTH: f64 = 400.0;
 pub const HEIGHT: f64 = 58.0;
+/// The composer's width as it starts to open (and ends folding): the
+/// capsule the launch arrow melts into.
+pub const START_WIDTH: f64 = 58.0;
 pub const TOP: f64 = 12.0;
 pub const SIDES: f64 = 24.0;
 /// The pill row below the editor: its gap and height.
