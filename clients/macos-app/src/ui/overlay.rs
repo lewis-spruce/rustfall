@@ -12,8 +12,8 @@ use objc2::runtime::AnyObject;
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSBackingStoreType, NSBezierPath, NSColor, NSEvent, NSFont, NSFontAttributeName, NSFontWeightMedium, NSFontWeightSemibold,
-    NSForegroundColorAttributeName, NSImage, NSPanel, NSScreen, NSScreenSaverWindowLevel, NSStringDrawing, NSView,
-    NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask, NSWorkspace,
+    NSForegroundColorAttributeName, NSImage, NSLineCapStyle, NSPanel, NSScreen, NSScreenSaverWindowLevel, NSStringDrawing,
+    NSView, NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{MainThreadMarker, NSData, NSDictionary, NSPoint, NSRect, NSSize, NSString};
 
@@ -247,6 +247,31 @@ impl OverlayView {
                     c.stroke();
                 }
             }
+            // Waiting on the model: a turning arc round the cursor.
+            if b.thinking() {
+                let ring_at = (tip.0 + 9.0, tip.1 + 11.0); // round the arrow's body
+                let spin = if NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() {
+                    0.0
+                } else {
+                    (b.time * 400.0) % 360.0
+                };
+                let track = circle(ring_at, 18.0);
+                track.setLineWidth(2.0);
+                hex(CANOPY, 0.18).setStroke();
+                track.stroke();
+                let arc = NSBezierPath::bezierPath();
+                arc.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise(
+                    NSPoint::new(ring_at.0, ring_at.1),
+                    18.0,
+                    -spin,
+                    -spin + 100.0,
+                    false,
+                );
+                arc.setLineWidth(2.0);
+                arc.setLineCapStyle(NSLineCapStyle::Round);
+                hex(CANOPY, 0.95).setStroke();
+                arc.stroke();
+            }
             // A subtle particle trail while it flies (skipped with Reduce Motion).
             if let Some(f) = b.flight.filter(|_| !NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()) {
                 for (p, k) in f.trail(b.time) {
@@ -397,6 +422,15 @@ pub struct Overlay {
 /// Height of the main screen: Cocoa (bottom-left) to Quartz (top-left).
 pub fn main_height(mtm: MainThreadMarker) -> f64 {
     NSScreen::screens(mtm).firstObject().map_or(0.0, |s| s.frame().size.height)
+}
+
+/// The middle of the main screen in Quartz global points (where an app
+/// that is opening shows up).
+pub fn screen_center(mtm: MainThreadMarker) -> (f64, f64) {
+    NSScreen::screens(mtm).firstObject().map_or((0.0, 0.0), |s| {
+        let f = s.frame();
+        (f.origin.x + f.size.width / 2.0, f.size.height / 2.0)
+    })
 }
 
 /// The pointer in Quartz global points.

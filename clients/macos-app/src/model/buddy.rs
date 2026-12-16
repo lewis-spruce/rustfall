@@ -306,7 +306,7 @@ impl Buddy {
     }
 
     /// Something happened on screen now.
-    fn touch(&mut self) {
+    pub fn touch(&mut self) {
         self.acting = true;
         self.acted_at = self.time;
     }
@@ -317,9 +317,14 @@ impl Buddy {
         if matches!(self.state, State::Working | State::Thinking | State::Paused) { 20.0 } else { 4.0 }
     }
 
-    /// Drawn only while acting on screen: never at rest, never trailing.
+    /// Drawn while a task is under way (thinking or acting), never at rest.
     pub fn shown(&self) -> bool {
-        self.visible && (self.acting || self.flight.is_some() || !self.marks.is_empty())
+        self.visible && (self.acting || self.thinking() || self.flight.is_some() || !self.marks.is_empty())
+    }
+
+    /// Waiting on the model: the cursor spins by the pointer.
+    pub fn thinking(&self) -> bool {
+        self.state == State::Thinking
     }
 
     /// One frame at time `t` with the real pointer at `pointer`.
@@ -334,8 +339,8 @@ impl Buddy {
             if f.finished(t) && f.trail(t).is_empty() {
                 self.flight = None;
             }
-        } else if !self.shown() {
-            // Hidden: wait by the pointer so the next flight starts there.
+        } else if !self.acting {
+            // Hidden or thinking: wait by the pointer so the next flight starts there.
             self.tip = (pointer.0 + REST_OFFSET.0, pointer.1 + REST_OFFSET.1);
         }
         // Never left standing: hide some time after the last action.
@@ -434,14 +439,18 @@ mod tests {
         assert_eq!(b.tip, (100.0 + REST_OFFSET.0, 100.0 + REST_OFFSET.1));
         b.advance((200.0, 200.0), 1.1);
         assert_eq!(b.tip, (200.0 + REST_OFFSET.0, 200.0 + REST_OFFSET.1), "waits by the pointer");
-        for s in [State::Listening, State::Thinking, State::Done, State::Error] {
+        for s in [State::Listening, State::Done, State::Error] {
             b.set(s, None);
             assert!(!b.shown(), "{s:?} with nothing on screen stays hidden");
         }
+        b.set(State::Thinking, None);
+        assert!(b.shown(), "thinking spins from the moment the request goes");
+        b.advance((210.0, 200.0), 1.2);
+        assert_eq!(b.tip, (210.0 + REST_OFFSET.0, 200.0 + REST_OFFSET.1), "and stays by the pointer");
         b.set(State::Idle, None);
         b.fly((500.0, 500.0));
         assert!(b.shown());
-        assert_eq!(b.flight.map(|f| f.start), Some((200.0 + REST_OFFSET.0, 200.0 + REST_OFFSET.1)));
+        assert_eq!(b.flight.map(|f| f.start), Some((210.0 + REST_OFFSET.0, 200.0 + REST_OFFSET.1)));
         b.advance((0.0, 0.0), 5.0);
         assert!(b.shown());
         assert_eq!(b.tip, (500.0, 500.0), "stays where it acted, no trailing");
@@ -460,6 +469,9 @@ mod tests {
         assert!(b.shown());
         b.advance((0.0, 0.0), 16.5);
         assert!(!b.shown(), "never left standing after the task");
+        b.set(State::Working, Some("Pressing cmd+l".into()));
+        b.touch();
+        assert!(b.shown(), "an action with no point still shows where it is");
         b.fly((300.0, 300.0));
         b.visible = false;
         assert!(!b.shown(), "the setting is the master switch");

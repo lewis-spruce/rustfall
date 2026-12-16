@@ -3,7 +3,8 @@
 //! the Swift app's shots. No brain, no microphone, no hotkey, nothing saved.
 //! Names: composer, composer-draft, composer-working, composer-listening,
 //! onboarding, onboarding-model, onboarding-share, onboarding-try,
-//! onboarding-sayhi, disclosure, settings, settings-models, history, overlay.
+//! onboarding-sayhi, disclosure, settings, settings-models, history, overlay,
+//! overlay-thinking.
 
 use std::ptr::NonNull;
 
@@ -33,10 +34,12 @@ pub fn run(name: &str, theme: Option<&str>, frame_file: Option<String>) {
     let mut a = App::new(mtm, Launch { demo: true });
     a.sample();
     app::install(a);
-    let number = app::with(|a| if name == "overlay" { a.shot_overlay() } else { a.shot_window(name) }).unwrap_or(0);
+    let number =
+        app::with(|a| if name.starts_with("overlay") { a.shot_overlay(name == "overlay-thinking") } else { a.shot_window(name) })
+            .unwrap_or(0);
     // The overlay and the composer's glass show what is behind them:
     // capture the stage's rect (`-R`) instead of one window.
-    let staged = name == "overlay" || name.starts_with("composer");
+    let staged = name.starts_with("overlay") || name.starts_with("composer");
     let out = if staged { app::with(|a| a.stage_rect()).unwrap_or_default() } else { number.to_string() };
     let started = std::time::Instant::now();
     let shot = name.to_string();

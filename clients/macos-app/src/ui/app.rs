@@ -537,6 +537,9 @@ impl App {
         if t.is_empty() {
             return;
         }
+        // Spin at once: the brain's own label comes a round trip later.
+        self.buddy.borrow_mut().set(State::Thinking, None);
+        self.dirty = true;
         match &self.session {
             Some(s) if self.status == Status::Connected => s.send_text(t),
             _ => {
@@ -743,8 +746,16 @@ impl App {
             SessionEvent::Show(UiEvent::Command { cmd_id, line, at }) => {
                 self.history.command(&cmd_id, &line);
                 self.started.insert(cmd_id, Instant::now());
-                if let Some(p) = at {
-                    self.buddy.borrow_mut().fly(p); // show where it acts
+                // Every action shows: where it lands, what it does.
+                let doing = history::doing(&line);
+                let opens = line.trim_start().starts_with("open ");
+                let mut b = self.buddy.borrow_mut();
+                if let Some(text) = doing.filter(|_| b.confirm.is_none()) {
+                    b.set(State::Working, Some(text));
+                    match at.or_else(|| opens.then(|| overlay::screen_center(self.mtm))) {
+                        Some(p) => b.fly(p),
+                        None => b.touch(),
+                    }
                 }
             }
             SessionEvent::Show(UiEvent::Guide(m)) => {
@@ -1402,7 +1413,7 @@ Quarterly review<br>Revenue up 12% on last year<br><b style="color:#ff9f1c">Acti
 impl App {
     /// The overlay over a plain backdrop, in the Waiting state with a
     /// confirmation (the Ember cursor, its badge and the confirm pill).
-    pub fn shot_overlay(&mut self) -> isize {
+    pub fn shot_overlay(&mut self, thinking: bool) -> isize {
         let mtm = self.mtm;
         let w = make_window(mtm, (600.0, 360.0), "Overlay");
         w.setStyleMask(NSWindowStyleMask::Borderless);
@@ -1417,7 +1428,13 @@ impl App {
         {
             let mut b = self.buddy.borrow_mut();
             b.tip = target;
-            b.request_confirm("demo", "Press Search", 30.0);
+            if thinking {
+                b.time = 0.3; // part way round the spinner
+                b.set(State::Thinking, None);
+                b.touch(); // stay on the stage, not by the real pointer
+            } else {
+                b.request_confirm("demo", "Press Search", 30.0);
+            }
         }
         self.overlay.refresh((0.0, 0.0));
         let n = w.windowNumber();

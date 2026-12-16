@@ -18,6 +18,8 @@ shot() {  # name theme
   sleep 3
   if [ "$1" = overlay ]; then
     screencapture -x -R "$(cat "$FRAME")" "$OUT/overlay-waiting-$2.png"
+  elif [ "$1" = overlay-thinking ]; then
+    screencapture -x -R "$(cat "$FRAME")" "$OUT/$1-$2.png"
   elif [ "${1#composer}" != "$1" ]; then
     screencapture -x -R "$(cat "$FRAME")" "$OUT/$1-$2.png"
   else
@@ -26,7 +28,7 @@ shot() {  # name theme
   wait "$pid" 2>/dev/null || true
   echo "$OUT/$1-$2.png"
 }
-ALL="composer composer-draft composer-working composer-listening onboarding onboarding-model onboarding-share onboarding-try onboarding-sayhi disclosure settings settings-models history overlay"
+ALL="composer composer-draft composer-working composer-listening onboarding onboarding-model onboarding-share onboarding-try onboarding-sayhi disclosure settings settings-models history overlay overlay-thinking"
 for theme in light dark; do
   for w in ${*:-$ALL}; do
     shot "$w" "$theme"
