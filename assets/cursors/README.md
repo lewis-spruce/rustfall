@@ -2,7 +2,7 @@
 
 ![Ember orange pointer](ember-96.png)
 
-[Ember’s editable SVG](ember.svg) uses a dark outline and white outer edge to keep the tip visible on light and dark backgrounds.
+[Ember’s editable SVG](ember.svg) uses a single thin dark outline around the orange fill.
 
 | Scale | Transparent PNG | Hotspot in pixels |
 | --- | --- | --- |

@@ -1312,18 +1312,17 @@ fn install_menu(mtm: MainThreadMarker) {
     NSApplication::sharedApplication(mtm).setMainMenu(Some(&main));
 }
 
-/// Menu-bar icon: the Drop outline as a template image, plus a canopy dot
-/// while a task runs.
+/// Menu-bar icon: the Ember arrow outline as a template image, plus a canopy
+/// dot while a task runs.
 fn status_icon(running: bool) -> Retained<NSImage> {
     let block = RcBlock::new(move |_r: NSRect| -> Bool {
-        let k = 14.0 / 28.0;
-        let pt = |x: f64, y: f64| NSPoint::new(2.0 + x * k, 2.0 + y * k);
+        let k = 14.0 / 30.0;
+        let pt = |x: f64, y: f64| NSPoint::new(3.0 + x * k, 2.0 + y * k);
         let p = NSBezierPath::bezierPath();
         p.moveToPoint(pt(3.0, 3.0));
-        p.lineToPoint(pt(18.43, 7.34));
-        let a0 = (7.34f64 - 16.0).atan2(18.43 - 16.0).to_degrees();
-        let a1 = (18.43f64 - 16.0).atan2(7.34 - 16.0).to_degrees();
-        p.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise(pt(16.0, 16.0), 9.0 * k, a0, a1, false);
+        for (x, y) in [(20.8, 15.9), (14.0, 16.6), (18.5, 25.1), (14.6, 27.0), (10.1, 18.4), (5.0, 23.4)] {
+            p.lineToPoint(pt(x, y));
+        }
         p.closePath();
         p.setLineWidth(1.4);
         NSColor::blackColor().setStroke();
