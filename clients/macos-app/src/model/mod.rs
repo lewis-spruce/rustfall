@@ -5,6 +5,7 @@
 pub mod buddy;
 pub mod composer;
 pub mod disclosure;
+pub mod dock_geom;
 pub mod flow;
 pub mod history;
 pub mod settings;

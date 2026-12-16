@@ -1644,7 +1644,7 @@ impl App {
     /// The overlay over a plain backdrop, in the Waiting state with a
     /// confirmation (the Ember cursor, its badge and the confirm pill).
     /// `launch`: percent through a Dock launch to draw instead (0-100).
-    pub fn shot_overlay(&mut self, thinking: bool, launch: Option<f64>) -> isize {
+    pub fn shot_overlay(&mut self, thinking: bool, launch: Option<(f64, bool)>) -> isize {
         let mtm = self.mtm;
         let w = make_window(mtm, (600.0, 360.0), "Overlay");
         w.setStyleMask(NSWindowStyleMask::Borderless);
@@ -1659,10 +1659,21 @@ impl App {
         {
             let mut b = self.buddy.borrow_mut();
             b.tip = target;
-            if let Some(pc) = launch {
+            if let Some((pc, opening)) = launch {
+                use crate::model::buddy::{FOLD_SECONDS, Launch};
                 b.visible = false; // only the launch
-                b.launch((f.origin.x + 60.0, top + 330.0), (f.origin.x + 470.0, top + 60.0), (96.0, 22.0), true);
-                b.time = crate::model::buddy::Launch::SECONDS * pc / 100.0;
+                let (dock, composer) = ((f.origin.x + 300.0, top + 280.0), (f.origin.x + 470.0, top + 60.0));
+                // The Dock end is where the real icon's tip would be (the stage's own square).
+                let side = 96.0;
+                let (tip, height) =
+                    crate::model::dock_geom::tip_and_height([dock.0 - side / 2.0, dock.1 - side / 2.0, side, side]);
+                if opening {
+                    b.launch(tip, composer, (height, 22.0), true);
+                    b.time = Launch::SECONDS * pc / 100.0;
+                } else {
+                    b.launch(composer, tip, (22.0, height), false);
+                    b.time = FOLD_SECONDS + Launch::SECONDS * pc / 100.0;
+                }
             } else if thinking {
                 b.time = 0.3; // part way round the spinner
                 b.set(State::Thinking, None);

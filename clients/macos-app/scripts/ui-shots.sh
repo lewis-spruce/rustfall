@@ -32,7 +32,7 @@ shot() {  # name theme
   wait "$pid" 2>/dev/null || true
   echo "$OUT/$1-$2.png"
 }
-ALL="composer composer-draft composer-thinking composer-pop-15 composer-pop-50 composer-pop-85 composer-working composer-return-30 composer-return-80 composer-adding composer-queued composer-stuck composer-timeout composer-declined composer-error composer-listening settings-memory onboarding onboarding-model onboarding-share onboarding-try onboarding-sayhi disclosure settings settings-models history overlay overlay-thinking"
+ALL="composer composer-draft composer-thinking composer-pop-15 composer-pop-50 composer-pop-85 composer-working composer-return-30 composer-return-80 composer-adding composer-queued composer-stuck composer-timeout composer-declined composer-error composer-listening settings-memory onboarding onboarding-model onboarding-share onboarding-try onboarding-sayhi disclosure settings settings-models history overlay overlay-thinking overlay-return-70 overlay-return-100 overlay-return-115"
 for theme in light dark; do
   for w in ${*:-$ALL}; do
     shot "$w" "$theme"

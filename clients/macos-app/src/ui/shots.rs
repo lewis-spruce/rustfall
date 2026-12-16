@@ -8,7 +8,8 @@
 //! composer-declined, composer-error, composer-listening, settings-memory,
 //! onboarding, onboarding-model, onboarding-share, onboarding-try,
 //! onboarding-sayhi, disclosure, settings, settings-models, history, overlay,
-//! overlay-thinking, overlay-launch-NN (NN percent through a Dock launch).
+//! overlay-thinking, overlay-launch-NN and overlay-return-NN (NN percent
+//! through a Dock launch, or through the flight back into the Dock).
 
 use std::ptr::NonNull;
 
@@ -40,7 +41,7 @@ pub fn run(name: &str, theme: Option<&str>, frame_file: Option<String>) {
     app::install(a);
     let number = app::with(|a| {
         if name.starts_with("overlay") {
-            a.shot_overlay(name == "overlay-thinking", name.strip_prefix("overlay-launch-").and_then(|p| p.parse().ok()))
+            a.shot_overlay(name == "overlay-thinking", launch_shot(name))
         } else {
             a.shot_window(name)
         }
@@ -69,4 +70,13 @@ pub fn run(name: &str, theme: Option<&str>, frame_file: Option<String>) {
     // SAFETY: a repeating timer on the main run loop.
     let _ = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 30.0, true, &block) };
     ns.run();
+}
+
+/// `overlay-launch-NN` / `overlay-return-NN`: (percent, opening).
+fn launch_shot(name: &str) -> Option<(f64, bool)> {
+    let pc = |p: &str| p.parse().ok();
+    name.strip_prefix("overlay-launch-")
+        .and_then(pc)
+        .map(|p| (p, true))
+        .or_else(|| name.strip_prefix("overlay-return-").and_then(pc).map(|p| (p, false)))
 }

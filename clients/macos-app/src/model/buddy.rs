@@ -207,6 +207,8 @@ pub struct Launch {
     /// A hop between the composer's slot and a point on screen: the same
     /// glow and smear, but no capsule to melt into.
     pub hop: bool,
+    /// The landing was reported (once), whether or not the arrow still fades.
+    pub landed: bool,
 }
 
 /// The composer's fold into its capsule (ui/composer.rs ANIM_SECONDS).
@@ -220,18 +222,43 @@ impl Launch {
         let at = if opening { at } else { at + FOLD_SECONDS };
         let mut flight = Flight::plan(from, to, at);
         flight.duration = Self::SECONDS;
-        Launch { flight, sizes, opening, hop: false }
+        Launch { flight, sizes, opening, hop: false, landed: false }
     }
 
     /// The cursor popping out of its slot (`out`) or flying back into it.
     pub fn hop(flight: Flight, sizes: (f64, f64), out: bool) -> Launch {
-        Launch { flight, sizes, opening: out, hop: true }
+        Launch { flight, sizes, opening: out, hop: true, landed: false }
     }
 
     /// 0 at either end of a hop, 1 mid-flight: how far the arrow is lifted
     /// off the glass (it casts depth only while it is).
     pub fn lift(&self, t: f64) -> f64 {
-        (std::f64::consts::PI * self.raw(t)).sin().powf(0.7)
+        if self.hop {
+            return (std::f64::consts::PI * self.raw(t)).sin().powf(0.7);
+        }
+        // Dock to composer: flat on the icon at the Dock end (the icon's own
+        // artwork has no depth), lifted for the rest of the flight.
+        let u = self.raw(t);
+        let smooth = |x: f64| x * x * (3.0 - 2.0 * x);
+        if self.opening { smooth((u / 0.2).clamp(0.0, 1.0)) } else { 1.0 - smooth(((u - 0.8) / 0.2).clamp(0.0, 1.0)) }
+    }
+
+    /// Seconds the arrow keeps fading over the Dock icon after it lands
+    /// there, while the icon gets its own arrow back.
+    pub const FADE: f64 = 0.16;
+
+    /// Opacity of the arrow: full, then (back in the Dock) melting into the icon.
+    pub fn alpha(&self, t: f64) -> f64 {
+        if self.hop || self.opening {
+            return 1.0;
+        }
+        1.0 - ((t - (self.flight.start_time + self.flight.duration)) / Self::FADE).clamp(0.0, 1.0)
+    }
+
+    /// Nothing left to draw.
+    pub fn over(&self, t: f64) -> bool {
+        let tail = if self.hop || self.opening { 0.0 } else { Self::FADE };
+        t >= self.flight.start_time + self.flight.duration + tail
     }
 
     /// Progress 0..1 at `t`, eased like the path.
@@ -608,9 +635,14 @@ impl Buddy {
     /// One frame at time `t` with the real pointer at `pointer`.
     pub fn advance(&mut self, pointer: (f64, f64), t: f64) -> Vec<Out> {
         self.time = t;
-        if let Some(l) = self.launch.filter(|l| l.flight.finished(t)) {
-            self.launch = None;
-            self.out.push(Out::Landed { opening: l.opening });
+        if let Some(l) = &mut self.launch {
+            if !l.landed && l.flight.finished(t) {
+                l.landed = true;
+                self.out.push(Out::Landed { opening: l.opening });
+            }
+            if l.over(t) {
+                self.launch = None;
+            }
         }
         if let Some(f) = self.flight {
             self.tip = f.point(t);
@@ -767,6 +799,29 @@ mod tests {
         let l = b.launch.unwrap();
         assert!(!l.started(0.8 + FOLD_SECONDS / 2.0), "waits for the fold");
         assert_eq!(l.morph(l.flight.start_time), 1.0, "leaves as the capsule");
+    }
+
+    #[test]
+    fn the_return_lands_flat_on_the_icon_then_melts_into_it() {
+        let mut b = Buddy::new((0.0, 0.0));
+        b.launch((900.0, 40.0), (500.0, 1400.0), (22.0, 64.0), false);
+        let l = b.launch.unwrap();
+        let end = l.flight.start_time + Launch::SECONDS;
+        assert!(l.lift(l.flight.start_time) > 0.99, "lifted off the composer");
+        assert!(l.lift(end) < 1e-9, "flat on the glass at the icon, like its artwork");
+        assert_eq!(l.size(end), 64.0, "the icon's own size");
+        assert_eq!(l.alpha(end - 0.01), 1.0);
+        assert!((l.alpha(end + Launch::FADE / 2.0) - 0.5).abs() < 1e-9);
+        assert_eq!(l.flight.point(end), (500.0, 1400.0), "the tip lands on the icon's tip");
+        assert_eq!(b.advance((0.0, 0.0), end + 0.01), [Out::Landed { opening: false }], "the icon gets its arrow back now");
+        assert!(b.launch.is_some(), "still fading over the icon");
+        assert!(b.advance((0.0, 0.0), end + 0.05).is_empty(), "landed once");
+        b.advance((0.0, 0.0), end + Launch::FADE + 0.01);
+        assert!(b.launch.is_none());
+        // The way out starts flat on the icon too.
+        b.launch((500.0, 1400.0), (900.0, 40.0), (64.0, 22.0), true);
+        let l = b.launch.unwrap();
+        assert!(l.lift(l.flight.start_time) < 1e-9 && l.lift(l.flight.start_time + Launch::SECONDS) > 0.99);
     }
 
     #[test]
