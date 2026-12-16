@@ -17,6 +17,16 @@ use crate::env::{EnvRef, process, strerror};
 use crate::error::{Error, Result};
 use crate::pyfmt::{J, py_float_repr, py_repr};
 
+/// Run budget defaults: the one source for `Config` and `BrainConfig`.
+/// Room for real tasks (a game, a form): 6 turns ended them early.
+pub const DEFAULT_MAX_TURNS: i64 = 40;
+pub const DEFAULT_MAX_SECONDS: f64 = 600.0;
+/// Room for a reasoning model's thinking as well as its lines: at 600 a long
+/// think ended the reply before any command.
+pub const DEFAULT_MAX_TOKENS: i64 = 1500;
+pub const DEFAULT_FRAMES_PER_TURN: i64 = 1;
+pub const DEFAULT_APP_RESPONSE_TIMEOUT_S: f64 = 1.5;
+
 /// vendor -> env var names tried in order
 pub const DEFAULT_KEY_ENVS: &[(&str, &[&str])] = &[
     ("openai", &["OPENAI_API_KEY"]),
@@ -305,15 +315,12 @@ impl Config {
             ring_size: 8,
             display: 0,
             exclude_bundle_ids: Vec::new(),
-            // Room for real tasks (a game, a form): 6 turns ended them early.
-            max_turns: 40,
-            max_seconds: 600.0,
-            // Room for a reasoning model's thinking as well as its lines:
-            // at 600 a long think ended the reply before any command.
-            max_tokens: 1500,
+            max_turns: DEFAULT_MAX_TURNS,
+            max_seconds: DEFAULT_MAX_SECONDS,
+            max_tokens: DEFAULT_MAX_TOKENS,
             reasoning_effort: "low".into(),
-            frames_per_turn: 1,
-            app_response_timeout_s: 1.5,
+            frames_per_turn: DEFAULT_FRAMES_PER_TURN,
+            app_response_timeout_s: DEFAULT_APP_RESPONSE_TIMEOUT_S,
             coordinate_space: "auto".into(),
             risk_threshold: 0.6,
             risk_timeout_s: 2.5,

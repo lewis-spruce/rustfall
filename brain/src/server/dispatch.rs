@@ -281,10 +281,22 @@ impl CommandSink for WireSink {
 }
 
 /// Numbers each command, announces its safety check and reports its clocks.
-/// A failed or denied command ends the run: the client stops, and a stale
-/// target waits for a fresh frame first.
+/// A failed or denied command no longer ends the run: the planner drops the
+/// rest of that turn and tells the model. The run stops here only when the
+/// user stopped it, the session cannot act in this mode, the client went
+/// silent, or the safety gate denied something in Drive. A stale target
+/// waits for a fresh frame first.
 pub struct WireHooks {
     pub s: Arc<Session>,
+}
+
+/// Client results that end the run: the user stopped it, or nothing here can act.
+fn fatal_error(e: &str) -> bool {
+    e.starts_with("bad_command: stopped")
+        || e == "dry_run_only"
+        || e.starts_with("guide_mode")
+        || e == "no frame"
+        || e == "no acknowledgement"
 }
 
 fn report(s: &Session, cmd_id: &str, timing: &TimingRef) {
@@ -320,14 +332,15 @@ impl DispatchHooks for WireHooks {
             report(s, &cmd_id, timing);
             if error.is_some() || denied {
                 brain.clear_done();
-                brain.interrupt("command rejected");
                 let killswitch = brain.executor.killswitch();
                 if error.as_deref() == Some("stale_target") {
                     let seq = frame.seq;
                     if s.ring.wait_for(|f| f.seq > seq, 5.0).await.is_none() {
                         killswitch.trigger("no fresh frame");
                     }
-                } else {
+                } else if let Some(e) = error.as_deref().filter(|e| fatal_error(e)) {
+                    killswitch.trigger(e);
+                } else if denied && s.mode() == "drive" {
                     killswitch.trigger("command failed or denied");
                 }
             }
@@ -352,5 +365,22 @@ impl DispatchHooks for WireHooks {
                 t.lock().unwrap().extra.set("reported", mark);
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fatal_error;
+
+    #[test]
+    fn only_stops_and_dead_ends_end_the_run() {
+        for e in
+            ["bad_command: stopped by the user", "dry_run_only", "guide_mode: Guide never acts", "no frame", "no acknowledgement"]
+        {
+            assert!(fatal_error(e), "{e}");
+        }
+        for e in ["stale_target", "no element table", "bad_command: element 7 not found", "element vanished", "no_pointer"] {
+            assert!(!fatal_error(e), "{e}: the model can recover from this");
+        }
     }
 }
