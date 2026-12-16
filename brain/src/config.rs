@@ -17,6 +17,13 @@ use crate::env::{EnvRef, process, strerror};
 use crate::error::{Error, Result};
 use crate::pyfmt::{J, py_float_repr, py_repr};
 
+/// Run budget defaults: the one source for `Config` and `BrainConfig`.
+pub const DEFAULT_MAX_TURNS: i64 = 60;
+pub const DEFAULT_MAX_SECONDS: f64 = 900.0;
+pub const DEFAULT_MAX_TOKENS: i64 = 600;
+pub const DEFAULT_FRAMES_PER_TURN: i64 = 1;
+pub const DEFAULT_APP_RESPONSE_TIMEOUT_S: f64 = 1.5;
+
 /// vendor -> env var names tried in order
 pub const DEFAULT_KEY_ENVS: &[(&str, &[&str])] = &[
     ("openai", &["OPENAI_API_KEY"]),
@@ -294,11 +301,11 @@ impl Config {
             ring_size: 8,
             display: 0,
             exclude_bundle_ids: Vec::new(),
-            max_turns: 6,
-            max_seconds: 120.0,
-            max_tokens: 600,
-            frames_per_turn: 1,
-            app_response_timeout_s: 1.5,
+            max_turns: DEFAULT_MAX_TURNS,
+            max_seconds: DEFAULT_MAX_SECONDS,
+            max_tokens: DEFAULT_MAX_TOKENS,
+            frames_per_turn: DEFAULT_FRAMES_PER_TURN,
+            app_response_timeout_s: DEFAULT_APP_RESPONSE_TIMEOUT_S,
             coordinate_space: "auto".into(),
             risk_threshold: 0.6,
             risk_timeout_s: 2.5,
