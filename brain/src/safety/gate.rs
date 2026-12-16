@@ -216,17 +216,18 @@ fn normalize_key(k: &str) -> &str {
     if k.starts_with("right") && k != "right" { &k["right".len()..] } else { k }
 }
 
-/// `press` or `hold` of Space or Return, with no Cmd, Control or Option down
-/// (those make a shortcut such as Spotlight, not a press of the focused
-/// element): it presses whatever has focus. `held` = keys already held.
+/// `press` or `hold` of Space or Return: it presses whatever has focus. Not
+/// an exact shortcut from `SAFE_COMBOS` (Cmd+Space opens Spotlight); any
+/// other chord with Space or Return (Option+Return, Control+Space) is
+/// treated as a press, since apps bind those to buttons too. `held` = keys
+/// already held.
 fn is_focus_key(cmd: &Command, held: &HashSet<String>) -> bool {
-    let keys: Vec<&str> = match cmd.verb.as_str() {
-        "press" => cmd.keys().iter().map(|k| normalize_key(k)).collect(),
-        "hold" => cmd.key().map(normalize_key).into_iter().collect(),
+    let keys: HashSet<&str> = match cmd.verb.as_str() {
+        "press" => cmd.keys().iter().map(|k| normalize_key(k)).chain(held.iter().map(String::as_str)).collect(),
+        "hold" => cmd.key().map(normalize_key).into_iter().chain(held.iter().map(String::as_str)).collect(),
         _ => return false,
     };
-    keys.iter().any(|k| FOCUS_KEYS.contains(k))
-        && !keys.iter().copied().chain(held.iter().map(String::as_str)).any(|k| CHORD_MODIFIERS.contains(&k))
+    keys.iter().any(|k| FOCUS_KEYS.contains(k)) && !SAFE_COMBOS.iter().any(|c| set_of(c.iter().copied()) == keys)
 }
 
 fn set_of<'a>(keys: impl IntoIterator<Item = &'a str>) -> HashSet<&'a str> {
@@ -421,6 +422,9 @@ impl SafetyGate {
                 for ch in text.chars() {
                     let mut keys = held.clone();
                     keys.insert(typed_key(ch));
+                    if ch.is_uppercase() {
+                        keys.insert("shift".into()); // "D" goes down as Shift+D
+                    }
                     if let Some(v) = self.combo_verdict(&keys) {
                         return Some(v);
                     }
@@ -586,7 +590,15 @@ impl SafetyGate {
             ("", String::new())
         };
         let target = if what.is_empty() { String::new() } else { format!("\n{label} (untrusted app text): {what}") };
-        let action = format!("Proposed action: {}{}", cmd.raw, target);
+        // Typed characters and presses act as chords with held keys: say so.
+        let mut keys: Vec<String> = self.held_set(&hints.held).into_iter().collect();
+        keys.sort();
+        let held = if keys.is_empty() {
+            String::new()
+        } else {
+            format!("\nKeys held down (typed characters act as shortcuts with them): {}", keys.join("+"))
+        };
+        let action = format!("Proposed action: {}{}{}", cmd.raw, held, target);
         let text = format!("{action}\n{context}").trim().to_string();
         let images: Vec<Frame> = frame.cloned().into_iter().collect();
         let t0 = Instant::now();
@@ -713,7 +725,7 @@ impl SafetyGate {
             Some(r) if v.action != "deny" => r,
             _ => v,
         };
-        if v.action == "allow" {
+        if v.action == "allow" && self.mode != "off" {
             if let Some(why) = self.floor(cmd, hints) {
                 v = Verdict { action: "confirm".into(), reason: why, ..v };
             } else if v.backend == FAST_PATH_BACKEND && (!self.held_set(&[]).is_empty() || self.mouse_held(&[])) {
@@ -761,25 +773,36 @@ impl SafetyGate {
         v
     }
 
+    /// The planner calls this at a turn boundary: the screen may have
+    /// changed under the lines that ran, so focus is unknown again.
+    pub fn reset_focus(&self) {
+        *self.focus.lock().unwrap() = None;
+    }
+
     /// Where keyboard focus is after a line that runs, in command order.
-    /// Only what is certain stays known: `focus #N` and `type #N` leave
-    /// focus on that element, `press #N` on a text field does too. A click,
-    /// a key press, `open` or a newline in typed text may move it anywhere.
+    /// Unknown unless certain: `focus #N`, a plain line typed with `type #N`
+    /// and `press #N` on a text field leave focus on that element; caret
+    /// keys and plain typing leave it where it was. Everything else (a click,
+    /// any other key, `open`, a Tab or newline in typed text, a held key
+    /// that is not a modifier) may move it anywhere.
     fn track_focus(&self, cmd: &Command) {
+        // Keys that only move a caret or edit text in place.
+        const STAYS: &[&str] = &["up", "down", "left", "right", "home", "end", "pageup", "pagedown", "shift", "delete"];
         let mut focus = self.focus.lock().unwrap();
         match cmd.verb.as_str() {
-            "el_focus" | "el_type" => *focus = cmd.element().cloned(),
+            "el_focus" => *focus = cmd.element().cloned(),
+            "el_type" => *focus = cmd.element().filter(|_| plain_line(cmd.text().unwrap_or(""))).cloned(),
             "el_press" => *focus = cmd.element().filter(|e| is_text_role(e)).cloned(),
-            "click" | "double" | "drag" | "open" | "release" => *focus = None,
-            "hold" if cmd.key() == Some("mouse") => *focus = None,
-            "type" if cmd.text().is_some_and(|t| leaves_field_at(t).is_some() || has_line_break(t)) => *focus = None,
-            "press" => {
-                // Keys that only move a caret or select leave the field.
-                const STAYS: &[&str] = &["up", "down", "left", "right", "home", "end", "pageup", "pagedown", "shift", "delete"];
-                if !cmd.keys().iter().all(|k| STAYS.contains(&normalize_key(k))) {
+            "type" if !plain_line(cmd.text().unwrap_or("")) => *focus = None,
+            "press" if !cmd.keys().iter().all(|k| STAYS.contains(&normalize_key(k))) => *focus = None,
+            "hold" | "release" => {
+                let modifier = matches!(&cmd.args, Args::Key { modifier: Some(true), .. });
+                let stays = cmd.key().is_some_and(|k| STAYS.contains(&normalize_key(k)));
+                if cmd.key() == Some("mouse") || cmd.key() == Some("all") || !(modifier || stays) {
                     *focus = None;
                 }
             }
+            "click" | "double" | "drag" | "open" => *focus = None,
             _ => {}
         }
     }

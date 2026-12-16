@@ -472,3 +472,97 @@ async fn the_fast_path_cannot_get_round_the_rules() {
     run(&g, &line(&t, "type #1 \"hello\"")).await;
     assert_eq!(d.calls().len(), 1);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn focus_is_unknown_unless_the_lines_that_ran_leave_it_certain() {
+    let t = table(&[json!({"n": 1, "role": "AXTextField", "placeholder": "Search", "x": 4, "y": 4, "w": 60, "h": 10})]);
+    let el_type = |text: &str| {
+        Command::new(
+            "el_type",
+            Args::Element {
+                el: 1,
+                element: t.get(1).unwrap().clone(),
+                table: Some("t1".into()),
+                text: Some(text.into()),
+                label: None,
+            },
+            format!("type #1 {}", quote(text)),
+            0,
+        )
+    };
+    let after = |lines: Vec<Command>| async move {
+        let g = gate(&scored(0.0));
+        for c in &lines {
+            run(&g, c).await;
+        }
+        run(&g, &cmd("press space")).await
+    };
+    // A plain line leaves focus on the field; Space then passes the score.
+    assert_eq!(after(vec![el_type("hello")]).await.action, "allow");
+    // Tab (or any control character) in the text sends focus elsewhere.
+    let v = after(vec![el_type("a\tb")]).await;
+    assert!(v.action == "confirm" && v.reason.contains("unknown"), "{v:?}");
+    assert_eq!(after(vec![typed("a\tb")]).await.action, "confirm");
+    // So does holding a key that is not a modifier or a caret key.
+    assert_eq!(after(vec![line(&t, "focus #1"), cmd("hold tab"), cmd("release tab")]).await.action, "confirm");
+    assert_eq!(after(vec![line(&t, "focus #1"), cmd("press tab")]).await.action, "confirm");
+    assert_eq!(after(vec![line(&t, "focus #1"), cmd("press down")]).await.action, "allow");
+    assert_eq!(after(vec![line(&t, "focus #1"), cmd("hold shift")]).await.action, "allow");
+    // The planner resets focus at a turn boundary.
+    let g = gate(&scored(0.0));
+    run(&g, &line(&t, "focus #1")).await;
+    g.reset_focus();
+    assert_eq!(run(&g, &cmd("press space")).await.action, "confirm");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn chords_with_space_or_return_are_presses_except_the_known_shortcuts() {
+    for l in ["press option+return", "press option+space", "press control+space", "press shift+return"] {
+        let v = run(&gate(&scored(0.0)), &cmd(l)).await;
+        assert!(v.action == "confirm" && v.reason.contains("unknown"), "{l}: {v:?}");
+    }
+    assert_eq!(run(&gate(&scored(0.0)), &cmd("press cmd+space")).await.action, "allow");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_typed_capital_is_a_shifted_chord_and_the_decider_hears_about_held_keys() {
+    let g = gate(&scored(0.0));
+    run_lines(&g, &["hold cmd"]).await;
+    let v = run(&g, &cmd("type \"D\"")).await;
+    assert!(v.action == "confirm" && v.reason.starts_with("sends"), "{v:?}");
+    let d = scored(0.0);
+    let g = gate(&d);
+    run_lines(&g, &["hold cmd"]).await;
+    assert_eq!(run(&g, &cmd("type \"w\"")).await.action, "allow");
+    let asked = &d.calls()[0].text;
+    assert!(asked.contains("Keys held down") && asked.contains("cmd"), "{asked}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn prose_that_mentions_eval_or_a_code_span_asks_but_is_not_denied() {
+    for text in ["Eval results are in", "eval-report draft", "`python manage.py migrate` fixes it", "(`node -v`)"] {
+        let v = run(&gate(&scored(0.0)), &typed(text)).await;
+        assert_ne!(v.action, "deny", "{text}: {v:?}");
+    }
+    for text in ["Eval results are in", "`python manage.py migrate` fixes it"] {
+        assert_eq!(run(&gate(&scored(0.0)), &typed(text)).await.action, "confirm", "{text}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_secure_subrole_is_never_fast_when_the_table_carries_it() {
+    // elements.rs drops `subrole` today, so a secure field with a neutral
+    // name looks like a plain one; the gate honours the subrole if it arrives.
+    let secure = json!({"n": 1, "role": "AXTextField", "subrole": "AXSecureTextField", "placeholder": "Value"});
+    let el = secure.as_object().unwrap().clone();
+    let c = Command::new(
+        "el_type",
+        Args::Element { el: 1, element: el, table: None, text: Some("x".into()), label: None },
+        "type #1 \"x\"",
+        0,
+    );
+    let d = scored(0.0);
+    let v = run(&gate(&d), &c).await;
+    assert_ne!(v.backend, FAST_PATH_BACKEND, "{v:?}");
+    assert_eq!(d.calls().len(), 1);
+}

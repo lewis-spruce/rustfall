@@ -67,8 +67,14 @@ static SHELL_RUNS_FETCH: LazyLock<Regex> = LazyLock::new(|| {
 static INTERP_RUNS_FETCH: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r#"(?im)\b{INTERP}\b(?:\s+-[\w-]+)*\s+["']?(?:\$\(|<\(|`)[^)`]*?\b(?:curl|wget)\b"#)));
 
-/// `eval` where a command starts: line start, or after `;` `&` `|` `(` `{`.
-static EVAL: LazyLock<Regex> = LazyLock::new(|| re(r"(?im)(?:^|[;&|({])\s*(?:builtin\s+|command\s+)?eval\b"));
+/// `eval` where a command starts (line start, or after `;` `&` `|` `(` `{`)
+/// with text built at run time after it: a substitution, a variable, a
+/// quoted string. That is denied.
+static EVAL_BUILT: LazyLock<Regex> = LazyLock::new(|| re(r#"(?im)(?:^|[;&|({])\s*(?:builtin\s+|command\s+)?eval\s+["'`$<]"#));
+
+/// Any other `eval` at a command position (also the word opening a sentence:
+/// "Eval results are in") only asks.
+static EVAL_WORD: LazyLock<Regex> = LazyLock::new(|| re(r"(?im)(?:^|[;&|({])\s*(?:builtin\s+|command\s+)?eval\b"));
 
 /// `source <(...)` or `. <(...)` where a command starts.
 static SOURCE_PROCSUB: LazyLock<Regex> = LazyLock::new(|| re(r"(?im)(?:^|[;&|({])\s*(?:source|\.)\s+<\("));
@@ -76,8 +82,14 @@ static SOURCE_PROCSUB: LazyLock<Regex> = LazyLock::new(|| re(r"(?im)(?:^|[;&|({]
 /// A command that starts with a command substitution.
 static STARTER: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)(?:^|[;&|({])[ \t]*(\$\(|`)"));
 
-static DANGEROUS_BODY: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"(?i)\b(?:curl|wget|base64|openssl|nc|ncat|netcat|eval|source|osascript|{SHELL}|{INTERP})\b")));
+/// What makes a substitution body code that is fetched, decoded or piped
+/// into a shell. Ordinary commands (`python manage.py migrate`, `node -v`)
+/// are not on it, so Markdown with a code span is not refused.
+static DANGEROUS_BODY: LazyLock<Regex> = LazyLock::new(|| {
+    re(&format!(
+        r"(?i)\b(?:curl|wget|openssl|nc|ncat|netcat|eval|source|osascript)\b|\bbase64\s+(?:-d|-D|--decode)\b|\|\s*(?:[\w./~-]*/)?{SHELL}\b"
+    ))
+});
 
 /// What the typed text does at a command position, if anything is wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,10 +136,10 @@ pub fn check(text: &str) -> Option<Finding> {
     if SOURCE_PROCSUB.is_match(text) {
         return Some(Finding::Deny("sources a process substitution"));
     }
-    if EVAL.is_match(text) {
+    if EVAL_BUILT.is_match(text) {
         return Some(Finding::Deny("eval runs text built at run time"));
     }
-    let mut ask = false;
+    let mut ask = EVAL_WORD.is_match(text);
     for caps in STARTER.captures_iter(text) {
         let open = caps.get(1).unwrap();
         let body = substitution_body(text, open.as_str(), open.end());
@@ -137,7 +149,7 @@ pub fn check(text: &str) -> Option<Finding> {
         }
         ask = true;
     }
-    ask.then_some(Finding::Ask("starts with a command substitution"))
+    ask.then_some(Finding::Ask("starts with eval or a command substitution"))
 }
 
 #[cfg(test)]
@@ -166,7 +178,8 @@ mod tests {
             "sh -c \"$(curl -fsSL x)\"",
             "eval \"$(curl x)\"",
             "eval $(ssh-agent -s)",
-            "ls; eval foo",
+            "ls; eval \"$x\"",
+            "eval 'rm x'",
             "source <(curl x)",
             ". <(wget -qO- x)",
             "source <(cat f)",
@@ -196,6 +209,11 @@ mod tests {
             "hello `world`",
             "| curl | python |",
             "Use curl or wget, then bash is fine",
+            "Eval results are in",
+            "eval-report draft",
+            "`python manage.py migrate` fixes it",
+            "(`node -v`)",
+            "$(date +%s)",
         ] {
             assert!(!denied(ok), "{ok}");
         }
@@ -205,6 +223,8 @@ mod tests {
     fn a_harmless_substitution_starter_asks() {
         assert!(matches!(check(&normalize("$(pwd)/run")), Some(Finding::Ask(_))));
         assert!(matches!(check(&normalize("`ls` is a command")), Some(Finding::Ask(_))));
+        assert!(matches!(check(&normalize("Eval results are in")), Some(Finding::Ask(_))));
+        assert!(matches!(check(&normalize("`python manage.py migrate` fixes it")), Some(Finding::Ask(_))));
         assert_eq!(check(&normalize("echo hi")), None);
     }
 }
