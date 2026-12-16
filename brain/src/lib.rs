@@ -23,6 +23,7 @@ pub mod host;
 pub(crate) mod instant;
 pub mod live;
 pub mod mcp;
+pub mod memory;
 pub mod point;
 pub mod privacy;
 pub mod providers;
