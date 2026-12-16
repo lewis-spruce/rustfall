@@ -129,6 +129,8 @@ fn client_payloads_fit_the_spec() {
             table: "t1".into(),
             frame_seq: 1,
             frame: [10, 10],
+            app: Some("Notes".into()),
+            bundle: None,
             elements: Some(els.clone()),
             truncated: Some(true),
             unchanged: None,

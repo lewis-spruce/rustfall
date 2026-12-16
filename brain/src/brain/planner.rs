@@ -236,6 +236,10 @@ pub struct Brain {
     pub pointer: Option<Arc<dyn Pointer>>,
     /// Accessibility element tables from the client; None = coordinates only.
     pub elements: Option<Arc<ElementStore>>,
+    /// The model may name elements (`press #N`) and sees the table. Off for a
+    /// whole-screen client: its table only tells the safety gate what a click
+    /// landed on and what has focus.
+    pub element_commands: bool,
     /// Per-command callbacks for a client session (the server); None here.
     pub hooks: Option<Arc<dyn DispatchHooks>>,
     pub space: String,
@@ -319,6 +323,7 @@ impl Brain {
             user_idle: None,
             pointer: None,
             elements: None,
+            element_commands: true,
             hooks: None,
             space,
             interrupted: AtomicBool::new(false),
@@ -556,6 +561,9 @@ impl Brain {
     /// pixel guess. The smallest element under the point wins.
     fn snap(&self, cmd: Command) -> Command {
         let Args::PointAt { x, y, label } = &cmd.args else { return cmd };
+        if !self.element_commands {
+            return cmd;
+        }
         let s = self.st();
         let Some(table) = &s.table else { return cmd };
         let g = |el: &crate::commands::Element, k: &str| el.get(k).and_then(serde_json::Value::as_i64).unwrap_or(0);
@@ -645,7 +653,11 @@ impl Brain {
         let Some(frame) = frame.filter(|_| !lines.is_empty()) else {
             return Err(Error::value("need a frame and at least one command"));
         };
-        let table = self.elements.as_ref().and_then(|e| e.for_frame(frame.width as i64, frame.height as i64));
+        let table = self
+            .elements
+            .as_ref()
+            .filter(|_| self.element_commands)
+            .and_then(|e| e.for_frame(frame.width as i64, frame.height as i64));
         let lookup: Option<&dyn ElementLookup> = table.as_ref().map(|t| t as &dyn ElementLookup);
         let mut commands = Vec::new();
         for line in lines {
@@ -1041,7 +1053,8 @@ impl Brain {
         let held = self.executor.held_describe();
         let (context, images) = {
             let mut s = self.st();
-            let el_lines = table.as_ref().map(|t| t.lines(&self.space, crate::elements::MAX_ELEMENTS));
+            let shown = table.as_ref().filter(|_| self.element_commands);
+            let el_lines = shown.map(|t| t.lines(&self.space, crate::elements::MAX_ELEMENTS));
             let a = ContextArgs {
                 task: &s.task,
                 turn,
@@ -1058,7 +1071,7 @@ impl Brain {
                 dry_run: self.cfg.dry_run,
                 space: &self.space,
                 elements: el_lines,
-                elements_truncated: table.as_ref().is_some_and(|t| t.truncated),
+                elements_truncated: shown.is_some_and(|t| t.truncated),
                 guide: self.cfg.guide,
             };
             let context = build_context(&a, &frame);
@@ -1070,8 +1083,12 @@ impl Brain {
         };
         // Constant for the whole session (the element and pointer commands are
         // always described, "when listed"), so a provider's prompt cache hits.
-        let prompt =
-            system_prompt(&self.space, self.pointer.is_some() && !self.cfg.guide, self.elements.is_some(), self.cfg.guide);
+        let prompt = system_prompt(
+            &self.space,
+            self.pointer.is_some() && !self.cfg.guide,
+            self.elements.is_some() && self.element_commands,
+            self.cfg.guide,
+        );
         let messages = vec![Message::system(prompt), Message::user(context.clone())];
         let confirmed_before = self.st().confirmed.len();
         self.say(&format!(
@@ -1094,7 +1111,8 @@ impl Brain {
                 .with("elements", table.as_ref().map(|t| t.len()).unwrap_or(0)),
         );
 
-        let lookup: Option<&dyn ElementLookup> = table.as_ref().map(|t| t as &dyn ElementLookup);
+        let lookup: Option<&dyn ElementLookup> =
+            table.as_ref().filter(|_| self.element_commands).map(|t| t as &dyn ElementLookup);
         let mut parser = LineParser::new(Some(frame.width as i64), Some(frame.height as i64), &self.space, lookup)?;
         let (tx, rx) = mpsc::unbounded_channel::<Option<Queued>>();
         let queued = std::sync::atomic::AtomicI64::new(0);
@@ -1157,7 +1175,16 @@ impl Brain {
                         t.line_start_t = Some(ls.unwrap_or(now));
                         t.line_done_t = Some(now);
                         self.say(&format!("cmd {turn}.{n_cmds}  {}", c.raw));
-                        let hints = planned.hints(&c, table.as_ref());
+                        // A whole-screen table can land while the model is still writing:
+                        // read it again at the line, never from before this frame.
+                        let late = if table.is_none() && !self.element_commands {
+                            self.elements
+                                .as_ref()
+                                .and_then(|e| e.for_frame_at(frame.seq as i64, frame.width as i64, frame.height as i64))
+                        } else {
+                            None
+                        };
+                        let hints = planned.hints(&c, table.as_ref().or(late.as_ref()));
                         planned.advance(&c, &hints);
                         let timing = Arc::new(Mutex::new(t));
                         self.st().planned.insert(Self::planned_key(&timing), hints.clone());
@@ -1429,7 +1456,7 @@ impl Brain {
 
     /// Element names and values for a step_done question.
     fn app_state(&self, frame: &Frame) -> String {
-        let Some(store) = &self.elements else { return String::new() };
+        let Some(store) = self.elements.as_ref().filter(|_| self.element_commands) else { return String::new() };
         // Never wait here and never use a table read before this frame.
         let state = store
             .for_frame(frame.width as i64, frame.height as i64)

@@ -36,6 +36,8 @@ use crate::types::Frame;
 
 /// Binary media header: kind (u8), client timestamp (f64), sequence (u32), big-endian.
 pub const HEADER_LEN: usize = 13;
+/// Capability of a whole-screen client that sends element tables of the frontmost app.
+pub const FRONTMOST_TABLES: &str = "ax.elements.frontmost";
 pub const MODES: [&str; 4] = ["dry-run", "background", "drive", "guide"];
 pub const BRAIN: &str = "rustfall/0.2";
 /// Earlier question/answer pairs a Guide follow-up sees.
@@ -315,6 +317,17 @@ impl Session {
     pub fn is_local(&self) -> bool {
         self.out.is_none()
     }
+    /// A whole-screen remote client that sends the frontmost app's element tables.
+    pub fn screen_tables(&self) -> bool {
+        let st = self.st();
+        !self.is_local() && st.target_app.is_none() && st.capabilities.contains(FRONTMOST_TABLES)
+    }
+    /// Element tables are welcome: a remote client with a target app, or one
+    /// that sends the frontmost app's.
+    fn tables_ok(&self) -> bool {
+        let bound = self.st().target_app.is_some();
+        !self.is_local() && (bound || self.screen_tables())
+    }
     pub fn mode(&self) -> String {
         self.st().mode.clone()
     }
@@ -570,7 +583,9 @@ impl Session {
             st.confirmations = false;
         }
         let status = st.status.clone();
+        let screen = st.target_app.is_none() && st.capabilities.contains(FRONTMOST_TABLES);
         drop(st);
+        self.elements.screen(screen && !self.is_local());
         let cfg = self.cfg();
         self.emit(
             "session.created",
@@ -859,6 +874,9 @@ impl Session {
                 let revoke = {
                     let mut st = self.st();
                     st.client_state.extend(d.clone());
+                    if let Some(app) = d.get("frontmost_app") {
+                        self.elements.set_frontmost(app.as_str().map(str::to_string));
+                    }
                     match d.get("drive_consent") {
                         Some(c) => {
                             st.consent = c == &Value::Bool(true);
@@ -905,10 +923,14 @@ impl Session {
                 self.resolve(id, Value::Object(d.clone()));
             }
             "ax.elements" => {
-                // Only from a client bound to one target app: its tables hold that
-                // app's elements and nothing else.
-                if self.st().target_app.is_none() || self.is_local() {
+                // From a client bound to one target app (its tables hold that app's
+                // elements and nothing else), or from a whole-screen client that
+                // advertises the frontmost-app capability and names the app.
+                if !self.tables_ok() {
                     return Err(Error::value("element tables need a client with a target app"));
+                }
+                if self.screen_tables() && d.get("app").and_then(Value::as_str).is_none_or(|a| a.trim().is_empty()) {
+                    return Err(Error::value("a whole-screen element table names its app"));
                 }
                 self.elements.receive(&Value::Object(d.clone()))?;
             }
@@ -1087,8 +1109,11 @@ impl Session {
             let st = self.st();
             (st.client_state.clone(), st.target_app.clone(), st.guide_history.clone())
         };
-        if target_app.is_some() && !self.is_local() {
+        if (target_app.is_some() || self.screen_tables()) && !self.is_local() {
             b.elements = Some(self.elements.clone());
+            // A whole-screen table serves the safety gate only: the model never
+            // sees it and cannot name its elements (the client acts on no app there).
+            b.element_commands = target_app.is_some();
         }
         b.hooks = Some(Arc::new(WireHooks { s: self.clone() }));
         if !client_state.is_empty() {

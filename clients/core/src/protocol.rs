@@ -89,8 +89,9 @@ pub const BRAIN_TO_CLIENT: [&str; 17] = [
 ];
 
 /// Capabilities a client may advertise: `ax.elements` needs a bound target,
-/// `live` and `voice.out` a UI that plays the agent's voice.
-pub const CAPABILITIES: [&str; 4] = ["ax.query", "ax.elements", "live", "voice.out"];
+/// `ax.elements.frontmost` is element tables of the frontmost app for a
+/// whole-screen client, `live` and `voice.out` a UI that plays the agent's voice.
+pub const CAPABILITIES: [&str; 5] = ["ax.query", "ax.elements", "ax.elements.frontmost", "live", "voice.out"];
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -292,6 +293,12 @@ pub struct AxElement {
     /// `Some(false)` for a disabled element; omitted when enabled.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// The platform role (macOS: AXTextField) behind the normalized `role`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ax_role: Option<String>,
+    /// The platform subrole; AXSecureTextField marks a password field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subrole: Option<String>,
     pub x: i64,
     pub y: i64,
     pub w: i64,
@@ -303,6 +310,11 @@ pub struct AxElements {
     pub table: String,
     pub frame_seq: u32,
     pub frame: [u32; 2],
+    /// The app the table was read from: set by a whole-screen client (the frontmost app).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub elements: Option<Vec<AxElement>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -496,6 +508,10 @@ pub enum BrainEvent {
     Error(ErrorEvent),
     AxQuery(AxQuery),
     TaskUpdated(TaskUpdated),
+    /// Text sent while a task ran was steered into it or queued.
+    TaskInput(TaskInput),
+    /// What rustfall remembers, after `memory.get`, `memory.set` or `memory.clear`.
+    MemoryState(MemoryState),
     Ink(InkDraw),
     LiveState(LiveState),
     LiveTranscript(LiveTranscript),
@@ -518,6 +534,8 @@ impl BrainEvent {
             ev::ERROR => BrainEvent::Error(data(&env)?),
             ev::AX_QUERY => BrainEvent::AxQuery(data(&env)?),
             ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
+            ev::TASK_INPUT => BrainEvent::TaskInput(data(&env)?),
+            ev::MEMORY_STATE => BrainEvent::MemoryState(data(&env)?),
             ev::INK_DRAW => BrainEvent::Ink(data(&env)?),
             ev::LIVE_STATE => BrainEvent::LiveState(data(&env)?),
             ev::LIVE_TRANSCRIPT => BrainEvent::LiveTranscript(data(&env)?),
@@ -542,6 +560,8 @@ pub fn encode(kind: &str, session: Option<&str>, ts: f64, id: u64, data: &impl S
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -569,5 +589,52 @@ mod tests {
             BrainEvent::parse(r#"{"type":"clock.report","data":{"cmd_id":"c"}}"#).unwrap(),
             BrainEvent::Other("clock.report".into())
         );
+    }
+
+    #[test]
+    fn parses_task_input_and_memory_state() {
+        let steered = r#"{"type":"task.input","id":"e","session":"s","ts":1,
+            "data":{"task_id":3,"action":"steered","text":"use the blue one"}}"#;
+        assert_eq!(
+            BrainEvent::parse(steered).unwrap(),
+            BrainEvent::TaskInput(TaskInput {
+                task_id: Some(json!(3)),
+                action: "steered".into(),
+                text: "use the blue one".into(),
+                position: None
+            })
+        );
+        let queued = r#"{"type":"task.input","id":"e","session":"s","ts":1,
+            "data":{"task_id":"4","action":"queued","text":"also open the calendar","position":2}}"#;
+        match BrainEvent::parse(queued).unwrap() {
+            BrainEvent::TaskInput(i) => assert_eq!((i.action.as_str(), i.position), ("queued", Some(2))),
+            other => panic!("{other:?}"),
+        }
+        // A brain that leaves the optional parts out still parses.
+        let bare = r#"{"type":"task.input","data":{"action":"steered","text":"x"}}"#;
+        assert!(matches!(BrainEvent::parse(bare).unwrap(), BrainEvent::TaskInput(i) if i.task_id.is_none()));
+        let memory = r#"{"type":"memory.state","id":"e","session":"s","ts":1,"data":{
+            "preferences":["Use British English"],"app_notes":{"mail":["Sign emails with Best, Sam"]},
+            "limits":{"preferences_chars":2000,"apps":10,"app_lines":5,"app_line_chars":200}}}"#;
+        match BrainEvent::parse(memory).unwrap() {
+            BrainEvent::MemoryState(m) => {
+                assert_eq!(m.preferences, ["Use British English"]);
+                assert_eq!(m.app_notes["mail"], ["Sign emails with Best, Sam"]);
+                assert_eq!(m.limits.unwrap()["apps"], 10);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(BrainEvent::parse(r#"{"type":"memory.state","data":{"preferences":"no"}}"#).is_err());
+    }
+
+    #[test]
+    fn task_updated_carries_the_outcome() {
+        let t = r#"{"type":"task.updated","data":{"task_id":2,"state":"stopped","title":"Tidy","outcome":"stuck"}}"#;
+        match BrainEvent::parse(t).unwrap() {
+            BrainEvent::TaskUpdated(t) => assert_eq!((t.state.as_str(), t.outcome.as_deref()), ("stopped", Some("stuck"))),
+            other => panic!("{other:?}"),
+        }
+        let old = r#"{"type":"task.updated","data":{"task_id":2,"state":"done","title":"Tidy"}}"#;
+        assert!(matches!(BrainEvent::parse(old).unwrap(), BrainEvent::TaskUpdated(t) if t.outcome.is_none()));
     }
 }

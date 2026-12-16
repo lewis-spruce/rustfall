@@ -68,6 +68,10 @@ pub enum UiEvent {
     Say(String),
     Label(LabelUpdated),
     Task(TaskUpdated),
+    /// Text sent while a task ran: steered into it, or queued.
+    TaskInput(TaskInput),
+    /// What rustfall remembers.
+    Memory(MemoryState),
     Error(ErrorEvent),
     /// A command's result, as sent to the brain.
     Result(CommandResult),

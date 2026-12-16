@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use rustfall_client_core::backend::Backends;
 use rustfall_client_core::privacy::CaptureScope;
-use rustfall_client_core::protocol::{CommandResult, ConfirmRequest, DEFAULT_BRAIN_URL, Mode, NackScope};
+use rustfall_client_core::protocol::{CommandResult, ConfirmRequest, DEFAULT_BRAIN_URL, MemoryClear, MemorySet, Mode, NackScope};
 use rustfall_client_core::runner::{self, Drive};
 use rustfall_client_core::safety::{Safety, UserEvent};
 use rustfall_client_core::session::{Client, ClientConfig};
@@ -97,6 +97,11 @@ pub enum SessionCommand {
     Audio(Vec<u8>),
     /// Push to talk released.
     EndAudio,
+    /// `task.activate`: resume a paused task, or continue one that ran out of time.
+    Activate(String),
+    MemoryGet,
+    MemorySet(MemorySet),
+    MemoryClear(MemoryClear),
     /// Close the connection and end the thread.
     Close,
 }
@@ -139,6 +144,18 @@ pub struct SessionHandle {
 impl SessionHandle {
     pub fn send_text(&self, text: &str) {
         let _ = self.tx.send(SessionCommand::SendText(text.into()));
+    }
+    pub fn activate_task(&self, task_id: &str) {
+        let _ = self.tx.send(SessionCommand::Activate(task_id.into()));
+    }
+    pub fn memory_get(&self) {
+        let _ = self.tx.send(SessionCommand::MemoryGet);
+    }
+    pub fn memory_set(&self, set: MemorySet) {
+        let _ = self.tx.send(SessionCommand::MemorySet(set));
+    }
+    pub fn memory_clear(&self, clear: MemoryClear) {
+        let _ = self.tx.send(SessionCommand::MemoryClear(clear));
     }
     pub fn confirm(&self, confirm_id: &str, approved: bool) {
         let _ = self.tx.send(SessionCommand::Confirm { confirm_id: confirm_id.into(), approved });
@@ -241,7 +258,11 @@ impl Ui for ChannelUi {
             }
             UiEvent::Result(r) => SessionEvent::Result(r),
             UiEvent::Note(n) => SessionEvent::Note(n),
-            UiEvent::Error(e) => SessionEvent::Note(format!("brain error {}: {}", e.code, e.message)),
+            // The app shows the message when a task ends in an error.
+            UiEvent::Error(e) => {
+                self.emit(SessionEvent::Show(UiEvent::Error(e.clone())));
+                SessionEvent::Note(format!("brain error {}: {}", e.code, e.message))
+            }
             UiEvent::Interrupted { scope: NackScope::Escape, released } => SessionEvent::Stopped { released },
             UiEvent::Interrupted { .. } => SessionEvent::Paused,
             UiEvent::Voice(pcm) => {
@@ -437,6 +458,10 @@ where
                 Ok(SessionCommand::Confirm { confirm_id, approved }) => c.reply_confirm(&confirm_id, approved)?,
                 Ok(SessionCommand::StartLive(p)) => c.start_live(p)?,
                 Ok(SessionCommand::StopLive) => c.stop_live()?,
+                Ok(SessionCommand::Activate(id)) => c.activate_task(&id)?,
+                Ok(SessionCommand::MemoryGet) => c.memory_get()?,
+                Ok(SessionCommand::MemorySet(m)) => c.memory_set(&m)?,
+                Ok(SessionCommand::MemoryClear(m)) => c.memory_clear(&m)?,
                 Ok(SessionCommand::Audio(chunk)) => c.send_audio(&chunk)?,
                 Ok(SessionCommand::EndAudio) => c.end_audio()?,
                 Ok(SessionCommand::Close) | Err(TryRecvError::Disconnected) => return Ok(false),

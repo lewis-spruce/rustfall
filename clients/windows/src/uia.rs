@@ -84,6 +84,8 @@ pub fn to_ax(e: &UiaElement, start_time: &dyn Fn(u32) -> Option<u64>) -> AxNode 
         enabled: e.is_enabled,
         secure: e.is_password,
         owner: start_time(e.process_id).map(|start_time| TargetBinding { pid: e.process_id, start_time }),
+        ax_role: None,
+        subrole: None,
         rect: e.rect,
         children: if e.is_password { Vec::new() } else { e.children.iter().map(|c| to_ax(c, start_time)).collect() },
         // The backend wraps its OS element here when it builds the tree.

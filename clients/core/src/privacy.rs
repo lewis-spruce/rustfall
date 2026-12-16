@@ -164,6 +164,10 @@ pub struct AxNode {
     /// Password or other protected text: never listed, nor anything under it.
     pub secure: bool,
     pub owner: Option<TargetBinding>,
+    /// The platform role behind `role` (macOS: AXTextField), when the OS has one.
+    pub ax_role: Option<String>,
+    /// The platform subrole (macOS: AXSecureTextField on a password field).
+    pub subrole: Option<String>,
     pub rect: [i64; 4],
     pub children: Vec<AxNode>,
     /// The OS element, for acting on it once it is listed.
@@ -171,6 +175,8 @@ pub struct AxNode {
 }
 
 pub const MAX_ELEMENTS: usize = 150;
+/// The platform subrole the brain reads as "password field".
+pub const SECURE_SUBROLE: &str = "AXSecureTextField";
 const CONTROLS: [&str; 11] =
     ["button", "field", "link", "tab", "menuitem", "cell", "row", "checkbox", "radio", "combobox", "slider"];
 const CONTENT: [&str; 2] = ["text", "image"];
@@ -190,9 +196,26 @@ pub fn element_rows(
     binding: TargetBinding,
     frame: [u32; 2],
 ) -> (Vec<(AxElement, Option<ElementHandle>)>, bool) {
+    rows(roots, binding, frame, false)
+}
+
+/// [`element_rows`] for the frontmost app of a whole-screen session. A secure
+/// field is listed, without its value and with nothing below it, marked
+/// `AXSecureTextField`: the brain's safety rules then ask before typing into it
+/// instead of treating a click on it as landing nowhere.
+pub fn front_rows(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) -> (Vec<(AxElement, Option<ElementHandle>)>, bool) {
+    rows(roots, binding, frame, true)
+}
+
+fn rows(
+    roots: &[AxNode],
+    binding: TargetBinding,
+    frame: [u32; 2],
+    secure_markers: bool,
+) -> (Vec<(AxElement, Option<ElementHandle>)>, bool) {
     let mut found: Vec<(u8, &AxNode)> = Vec::new();
-    fn walk<'a>(n: &'a AxNode, binding: TargetBinding, frame: [u32; 2], out: &mut Vec<(u8, &'a AxNode)>) {
-        if n.secure || n.owner != Some(binding) {
+    fn walk<'a>(n: &'a AxNode, binding: TargetBinding, frame: [u32; 2], markers: bool, out: &mut Vec<(u8, &'a AxNode)>) {
+        if n.owner != Some(binding) || (n.secure && !markers) {
             return; // the whole subtree
         }
         let (cx, cy) = (n.rect[0] + n.rect[2] / 2, n.rect[1] + n.rect[3] / 2);
@@ -207,12 +230,15 @@ pub fn element_rows(
         if let (Some(g), true) = (group, inside) {
             out.push((g, n));
         }
+        if n.secure {
+            return; // listed as a marker only: nothing under it
+        }
         for c in &n.children {
-            walk(c, binding, frame, out);
+            walk(c, binding, frame, markers, out);
         }
     }
     for r in roots {
-        walk(r, binding, frame, &mut found);
+        walk(r, binding, frame, secure_markers, &mut found);
     }
     found.sort_by_key(|(g, n)| (*g, n.rect[1], n.rect[0]));
     let truncated = found.len() > MAX_ELEMENTS;
@@ -228,8 +254,11 @@ pub fn element_rows(
                 label: n.label.clone(),
                 placeholder: n.placeholder.clone(),
                 id: n.id.clone(),
-                value: n.value.clone(),
+                // A secure field's value is never sent, whatever the backend read.
+                value: if n.secure { None } else { n.value.clone() },
                 enabled: (!n.enabled).then_some(false),
+                ax_role: n.ax_role.clone(),
+                subrole: if n.secure { Some(SECURE_SUBROLE.to_string()) } else { n.subrole.clone() },
                 x: n.rect[0],
                 y: n.rect[1],
                 w: n.rect[2],

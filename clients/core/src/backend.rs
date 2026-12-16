@@ -83,7 +83,24 @@ pub enum AxAction {
     Insert(String),
 }
 
+/// The app in front, as the OS names it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frontmost {
+    pub binding: TargetBinding,
+    pub name: String,
+    pub bundle: Option<String>,
+}
+
 pub trait Accessibility {
+    /// Whether [`Accessibility::frontmost`] works here: a whole-screen session
+    /// then advertises `ax.elements.frontmost` and sends the frontmost app's tables.
+    fn reads_frontmost(&self) -> bool {
+        false
+    }
+    /// The app in front now (whole-screen sessions only).
+    fn frontmost(&mut self) -> Option<Frontmost> {
+        None
+    }
     /// The bound target's accessibility tree, rects in pixels of the frame
     /// that shows `region` at `frame` size, each node with its handle. Reads
     /// only that process. Windows: UI Automation. Linux: AT-SPI.

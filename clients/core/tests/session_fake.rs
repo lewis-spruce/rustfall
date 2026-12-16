@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use rustfall_client_core::backend::{Change, OpenHow};
+use rustfall_client_core::backend::{Change, Frontmost, OpenHow};
 use rustfall_client_core::fakes::{self, Block, FakeHandles};
 use rustfall_client_core::lines::Button;
 use rustfall_client_core::media::{self, MediaKind};
@@ -668,4 +668,109 @@ fn at_a_person_s_pace_it_reaches_the_point_then_types_a_letter_at_a_time() {
         .filter_map(|(_, e)| if let PlannedEvent::Unicode { text } = e { Some(text.clone()) } else { None })
         .collect();
     assert_eq!(typed, ["h", "é", "y"]);
+}
+
+#[test]
+fn steered_and_queued_input_and_memory_reach_the_ui() {
+    let ui = RecUi::default();
+    let events = ui.events.clone();
+    let (mut c, mut brain, _h, _) = session_with(Mode::DryRun, false, |_| {}, Some(ui));
+    c.send_text("also open the calendar").unwrap();
+    assert_eq!(brain.expect("input.text.append"), json!({"text": "also open the calendar"}));
+    brain.say("task.input", json!({"task_id": 3, "action": "queued", "text": "open the calendar", "position": 2}));
+    assert!(matches!(c.pump(T).unwrap(), Some(BrainEvent::TaskInput(i)) if i.position == Some(2)));
+    brain.say("task.input", json!({"task_id": 3, "action": "steered", "text": "use the blue one"}));
+    c.pump(T).unwrap();
+    brain.say("task.updated", json!({"task_id": 3, "state": "stopped", "title": "Tidy", "outcome": "timeout"}));
+    c.pump(T).unwrap();
+
+    c.memory_get().unwrap();
+    assert_eq!(brain.expect("memory.get"), json!({}));
+    c.memory_set(&MemorySet { preferences: Some(vec!["Use British English".into()]), app_notes: None }).unwrap();
+    assert_eq!(brain.expect("memory.set"), json!({"preferences": ["Use British English"]}));
+    c.memory_clear(&MemoryClear { scope: Some("app_notes".into()), app: Some("Mail".into()) }).unwrap();
+    assert_eq!(brain.expect("memory.clear"), json!({"scope": "app_notes", "app": "Mail"}));
+    c.activate_task("3").unwrap();
+    assert_eq!(brain.expect("task.activate"), json!({"task_id": "3"}));
+    brain.say("memory.state", json!({"preferences": ["Use British English"], "app_notes": {"mail": ["Sign off Best"]}}));
+    c.pump(T).unwrap();
+
+    let e = events.borrow();
+    assert!(e.iter().any(|e| matches!(e, UiEvent::TaskInput(i) if i.action == "queued" && i.position == Some(2))));
+    assert!(e.iter().any(|e| matches!(e, UiEvent::TaskInput(i) if i.action == "steered" && i.position.is_none())));
+    assert!(e.iter().any(|e| matches!(e, UiEvent::Task(t) if t.outcome.as_deref() == Some("timeout"))));
+    assert!(e.iter().any(|e| matches!(e, UiEvent::Memory(m) if m.app_notes["mail"] == ["Sign off Best"])));
+}
+
+// ------------------------------------------------------------ whole-screen tables
+
+const FRONT: TargetBinding = TargetBinding { pid: 77, start_time: 8 };
+
+fn front_session(front: Option<&str>) -> (Client<MemTransport>, Brain, FakeHandles, Value) {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h) = fakes::backends(None);
+    *h.front.borrow_mut() = front.map(|n| Frontmost { binding: FRONT, name: n.into(), bundle: Some("com.example.app".into()) });
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "rustfall/0.2"}));
+    let mut c = Client::new(ClientConfig::new("rustfall-test/0.1"), client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    let create = brain.expect("session.create");
+    (c, brain, h, create)
+}
+
+fn node(role: &str, title: &str, rect: [i64; 4]) -> AxNode {
+    AxNode { role: role.into(), title: Some(title.into()), enabled: true, owner: Some(FRONT), rect, ..Default::default() }
+}
+
+#[test]
+fn a_whole_screen_session_sends_the_frontmost_apps_table_without_password_values() {
+    let (mut c, mut brain, h, create) = front_session(Some("Notes"));
+    assert_eq!(create["capabilities"], json!(["ax.query", "ax.elements", "ax.elements.frontmost"]));
+    assert!(create.get("target_app").is_none_or(Value::is_null));
+    let mut pw = node("field", "Password", [10, 50, 200, 20]);
+    pw.secure = true;
+    pw.value = Some("hunter2".into());
+    pw.ax_role = Some("AXTextField".into());
+    pw.children.push(node("text", "under the password", [12, 52, 10, 10]));
+    let mut search = node("field", "Search", [10, 10, 200, 20]);
+    search.ax_role = Some("AXTextField".into());
+    let mut other = node("button", "Other app", [10, 90, 50, 20]);
+    other.owner = Some(TargetBinding { pid: 1, start_time: 1 });
+    h.tree.borrow_mut().extend([search, pw, node("button", "Send", [10, 100, 50, 20]), other]);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let table = brain.expect("ax.elements");
+    assert_eq!((table["app"].clone(), table["bundle"].clone()), (json!("Notes"), json!("com.example.app")));
+    let els = table["elements"].as_array().unwrap();
+    let titles: Vec<_> = els.iter().map(|e| e["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["Search", "Password", "Send"], "another process and what is under a password field are not listed");
+    assert_eq!(els[0]["ax_role"], json!("AXTextField"));
+    assert_eq!(els[1]["subrole"], json!("AXSecureTextField"));
+    assert!(els[1].get("value").is_none(), "{}", els[1]);
+    assert_eq!(*h.ax_reads.borrow(), vec![FRONT], "only the frontmost app is read");
+    // Same table again: unchanged. A different frontmost app is a new table.
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let again = brain.expect("ax.elements");
+    assert_eq!((again["unchanged"].clone(), again["app"].clone()), (json!(true), json!("Notes")));
+    h.front.borrow_mut().as_mut().unwrap().name = "Mail".into();
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let next = brain.expect("ax.elements");
+    assert_eq!((next["app"].clone(), next.get("unchanged").is_none()), (json!("Mail"), true));
+}
+
+#[test]
+fn a_backend_that_cannot_name_the_frontmost_app_sends_no_tables() {
+    let (mut c, mut brain, h, create) = front_session(None);
+    assert_eq!(create["capabilities"], json!(["ax.query"]));
+    h.tree.borrow_mut().push(node("button", "Send", [10, 100, 50, 20]));
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    assert!(brain.idle());
+    assert!(h.ax_reads.borrow().is_empty());
 }

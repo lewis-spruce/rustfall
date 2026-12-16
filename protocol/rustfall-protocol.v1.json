@@ -23,7 +23,7 @@
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out"],
+  "x-capabilities": ["ax.query", "ax.elements", "ax.elements.frontmost", "live", "voice.out"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "bad_command", "guide_mode", "off_target_app", "open_not_found", "open_failed", "open_timeout"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay", "workspace"],
   "$ref": "#/$defs/Envelope",
@@ -193,7 +193,7 @@
     },
     "ClientState": {
       "x-events": ["client.state"], "x-direction": "client-to-brain",
-      "description": "Sent on change. With a target app, frontmost_app is the target's name or null: another app's name is never sent.",
+      "description": "Sent on change. With a target app, frontmost_app is the target's name or null: another app's name is never sent. A whole-screen client with ax.elements.frontmost sends the frontmost app's name.",
       "type": "object", "required": ["held", "pointer"], "additionalProperties": false,
       "properties": {
         "held": {"type": "array", "items": {"type": "string"}},
@@ -229,7 +229,7 @@
     },
     "AXElement": {
       "x-direction": "client-to-brain",
-      "description": "One element of the target app. Secure (password) fields and everything under them are never listed.",
+      "description": "One element of the target app (a whole-screen client: of the frontmost app). A secure (password) field never carries a value and nothing under it is listed; a whole-screen client lists the field itself with subrole AXSecureTextField, so the brain asks before typing into it.",
       "type": "object", "required": ["role", "x", "y", "w", "h"], "additionalProperties": false,
       "properties": {
         "n": {"type": "integer", "minimum": 1},
@@ -240,6 +240,8 @@
         "id": {"type": "string"},
         "value": {"type": "string"},
         "enabled": {"type": "boolean"},
+        "ax_role": {"type": "string", "maxLength": 64, "description": "The platform role (macOS: AXTextField) when role is the normalized one. The brain's safety rules read it."},
+        "subrole": {"type": "string", "maxLength": 64, "description": "The platform subrole; AXSecureTextField marks a password field."},
         "x": {"type": "integer"}, "y": {"type": "integer"}, "w": {"type": "integer"}, "h": {"type": "integer"}
       },
       "examples": [{"n": 2, "role": "field", "placeholder": "Search", "enabled": false, "x": 10, "y": 20, "w": 200, "h": 24}]
@@ -258,12 +260,14 @@
     },
     "AXElements": {
       "x-events": ["ax.elements"], "x-direction": "client-to-brain",
-      "description": "Only from a client bound to one target app (pid plus start time).",
+      "description": "From a client bound to one target app (pid plus start time), or, with the ax.elements.frontmost capability, from a whole-screen client: then the table is of the frontmost app and names it in app. The brain uses a whole-screen table only for safety checks, only while app is the frontmost app and the table is for the newest frame.",
       "type": "object", "required": ["table", "frame_seq", "frame"], "additionalProperties": false,
       "properties": {
         "table": {"type": "string"},
         "frame_seq": {"type": "integer", "minimum": 0, "maximum": 4294967295},
         "frame": {"$ref": "#/$defs/Size"},
+        "app": {"type": "string", "minLength": 1, "maxLength": 256, "description": "The app the table was read from. Required from a whole-screen client."},
+        "bundle": {"type": "string", "maxLength": 256},
         "elements": {"type": "array", "maxItems": 150, "items": {"$ref": "#/$defs/AXElement"}},
         "truncated": {"type": "boolean"},
         "unchanged": {"type": "boolean"}

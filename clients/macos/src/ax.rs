@@ -15,7 +15,7 @@ use std::ptr::NonNull;
 use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
 use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CGPoint, CGSize};
 
-use rustfall_client_core::backend::{Accessibility, AxAction, ElementHandle};
+use rustfall_client_core::backend::{Accessibility, AxAction, ElementHandle, Frontmost};
 use rustfall_client_core::privacy::{ProcessProbe, TargetBinding};
 use rustfall_client_core::protocol::{AxElement, Mode};
 use rustfall_client_core::safety::Cancel;
@@ -459,6 +459,18 @@ impl Accessibility for MacAccessibility {
         unsafe { el.0.set_messaging_timeout(FOCUS_TIMEOUT_S) };
         let f = el.frame()?;
         (f[2] > 0.0 && f[3] > 0.0).then_some(f)
+    }
+
+    fn reads_frontmost(&self) -> bool {
+        true
+    }
+
+    /// The app in front, pinned by pid and start time like a Private target.
+    fn frontmost(&mut self) -> Option<Frontmost> {
+        let app = crate::sys::frontmost_app()?;
+        let binding = binding_of(app.pid)?;
+        let name = app.name.clone().or(app.executable.clone()).or(app.bundle_id.clone())?;
+        Some(Frontmost { binding, name, bundle: app.bundle_id })
     }
 
     fn tree(

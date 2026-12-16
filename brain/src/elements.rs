@@ -6,7 +6,9 @@
 //! may act on an element by id (`press #12`, `type #7 "Jev"`, `focus #3`).
 //!
 //! Privacy: tables are accepted only from a client that limits capture and
-//! input to one target app. Elements whose centre is outside the frame are
+//! input to one target app, or from a whole-screen client that advertises
+//! `ax.elements.frontmost`: its tables are of the frontmost app, name it, and
+//! serve the safety gate only (see [`ElementStore::screen`]). Elements whose centre is outside the frame are
 //! dropped here as well, so nothing the screenshot does not show reaches a
 //! model through the table. Secure (password) fields never carry a value:
 //! the client does not read them, and a value that arrives anyway is dropped.
@@ -79,6 +81,8 @@ pub struct ElementTable {
     /// in the client's order
     pub elements: Vec<(i64, Element)>,
     pub truncated: bool,
+    /// The app the table was read from (whole-screen clients name it).
+    pub app: Option<String>,
     pub t: Instant,
 }
 
@@ -199,6 +203,12 @@ pub fn parse_table(data: &Value) -> Result<ElementTable> {
         if ew <= 0 || eh <= 0 || !(0 <= cx && cx < w && 0 <= cy && cy < h) {
             continue; // not on the frame: the model cannot see it, so it does not get it
         }
+        // The platform role (AXTextField) is what the safety rules know; the
+        // normalized one (field) cannot tell a text area from a search field.
+        let role = match clean_text(e.get("ax_role")).filter(|r| r.starts_with("AX")) {
+            Some(ax) => ax,
+            None => role,
+        };
         let role = take_chars(&role, 64).to_string();
         let secure = SECURE_ROLES.contains(&role.as_str())
             || e.get("subrole").and_then(Value::as_str).is_some_and(|s| SECURE_ROLES.contains(&s));
@@ -235,6 +245,7 @@ pub fn parse_table(data: &Value) -> Result<ElementTable> {
         height: h,
         elements: out,
         truncated: data.get("truncated") == Some(&Value::Bool(true)) || capped,
+        app: clean_text(data.get("app")),
         t: Instant::now(),
     })
 }
@@ -245,11 +256,43 @@ pub fn parse_table(data: &Value) -> Result<ElementTable> {
 pub struct ElementStore {
     inner: Mutex<(Option<ElementTable>, u64)>,
     changed: Notify,
+    /// Whole-screen client: its tables are of the frontmost app.
+    screen: Mutex<Screen>,
+}
+
+/// What a whole-screen session knows about the app in front.
+#[derive(Default)]
+struct Screen {
+    on: bool,
+    /// `client.state.frontmost_app`, when the client sends it.
+    frontmost: Option<String>,
 }
 
 impl ElementStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Whole-screen mode: a table names its app and counts only while that is
+    /// the frontmost app and (for the planner) it is for the newest frame, so a
+    /// table of the app the user just left never describes the screen.
+    pub fn screen(&self, on: bool) {
+        self.screen.lock().unwrap().on = on;
+    }
+
+    /// `client.state.frontmost_app`. A table of another app is not used.
+    pub fn set_frontmost(&self, app: Option<String>) {
+        self.screen.lock().unwrap().frontmost = app;
+    }
+
+    fn is_screen(&self) -> bool {
+        self.screen.lock().unwrap().on
+    }
+
+    /// May this table describe the screen now?
+    fn usable(&self, t: &ElementTable) -> bool {
+        let s = self.screen.lock().unwrap();
+        !s.on || (t.app.is_some() && s.frontmost.as_ref().is_none_or(|f| Some(f) == t.app.as_ref()))
     }
 
     pub fn latest(&self) -> Option<ElementTable> {
@@ -278,7 +321,8 @@ impl ElementStore {
             let mut hit = false;
             if let (Some(t), Some(seq)) = (g.0.as_mut(), seq) {
                 let same_frame = data.get("frame") == Some(&serde_json::json!([t.width, t.height]));
-                if data.get("table").and_then(Value::as_str) == Some(t.table.as_str()) && same_frame {
+                let same_app = clean_text(data.get("app")) == t.app;
+                if data.get("table").and_then(Value::as_str) == Some(t.table.as_str()) && same_frame && same_app {
                     t.frame_seq = t.frame_seq.max(seq);
                     hit = true;
                 }
@@ -299,7 +343,13 @@ impl ElementStore {
     }
 
     pub fn for_frame(&self, width: i64, height: i64) -> Option<ElementTable> {
-        self.inner.lock().unwrap().0.clone().filter(|t| t.fits(width, height))
+        self.inner.lock().unwrap().0.clone().filter(|t| t.fits(width, height) && self.usable(t))
+    }
+
+    /// [`ElementStore::for_frame`], and in whole-screen mode only a table read
+    /// at or after frame `seq`.
+    pub fn for_frame_at(&self, seq: i64, width: i64, height: i64) -> Option<ElementTable> {
+        self.for_frame(width, height).filter(|t| !self.is_screen() || t.frame_seq >= seq)
     }
 
     /// The newest table for this frame size, waiting (bounded) for one read
@@ -322,7 +372,7 @@ impl ElementStore {
                 break;
             }
         }
-        self.for_frame(width, height)
+        self.for_frame_at(seq, width, height)
     }
 }
 
