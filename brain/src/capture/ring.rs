@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
+use tokio::sync::Notify;
 
 use crate::types::Frame;
 
@@ -14,17 +15,29 @@ pub trait FrameSource: Send + Sync {
     fn newest(&self) -> Option<Frame>;
     fn wait_first(&self, timeout: f64) -> BoxFuture<'_, Option<Frame>>;
     fn wait_change_after(&self, t: f64, timeout: f64) -> BoxFuture<'_, Option<Frame>>;
+    /// Wait for the first changed frame after `t` (at most `first_timeout`),
+    /// then until no further changed frame has arrived for `quiet` seconds
+    /// (the screen settled) or `cap` seconds passed since the call. None when
+    /// nothing changed in time. Sources without a clock of their own just
+    /// report the first change.
+    fn wait_stable_after(&self, t: f64, first_timeout: f64, _quiet: f64, _cap: f64) -> BoxFuture<'_, Option<Frame>> {
+        self.wait_change_after(t, first_timeout)
+    }
 }
 
 struct Inner {
     frames: VecDeque<Frame>,
     seq: u64,
     last_changed_t: Option<f64>,
+    /// When (on this machine's clock) the newest changed frame arrived.
+    last_change_at: Option<Instant>,
 }
 
 pub struct FrameRing {
     size: usize,
     inner: Mutex<Inner>,
+    /// Woken on every push, so waiters do not poll.
+    pushed: Notify,
 }
 
 impl Default for FrameRing {
@@ -35,7 +48,11 @@ impl Default for FrameRing {
 
 impl FrameRing {
     pub fn new(size: usize) -> Self {
-        FrameRing { size: size.max(1), inner: Mutex::new(Inner { frames: VecDeque::new(), seq: 0, last_changed_t: None }) }
+        FrameRing {
+            size: size.max(1),
+            inner: Mutex::new(Inner { frames: VecDeque::new(), seq: 0, last_changed_t: None, last_change_at: None }),
+            pushed: Notify::new(),
+        }
     }
 
     pub fn push(&self, mut frame: Frame) -> Frame {
@@ -50,11 +67,14 @@ impl FrameRing {
         frame.seq = g.seq;
         if frame.changed {
             g.last_changed_t = Some(frame.t);
+            g.last_change_at = Some(Instant::now());
         }
         if g.frames.len() == self.size {
             g.frames.pop_front();
         }
         g.frames.push_back(frame.clone());
+        drop(g);
+        self.pushed.notify_waiters();
     }
 
     /// Merge client-sent metadata into the kept frame with this sequence
@@ -93,9 +113,13 @@ impl FrameRing {
     }
 
     pub async fn wait_for(&self, pred: impl Fn(&Frame) -> bool, timeout: f64) -> Option<Frame> {
-        let poll = Duration::from_millis(15);
         let deadline = Instant::now() + Duration::from_secs_f64(timeout.max(0.0));
         loop {
+            // Register before looking, so a push between the look and the
+            // wait is not lost.
+            let notified = self.pushed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if let Some(f) = self.inner.lock().unwrap().frames.iter().find(|f| pred(f)).cloned() {
                 return Some(f);
             }
@@ -103,8 +127,33 @@ impl FrameRing {
             if now >= deadline {
                 return None;
             }
-            tokio::time::sleep(poll.min(deadline - now)).await;
+            let _ = tokio::time::timeout(deadline - now, notified).await;
         }
+    }
+
+    /// See [`FrameSource::wait_stable_after`].
+    pub async fn wait_stable(&self, t: f64, first_timeout: f64, quiet: f64, cap: f64) -> Option<Frame> {
+        let start = Instant::now();
+        self.wait_for(move |f| f.changed && f.t > t, first_timeout).await?;
+        let cap_at = start + Duration::from_secs_f64(cap.max(0.0));
+        let quiet = Duration::from_secs_f64(quiet.max(0.0));
+        loop {
+            let notified = self.pushed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let quiet_end = self.inner.lock().unwrap().last_change_at.map(|at| at + quiet);
+            let now = Instant::now();
+            if now >= cap_at {
+                break;
+            }
+            let until = match quiet_end {
+                Some(end) if end > now => end.min(cap_at),
+                _ => break,
+            };
+            // A newer change moves `quiet_end`; a timeout re-checks it.
+            let _ = tokio::time::timeout(until - now, notified).await;
+        }
+        self.newest()
     }
 }
 
@@ -122,5 +171,8 @@ impl FrameSource for FrameRing {
     }
     fn wait_change_after(&self, t: f64, timeout: f64) -> BoxFuture<'_, Option<Frame>> {
         Box::pin(self.wait_for(move |f| f.changed && f.t > t, timeout))
+    }
+    fn wait_stable_after(&self, t: f64, first_timeout: f64, quiet: f64, cap: f64) -> BoxFuture<'_, Option<Frame>> {
+        Box::pin(self.wait_stable(t, first_timeout, quiet, cap))
     }
 }
