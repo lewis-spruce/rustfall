@@ -101,6 +101,12 @@ pub trait Accessibility {
         action: &AxAction,
         cancel: &Cancel,
     ) -> Result<&'static str, String>;
+    /// The focused element's frame in global points, `[x, y, w, h]`: the
+    /// bound target's, or with none the frontmost app's. Only for the UI to
+    /// show where keys land; never sent to the brain. Must answer fast.
+    fn focused(&mut self, _target: Option<TargetBinding>) -> Option<[f64; 4]> {
+        None
+    }
 }
 
 pub trait Input {

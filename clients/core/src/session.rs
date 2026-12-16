@@ -562,20 +562,34 @@ impl<T: Transport> Client<T> {
         released
     }
 
-    /// Tell the UI which command runs next and, for a pointer command, where
-    /// (global points), so an overlay can show where it will act.
+    /// Tell the UI which command runs next and where on screen it acts
+    /// (global points), so an overlay can show it: the point of a pointer
+    /// line, the element of an element line, the focused field for keys.
     fn announce(&mut self, c: &WireCommand) {
-        let at = match lines::parse(&c.line) {
-            Ok(
-                Line::Click { x, y, .. }
-                | Line::Double { x, y }
-                | Line::Move { x, y }
-                | Line::Scroll { x, y, .. }
-                | Line::Drag { x1: x, y1: y, .. },
-            ) => self.mapping_for(c).and_then(|m| m.to_global(x, y).ok()),
-            _ => None,
-        };
+        let line = lines::parse(&c.line).ok();
+        let at = line.as_ref().and_then(|l| self.where_acts(c, l));
         self.emit(UiEvent::Command { cmd_id: c.cmd_id.clone(), line: c.line.clone(), at });
+    }
+
+    fn where_acts(&mut self, c: &WireCommand, line: &Line) -> Option<(f64, f64)> {
+        if let Some((x, y)) = line.point() {
+            return self.mapping_for(c)?.to_global(x, y).ok();
+        }
+        match line {
+            Line::PressElement { .. } | Line::TypeElement { .. } | Line::FocusElement { .. } => {
+                let r = c.element.as_ref()?;
+                let (_, table) = self.tables.iter().find(|(t, _)| *t == r.table)?;
+                let (el, _) = table.iter().find(|(e, _)| e.n == Some(r.n))?;
+                let m = self.mapping_for(c).or_else(|| self.frames.back().map(|(_, m)| *m))?;
+                let (x, y) = m.clamp(el.x + el.w / 2, el.y + el.h / 2);
+                m.to_global(x, y).ok()
+            }
+            Line::Type { .. } | Line::Press { .. } | Line::Hold { .. } => {
+                let [x, y, w, h] = self.b.ax.focused(self.binding())?;
+                Some((x + w / 2.0, y + h / 2.0))
+            }
+            _ => None,
+        }
     }
 
     fn execute(&mut self, c: &WireCommand, cancel: &Cancel) -> CommandResult {

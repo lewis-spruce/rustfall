@@ -439,7 +439,28 @@ fn attach(raw: &AxRaw, node: &mut rustfall_client_core::privacy::AxNode, handles
     }
 }
 
+/// Seconds one app may take to say where its focus is: the overlay asks
+/// before each key command, so a hung app must not hold the command up.
+const FOCUS_TIMEOUT_S: f32 = 0.1;
+
 impl Accessibility for MacAccessibility {
+    fn focused(&mut self, target: Option<TargetBinding>) -> Option<[f64; 4]> {
+        // SAFETY: each call creates a reference to an accessibility element.
+        let root = unsafe {
+            match target {
+                Some(t) => AXUIElement::new_application(t.pid as i32),
+                None => AXUIElement::new_system_wide(),
+            }
+        };
+        // SAFETY: plain setter on a valid element.
+        unsafe { root.set_messaging_timeout(FOCUS_TIMEOUT_S) };
+        let el = AxNode(root).focused()?;
+        // SAFETY: as above, on the element the app returned.
+        unsafe { el.0.set_messaging_timeout(FOCUS_TIMEOUT_S) };
+        let f = el.frame()?;
+        (f[2] > 0.0 && f[3] > 0.0).then_some(f)
+    }
+
     fn tree(
         &mut self,
         target: TargetBinding,
