@@ -1038,10 +1038,61 @@ impl<'a> LineParser<'a> {
     }
 }
 
-/// Split lines a model glued together without a newline, after a closing
-/// quote: `open "Slack"say "Hi"` -> `open "Slack"`, `say "Hi"`. Otherwise the
-/// rest would become part of the quoted text (an app named `Slack"say "Hi`).
+/// Split lines a model glued together without a newline: after a closing
+/// quote (`open "Slack"say "Hi"` -> `open "Slack"`, `say "Hi"`, or the rest
+/// would become part of the quoted text), after a number (`wait 7000press
+/// return`) and after a key name (`press returntype "x"`).
 pub fn unglue(line: &str) -> Vec<&str> {
+    unglue_quotes(line).into_iter().flat_map(unglue_bare).collect()
+}
+
+/// Lines whose arguments are numbers and key names only, so a verb right
+/// behind a digit or a key name cannot be part of them.
+const BARE_ARG_VERBS: &[&str] = &["move", "click", "double", "drag", "scroll", "wait", "press", "hold", "release", "inspect", "focus"];
+/// Key names a model glues the next verb to (`press returnwait 500`).
+const GLUE_KEYS: &[&str] = &[
+    "return", "enter", "tab", "escape", "space", "delete", "backspace", "up", "down", "left", "right", "pageup", "pagedown",
+    "home", "end",
+];
+
+/// `wait 7000press return` -> `wait 7000`, `press return`; `press returntype
+/// "x"` -> `press return`, `type "x"`. Only on lines of bare arguments, and
+/// only where a whole verb follows.
+fn unglue_bare(line: &str) -> Vec<&str> {
+    let first = line.trim_start().split([' ', '"']).next().unwrap_or("");
+    if !BARE_ARG_VERBS.contains(&first) {
+        return vec![line];
+    }
+    // The arguments are bare up to the first quote; what follows belongs to the glued verb.
+    let bare_end = line.find('"').unwrap_or(line.len());
+    let lower = line.to_ascii_lowercase();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (i, _) in line.char_indices().skip(1).take_while(|(i, _)| *i < bare_end) {
+        if i <= start {
+            continue;
+        }
+        let rest = &line[i..];
+        let Some(verb) = VERBS.iter().filter(|v| rest.starts_with(**v)).max_by_key(|v| v.len()) else { continue };
+        let after = &rest[verb.len()..];
+        if !(after.is_empty() || after.starts_with(' ') || after.starts_with('"')) {
+            continue;
+        }
+        let before = &lower[start..i];
+        let digit = before.ends_with(|c: char| c.is_ascii_digit());
+        let key = GLUE_KEYS.iter().any(|k| {
+            before.ends_with(k) && before[..before.len() - k.len()].ends_with([' ', '+']) && before.trim_start().starts_with("press ")
+        });
+        if digit || key {
+            parts.push(&line[start..i]);
+            start = i;
+        }
+    }
+    parts.push(&line[start..]);
+    parts
+}
+
+fn unglue_quotes(line: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut start = 0;
     let mut quotes = 0;

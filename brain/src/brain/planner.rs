@@ -1210,6 +1210,7 @@ impl Brain {
                 let mut retried = false;
                 let mut line_start: Option<f64> = None;
                 let mut before: Vec<String> = Vec::new();
+                let mut prev_wait = false;
                 let mut handle = |parsed: Vec<Parsed>, now: f64, ls: Option<f64>| {
                     let headers_t = self.provider.timing().and_then(|t| t.headers_at).map(|h| self.clock.from_instant(h));
                     for p in parsed {
@@ -1228,6 +1229,13 @@ impl Brain {
                             }
                             Parsed::Command(c) => c,
                         };
+                        // `wait 7000` twice in a row is one wait written twice.
+                        if c.verb == "wait" && std::mem::replace(&mut prev_wait, true) {
+                            self.say(&format!("ignored repeated wait: {}", c.raw));
+                            self.log("repeated_wait", J::obj().with("turn", turn).with("raw", c.raw.as_str()));
+                            continue;
+                        }
+                        prev_wait = c.verb == "wait";
                         let n_cmds = queued.fetch_add(1, Ordering::SeqCst) + 1;
                         let mut t = ActionTiming::new(turn, n_cmds, c.raw.clone());
                         t.frame_t = Some(obs_t);

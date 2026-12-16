@@ -154,3 +154,30 @@ fn lines_glued_after_a_closing_quote_are_split() {
         .collect();
     assert_eq!(cmds, [r#"open "Slack""#, r#"say "Hi""#]);
 }
+
+#[test]
+fn lines_glued_after_a_number_or_a_key_name_are_split() {
+    use rustfall_brain::commands::unglue;
+    assert_eq!(unglue("wait 7000press return"), ["wait 7000", "press return"]);
+    assert_eq!(unglue("click 10 20type \"hi\""), ["click 10 20", "type \"hi\""]);
+    assert_eq!(unglue(r#"press returntype "https://lichess.org""#), ["press return", r#"type "https://lichess.org""#]);
+    assert_eq!(unglue("press cmd+tab"), ["press cmd+tab"]);
+    assert_eq!(unglue("press returnwait 500"), ["press return", "wait 500"]);
+    // The closing-quote split still works beside them.
+    assert_eq!(unglue(r#"open "Zen"press cmd+t"#), [r#"open "Zen""#, "press cmd+t"]);
+    // Nothing else is touched.
+    for l in ["press end", "press home", "scroll 10 10 0 300", "press cmd+shift+t", "wait 100", r#"type "wait 7000press x""#] {
+        assert_eq!(unglue(l), [l], "{l}");
+    }
+}
+
+#[test]
+fn glued_lines_reach_the_parser_as_separate_commands() {
+    let mut p = LineParser::pixels(Some(100), Some(100));
+    let raws: Vec<String> = p
+        .feed("open \"Zen\"press cmd+t\ntype \"https://lichess.org\"press return\nwait 7000wait 7000\n")
+        .into_iter()
+        .filter_map(|c| c.command().map(|c| c.raw.clone()))
+        .collect();
+    assert_eq!(raws, ["open \"Zen\"", "press cmd+t", "type \"https://lichess.org\"", "press return", "wait 7000", "wait 7000"]);
+}
