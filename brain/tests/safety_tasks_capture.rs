@@ -99,8 +99,13 @@ async fn only_irreversible_actions_ask() {
     let local = SafetyGate::new(None);
     for line in ["type \"hello there\"", "click 10 10", "press return"] {
         assert_eq!(local.check(&cmd(line), None, "Task: send Bob the report").await.action, "confirm", "{line}");
+    }
+    for line in ["type \"hello there\"", "click 10 10"] {
         assert_eq!(local.check(&cmd(line), None, "Task: tidy the desktop").await.action, "allow", "{line}");
     }
+    // Return presses whatever has focus: unknown focus always asks.
+    let v = local.check(&cmd("press return"), None, "Task: tidy the desktop").await;
+    assert!(v.action == "confirm" && v.reason.contains("unknown"), "{v:?}");
     for line in ["type \"my password is hunter2\"", "type \"pay now\"", "type \"delete everything\"", "type \"send it\""] {
         assert_eq!(check(&local, line).await.action, "confirm", "{line}");
     }
