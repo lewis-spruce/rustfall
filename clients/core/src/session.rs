@@ -45,6 +45,26 @@ pub struct ClientConfig {
     pub interrupt_on_input: Option<bool>,
     /// An unchanged frame is still sent this often.
     pub heartbeat: Duration,
+    /// Act at a person's pace for a UI that shows it. None: at once.
+    pub pace: Option<Pace>,
+}
+
+/// How a person would do it: reach the target before acting on it, and
+/// type a letter at a time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pace {
+    /// Wait after announcing where a command acts, while the UI's cursor
+    /// travels there.
+    pub travel: Duration,
+    /// Between typed characters.
+    pub per_char: Duration,
+    /// Longer text types faster, to take at most this long.
+    pub max_typing: Duration,
+}
+
+impl Pace {
+    pub const HUMAN: Pace =
+        Pace { travel: Duration::from_millis(450), per_char: Duration::from_millis(28), max_typing: Duration::from_millis(1800) };
 }
 
 impl ClientConfig {
@@ -57,6 +77,7 @@ impl ClientConfig {
             confirmations: true,
             interrupt_on_input: None,
             heartbeat: Duration::from_secs(1),
+            pace: None,
         }
     }
 
@@ -511,8 +532,14 @@ impl<T: Transport> Client<T> {
                 cut = Some(i);
                 break;
             }
-            self.announce(c);
-            let r = self.execute(c, &cancel);
+            let lands = self.announce(c);
+            let travel = self.cfg.pace.filter(|_| lands).map_or(Ok(()), |p| cancel.sleep(p.travel));
+            let r = match travel {
+                Ok(()) => self.execute(c, &cancel),
+                Err(error) => {
+                    CommandResult { cmd_id: c.cmd_id.clone(), ok: false, at: self.now(), error: Some(error), observed: None }
+                }
+            };
             if live && cancel.is_cancelled() || r.error.as_deref() == Some(safety::INTERRUPTED) {
                 cut = Some(i);
                 break;
@@ -565,10 +592,12 @@ impl<T: Transport> Client<T> {
     /// Tell the UI which command runs next and where on screen it acts
     /// (global points), so an overlay can show it: the point of a pointer
     /// line, the element of an element line, the focused field for keys.
-    fn announce(&mut self, c: &WireCommand) {
+    /// True when the UI was told a point.
+    fn announce(&mut self, c: &WireCommand) -> bool {
         let line = lines::parse(&c.line).ok();
         let at = line.as_ref().and_then(|l| self.where_acts(c, l));
         self.emit(UiEvent::Command { cmd_id: c.cmd_id.clone(), line: c.line.clone(), at });
+        at.is_some()
     }
 
     fn where_acts(&mut self, c: &WireCommand, line: &Line) -> Option<(f64, f64)> {
@@ -640,8 +669,33 @@ impl<T: Transport> Client<T> {
             let planned: Vec<String> = events.iter().map(ToString::to_string).collect();
             return Ok(json!({ "via": "dry-run", "planned": planned }));
         }
+        if let (Line::Type { text }, Some(pace)) = (&line, self.cfg.pace) {
+            return self.type_paced(text, &mapping, target, cancel, pace);
+        }
         let events = plan::plan_held(&line, &mapping, &self.b.input.held())?;
         let via = self.b.input.post(&events, self.cfg.mode, target, cancel)?;
+        Ok(json!({ "via": via }))
+    }
+
+    /// Type a character at a time, as a person would.
+    fn type_paced(
+        &mut self,
+        text: &str,
+        mapping: &Mapping,
+        target: Option<TargetBinding>,
+        cancel: &Cancel,
+        pace: Pace,
+    ) -> Result<Value, String> {
+        let n = text.chars().count().max(1) as u32;
+        let gap = pace.per_char.min(pace.max_typing / n);
+        let mut via = "";
+        for (i, ch) in text.chars().enumerate() {
+            if i > 0 {
+                cancel.sleep(gap)?;
+            }
+            let events = plan::plan_held(&Line::Type { text: ch.to_string() }, mapping, &self.b.input.held())?;
+            via = self.b.input.post(&events, self.cfg.mode, target, cancel)?;
+        }
         Ok(json!({ "via": via }))
     }
 

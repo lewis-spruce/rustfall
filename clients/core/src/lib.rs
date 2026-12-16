@@ -20,4 +20,4 @@ pub mod session;
 pub mod transport;
 pub mod ui;
 
-pub use session::{Client, ClientConfig};
+pub use session::{Client, ClientConfig, Pace};

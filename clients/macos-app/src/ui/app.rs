@@ -39,6 +39,7 @@ use rustfall_macos::speech::{self, SpeechEngine, SpeechSettings};
 use rustfall_macos::takeover::PointerTolerance;
 
 use super::composer::Composer;
+use super::dock;
 use super::hotkey::{self, Hotkey};
 use super::overlay::{self, Overlay};
 use super::web;
@@ -152,7 +153,7 @@ define_class!(
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn should_reopen(&self, _app: &NSApplication, _visible: Bool) -> Bool {
             with(|a| {
-                if !a.composer.as_ref().is_some_and(Composer::is_shown) {
+                if a.buddy.borrow().launch.is_none() {
                     a.toggle_composer();
                 }
             });
@@ -378,18 +379,40 @@ impl App {
         }
     }
 
-    /// Show the composer (one retained panel, so never a second one).
+    /// Show the composer (one retained panel, so never a second one). With
+    /// the cursor on, the Ember arrow leaves the Dock icon and flies up to
+    /// open it.
     fn summon(&mut self) {
-        if let Some(c) = &mut self.composer {
-            c.show(self.mtm);
+        let mtm = self.mtm;
+        let Some(c) = &mut self.composer else { return };
+        if self.buddy.borrow().visible && !self.launch.demo {
+            if self.buddy.borrow().launch.is_none() && !c.is_shown() {
+                let (from, size) = dock::home(mtm);
+                let to = c.landing(mtm);
+                dock::set_arrow_out(mtm, true);
+                self.buddy.borrow_mut().launch(from, to, (size, 22.0), true);
+            }
+        } else {
+            c.show(mtm);
         }
         self.dirty = true;
     }
 
-    /// Hide, keeping the draft. A held or clicked mic ends first.
+    /// Hide, keeping the draft. A held or clicked mic ends first. The
+    /// composer folds into the arrow, which flies back into the Dock icon.
     fn hide_composer(&mut self) {
         self.stop_listening();
-        if let Some(c) = &mut self.composer {
+        let mtm = self.mtm;
+        let Some(c) = &mut self.composer else { return };
+        if !c.is_shown() {
+            return;
+        }
+        if self.buddy.borrow().visible && !self.launch.demo {
+            let from = c.landing(mtm);
+            c.close_animated();
+            let (to, size) = dock::home(mtm);
+            self.buddy.borrow_mut().launch(from, to, (22.0, size), false);
+        } else {
             c.hide();
         }
     }
@@ -518,6 +541,8 @@ impl App {
             tolerance: PointerTolerance::parse(&s.pointer_tolerance).unwrap_or_default(),
             listen: true,
             speak_live: true,
+            // With the cursor shown, act as a person would so it can be followed.
+            pace: s.show_buddy.then_some(rustfall_client_core::Pace::HUMAN),
             ..Default::default()
         };
         self.overlay.set_visible_to_capture(s.let_model_see_rustfall);
@@ -711,9 +736,25 @@ impl App {
                     }
                 }
                 Out::Stop => self.stop(),
+                Out::Landed { opening: true } => {
+                    if let Some(c) = &mut self.composer {
+                        c.open_animated(self.mtm);
+                    }
+                }
+                Out::Landed { opening: false } => dock::set_arrow_out(self.mtm, false),
             }
         }
         self.overlay.refresh(pointer);
+        if let Some(c) = &mut self.composer {
+            c.step();
+            if self.ticks % 15 == 0 {
+                let me = std::process::id() as i32;
+                if let Some(front) = NSWorkspace::sharedWorkspace().frontmostApplication().filter(|a| a.processIdentifier() != me)
+                {
+                    c.last_other = Some(front);
+                }
+            }
+        }
         // The composer's level meter, apart from its text (15 Hz).
         if self.listening
             && self.ticks % 4 == 0

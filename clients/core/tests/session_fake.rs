@@ -620,3 +620,30 @@ fn live_events_and_agent_voice_reach_the_ui() {
     assert!(e.iter().any(|e| matches!(e, UiEvent::Transcript(t) if t.text == "Opening search")));
     assert!(e.iter().any(|e| matches!(e, UiEvent::Ink { ink, .. } if ink.shape == "rect")));
 }
+
+#[test]
+fn at_a_person_s_pace_it_reaches_the_point_then_types_a_letter_at_a_time() {
+    use rustfall_client_core::Pace;
+    let pace = Pace { travel: Duration::from_millis(60), per_char: Duration::from_millis(5), max_typing: Duration::from_secs(1) };
+    let (mut c, mut brain, h, _) = session_with(Mode::Background, true, |cfg| cfg.pace = Some(pace), None);
+    assert!(c.capture_once().unwrap());
+    drain(&mut brain);
+    let started = std::time::Instant::now();
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "c1", "line": "click 10 10", "frame_seq": 1, "mode": "background"},
+            {"cmd_id": "c2", "line": "type \"héy\"", "frame_seq": 1, "mode": "background"},
+        ]),
+    );
+    assert!(r.iter().all(|r| r["ok"] == json!(true)), "{r:?}");
+    assert!(started.elapsed() >= Duration::from_millis(60), "waited for the cursor to arrive");
+    let typed: Vec<String> = h
+        .posted
+        .borrow()
+        .iter()
+        .filter_map(|(_, e)| if let PlannedEvent::Unicode { text } = e { Some(text.clone()) } else { None })
+        .collect();
+    assert_eq!(typed, ["h", "é", "y"]);
+}

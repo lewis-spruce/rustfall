@@ -235,6 +235,11 @@ impl OverlayView {
             hex(CANOPY, 0.7 * (1.0 - k)).setStroke();
             c.stroke();
         }
+        // The big arrow between the Dock and the composer.
+        if let Some(l) = b.launch {
+            let p = self.local(l.flight.point(b.time));
+            super::dock::draw_arrow(p, l.size(b.time), l.tilt(b.time), 1.0);
+        }
         if b.shown() {
             let tip = self.local(b.tip);
             let center = (tip.0 + 13.0, tip.1 + 13.0);
@@ -281,8 +286,15 @@ impl OverlayView {
                     dot.fill();
                 }
             }
+            // A press: the arrow dips for a moment as it lands, like a click.
+            let press = b
+                .ripple
+                .filter(|(_, at)| b.time - at < 0.14)
+                .map_or(1.0, |(_, at)| 1.0 - 0.14 * (std::f64::consts::PI * (b.time - at) / 0.14).sin());
             let (ox, oy) = buddy::ember_origin(tip);
-            self.ivars().ember.drawInRect(rect([ox, oy, buddy::CURSOR_SIZE, buddy::CURSOR_SIZE]));
+            let n = buddy::CURSOR_SIZE * press;
+            let (hx, hy) = (tip.0 - ox, tip.1 - oy);
+            self.ivars().ember.drawInRect(rect([tip.0 - hx * press, tip.1 - hy * press, n, n]));
             // A small state badge (the cursor itself stays Ember orange).
             if matches!(b.state, State::Waiting | State::Paused | State::Error | State::Done) {
                 let c = circle((tip.0 + 24.0, tip.1 + 24.0), 6.5);

@@ -107,15 +107,16 @@ impl Flight {
             start: s,
             control: (mid.0 + n.0 * lift, mid.1 + n.1 * lift),
             end: t,
-            // Rapid: a short hop lands in ~0.12 s, a full-screen one in ~0.28 s.
-            duration: (d / 5000.0).clamp(0.12, 0.28),
+            // A hand's pace: a short hop in ~0.26 s, across the screen in
+            // ~0.42 s, inside the session's travel wait (Pace::HUMAN, 0.45 s).
+            duration: (d / 2600.0).clamp(0.26, 0.42),
             start_time: at,
         }
     }
 
-    /// Fast out, soft landing.
+    /// Speed up, then settle onto the target, like a hand.
     fn ease(u: f64) -> f64 {
-        1.0 - (1.0 - u).powi(4)
+        if u < 0.5 { 4.0 * u * u * u } else { 1.0 - (-2.0 * u + 2.0).powi(3) / 2.0 }
     }
 
     /// Fading particles behind the cursor at `t`: (point, strength 0..1),
@@ -190,6 +191,48 @@ pub enum Out {
     Confirm { id: String, approved: bool },
     /// The Stop button on the label pill.
     Stop,
+    /// A Dock launch landed: the composer opens (true) or the cursor is
+    /// back in the Dock icon (false).
+    Landed { opening: bool },
+}
+
+/// The big cursor between the Dock icon and the composer: it leaves the
+/// icon when the composer opens and flies back in when it closes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Launch {
+    pub flight: Flight,
+    /// Arrow height in points at the start and at the end.
+    pub sizes: (f64, f64),
+    pub opening: bool,
+}
+
+impl Launch {
+    pub const SECONDS: f64 = 0.62;
+
+    pub fn new(from: (f64, f64), to: (f64, f64), sizes: (f64, f64), opening: bool, at: f64) -> Launch {
+        let mut flight = Flight::plan(from, to, at);
+        flight.duration = Self::SECONDS;
+        Launch { flight, sizes, opening }
+    }
+
+    /// Progress 0..1 at `t`, eased like the path.
+    pub fn progress(&self, t: f64) -> f64 {
+        Flight::ease(((t - self.flight.start_time) / self.flight.duration).clamp(0.0, 1.0))
+    }
+
+    /// Arrow height at `t`.
+    pub fn size(&self, t: f64) -> f64 {
+        let k = self.progress(t);
+        self.sizes.0 + (self.sizes.1 - self.sizes.0) * k
+    }
+
+    /// Tilt in degrees at `t`: leans into the climb, level on landing; a
+    /// little wobble reads as depth.
+    pub fn tilt(&self, t: f64) -> f64 {
+        let k = self.progress(t);
+        let lean = if self.opening { -24.0 } else { 18.0 };
+        lean * (std::f64::consts::PI * k).sin()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -207,6 +250,7 @@ pub struct Buddy {
     pub confirm: Option<Confirm>,
     pub marks: Vec<Mark>,
     pub ripple: Option<((f64, f64), f64)>,
+    pub launch: Option<Launch>,
     pub mic_level: f64,
     pub time: f64,
     reset_at: Option<f64>,
@@ -330,9 +374,18 @@ impl Buddy {
         self.state == State::Thinking
     }
 
+    /// Fly the big cursor between the Dock and the composer.
+    pub fn launch(&mut self, from: (f64, f64), to: (f64, f64), sizes: (f64, f64), opening: bool) {
+        self.launch = Some(Launch::new(from, to, sizes, opening, self.time));
+    }
+
     /// One frame at time `t` with the real pointer at `pointer`.
     pub fn advance(&mut self, pointer: (f64, f64), t: f64) -> Vec<Out> {
         self.time = t;
+        if let Some(l) = self.launch.filter(|l| l.flight.finished(t)) {
+            self.launch = None;
+            self.out.push(Out::Landed { opening: l.opening });
+        }
         if let Some(f) = self.flight {
             self.tip = f.point(t);
             if f.finished(t) && self.ripple.is_none_or(|(p, _)| p != f.end) {
@@ -394,7 +447,7 @@ mod tests {
         assert!(f.control.1 < 500.0, "arcs up the screen");
         assert_eq!(f.point(0.0), (0.0, 500.0));
         assert_eq!(f.point(f.duration), (400.0, 500.0));
-        assert!((0.12..=0.28).contains(&f.duration));
+        assert!((0.26..=0.42).contains(&f.duration));
         assert!(f.trail(f.start_time).is_empty());
         let mid = f.trail(f.start_time + f.duration / 2.0);
         assert!(!mid.is_empty() && mid.windows(2).all(|w| w[0].1 > w[1].1), "fades along the tail");
@@ -432,6 +485,20 @@ mod tests {
         b.set(State::Done, None);
         b.advance((0.0, 0.0), 10.0);
         assert_eq!(b.state, State::Idle);
+    }
+
+    #[test]
+    fn a_launch_shrinks_on_the_way_up_and_lands_once() {
+        let mut b = Buddy::new((0.0, 0.0));
+        b.launch((500.0, 1400.0), (900.0, 40.0), (64.0, 26.0), true);
+        let l = b.launch.unwrap();
+        assert_eq!(l.size(0.0), 64.0);
+        assert!((l.size(Launch::SECONDS) - 26.0).abs() < 1e-9);
+        assert!(l.tilt(Launch::SECONDS / 2.0) < -20.0, "leans into the climb");
+        assert!(l.tilt(Launch::SECONDS).abs() < 1e-6, "level on landing");
+        assert!(b.advance((0.0, 0.0), 0.3).is_empty());
+        assert_eq!(b.advance((0.0, 0.0), 0.7), [Out::Landed { opening: true }]);
+        assert!(b.advance((0.0, 0.0), 0.8).is_empty() && b.launch.is_none());
     }
 
     #[test]

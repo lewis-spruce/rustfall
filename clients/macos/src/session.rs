@@ -58,6 +58,8 @@ pub struct SessionOptions {
     pub speak_live: bool,
     /// One request sent right after the session starts.
     pub text: Option<String>,
+    /// Act at a person's pace for an overlay that shows it (None: at once).
+    pub pace: Option<rustfall_client_core::Pace>,
 }
 
 impl Default for SessionOptions {
@@ -75,6 +77,7 @@ impl Default for SessionOptions {
             listen: true,
             speak_live: false,
             text: None,
+            pace: None,
         }
     }
 }
@@ -409,6 +412,7 @@ where
     cfg.drive_consent = opts.drive_consent;
     cfg.confirmations = opts.confirmations;
     cfg.interrupt_on_input = opts.interrupt_on_input;
+    cfg.pace = opts.pace;
     let ui = ChannelUi { out: out.clone(), confirms: opts.ui_confirms, voice: if opts.speak_live { voice() } else { None } };
     let mut c = Client::new(cfg, t, backends).with_safety(safety.clone()).with_ui(Box::new(ui));
     // Kept until the session ends: dropping it stops the tap and the forwarder.

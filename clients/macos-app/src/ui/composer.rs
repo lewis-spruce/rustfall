@@ -53,7 +53,14 @@ pub struct Composer {
     glass: Option<(Retained<NSView>, Retained<NSView>)>,
     /// The app that was frontmost when the composer was summoned.
     prior: Option<Retained<NSRunningApplication>>,
+    /// The last other app seen frontmost (a Dock click makes rustfall front).
+    pub last_other: Option<Retained<NSRunningApplication>>,
+    /// Opening or closing: (start, opening).
+    anim: Option<(std::time::Instant, bool)>,
 }
+
+/// Seconds the composer takes to open out of the arrow or fold back into it.
+const ANIM_SECONDS: f64 = 0.3;
 
 impl Composer {
     /// Hidden until [`Composer::show`]; the page loads now so the first
@@ -95,7 +102,17 @@ impl Composer {
         web.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         root.addSubview(&web); // on top: only text and controls are drawn by the page
         panel.setContentView(Some(&root));
-        Composer { panel, web, rendered: String::new(), pill: false, pill_w: 160.0, glass, prior: None }
+        Composer {
+            panel,
+            web,
+            rendered: String::new(),
+            pill: false,
+            pill_w: 160.0,
+            glass,
+            prior: None,
+            last_other: None,
+            anim: None,
+        }
     }
 
     /// Whether glass is drawn behind the page.
@@ -136,10 +153,76 @@ impl Composer {
         self.panel.frame()
     }
 
+    /// Where the arrow lands to open the composer: its left end, where the
+    /// text starts (Quartz global points, y down).
+    pub fn landing(&self, mtm: MainThreadMarker) -> (f64, f64) {
+        let Some(screen) = pointer_screen(mtm) else { return (0.0, 0.0) };
+        let v = screen.visibleFrame();
+        let h = composer::height(self.pill);
+        let [x, y, _, _] = composer::place([v.origin.x, v.origin.y, v.size.width, v.size.height], h);
+        let top = super::overlay::main_height(mtm) - (y + h);
+        (x + 22.0, top + composer::HEIGHT / 2.0 - 8.0)
+    }
+
+    /// Show by opening out from the middle, as the arrow lands.
+    pub fn open_animated(&mut self, mtm: MainThreadMarker) {
+        self.show(mtm);
+        self.anim = Some((std::time::Instant::now(), true));
+        self.step();
+    }
+
+    /// Fold back to the middle, then hide.
+    pub fn close_animated(&mut self) {
+        if self.is_shown() && self.anim.is_none_or(|(_, opening)| opening) {
+            self.yield_focus();
+            self.anim = Some((std::time::Instant::now(), false));
+        }
+    }
+
+    /// One frame of an open or close; true while one runs.
+    pub fn step(&mut self) -> bool {
+        let Some((start, opening)) = self.anim else { return false };
+        let u = (start.elapsed().as_secs_f64() / ANIM_SECONDS).min(1.0);
+        let e = 1.0 - (1.0 - u).powi(3);
+        let k = if opening { e } else { 1.0 - e };
+        let full = self.panel.frame();
+        let target_w = composer::WIDTH.min(full.size.width.max(composer::WIDTH));
+        let cx = full.origin.x + full.size.width / 2.0;
+        let w = (36.0 + (target_w - 36.0) * k).round();
+        self.panel.setFrame_display(rect([cx - w / 2.0, full.origin.y, w, full.size.height]), true);
+        self.panel.setAlphaValue(0.25 + 0.75 * k);
+        // The page keeps its full width, centred: the shell reveals it.
+        self.web.setAutoresizingMask(NSAutoresizingMaskOptions::empty());
+        self.web.setFrame(rect([(w - target_w) / 2.0, 0.0, target_w, full.size.height]));
+        self.layout();
+        if u < 1.0 {
+            return true;
+        }
+        self.anim = None;
+        self.panel.setAlphaValue(1.0);
+        if opening {
+            self.panel.setFrame_display(rect([cx - target_w / 2.0, full.origin.y, target_w, full.size.height]), true);
+            self.web.setFrame(rect([0.0, 0.0, target_w, full.size.height]));
+            self.web
+                .setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+            self.layout();
+        } else {
+            self.panel.orderOut(None);
+            self.panel.setFrame_display(rect([cx - target_w / 2.0, full.origin.y, target_w, full.size.height]), false);
+            self.web.setFrame(rect([0.0, 0.0, target_w, full.size.height]));
+            self.web
+                .setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+        }
+        false
+    }
+
     /// Show on the screen under the pointer and take the keyboard.
     pub fn show(&mut self, mtm: MainThreadMarker) {
         let me = std::process::id() as i32;
-        self.prior = NSWorkspace::sharedWorkspace().frontmostApplication().filter(|a| a.processIdentifier() != me);
+        self.prior = NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .filter(|a| a.processIdentifier() != me)
+            .or_else(|| self.last_other.clone());
         self.place(pointer_screen(mtm));
         self.panel.makeKeyAndOrderFront(None);
         self.panel.makeFirstResponder(Some(&self.web));
