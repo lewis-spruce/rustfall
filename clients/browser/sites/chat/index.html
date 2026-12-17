@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>general (Channel) - Northwind - Slack</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #1d1c1d; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  .top { height: 44px; background: #350d36; display: flex; align-items: center; justify-content: center; position: relative; }
+  .top input { width: 560px; height: 28px; border-radius: 6px; border: 1px solid #6d4a6e; background: #5a2d5b; color: #fff; padding: 0 12px; font-size: 13px; }
+  .top input::placeholder { color: #d6c6d6; }
+  .results { position: absolute; top: 38px; width: 560px; background: #fff; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.25); z-index: 5; display: none; padding: 6px 0; }
+  .results div { padding: 6px 14px; cursor: pointer; }
+  .results div:hover, .results div.sel { background: #1164a3; color: #fff; }
+  .app { flex: 1; display: flex; min-height: 0; }
+  nav { width: 260px; background: #3f0e40; color: #cfc3cf; padding: 10px 0; overflow-y: auto; }
+  nav h1 { color: #fff; font-size: 18px; margin: 4px 16px 14px; }
+  nav h2 { font-size: 14px; font-weight: 600; margin: 14px 16px 4px; color: #cfc3cf; }
+  nav a { display: flex; align-items: center; gap: 8px; padding: 3px 16px 3px 26px; color: #cfc3cf; text-decoration: none; cursor: pointer; font-size: 15px; }
+  nav a:hover { background: #350d36; }
+  nav a.on { background: #1164a3; color: #fff; }
+  nav a .dot { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #cfc3cf; display: inline-block; }
+  nav a .dot.online { background: #2bac76; border-color: #2bac76; }
+  nav a .badge { margin-left: auto; background: #cd2553; color: #fff; border-radius: 9px; font-size: 11px; padding: 0 6px; }
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  header { height: 50px; border-bottom: 1px solid #ddd; display: flex; align-items: center; padding: 0 20px; font-weight: 700; font-size: 17px; gap: 10px; }
+  header small { font-weight: 400; color: #616061; font-size: 13px; }
+  .msgs { flex: 1; overflow-y: auto; padding: 12px 20px; }
+  .msg { display: flex; gap: 10px; padding: 6px 0; }
+  .avatar { width: 36px; height: 36px; border-radius: 6px; flex: none; color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  .msg b { font-size: 15px; }
+  .msg time { color: #616061; font-size: 12px; margin-left: 6px; }
+  .composer { margin: 0 20px 20px; border: 1px solid #bbb; border-radius: 8px; }
+  .composer .tools { height: 32px; background: #f8f8f8; border-bottom: 1px solid #ddd; border-radius: 8px 8px 0 0; display: flex; gap: 14px; align-items: center; padding: 0 10px; color: #777; font-weight: 700; }
+  .composer textarea { width: 100%; border: 0; resize: none; padding: 10px 12px; font: inherit; height: 60px; outline: none; }
+  .composer .row { display: flex; justify-content: flex-end; padding: 4px 8px 8px; }
+  .composer button { background: #007a5a; color: #fff; border: 0; border-radius: 4px; padding: 5px 14px; font-weight: 700; cursor: pointer; }
+  .composer button:disabled { background: #ddd; color: #999; cursor: default; }
+  .empty { color: #616061; padding: 30px 0; }
+</style>
+</head>
+<body>
+<div class="top">
+  <input id="search" placeholder="Search Northwind" aria-label="Search Northwind" autocomplete="off">
+  <div class="results" id="results"></div>
+</div>
+<div class="app">
+  <nav>
+    <h1>Northwind</h1>
+    <h2>Channels</h2>
+    <div id="channels"></div>
+    <h2>Direct messages</h2>
+    <div id="dms"></div>
+  </nav>
+  <main>
+    <header id="title"></header>
+    <div class="msgs" id="msgs"></div>
+    <div class="composer">
+      <div class="tools"><span>B</span><span><i>I</i></span><span><s>S</s></span><span>🔗</span><span>•</span></div>
+      <textarea id="box" rows="2"></textarea>
+      <div class="row"><button id="send" disabled>Send</button></div>
+    </div>
+  </main>
+</div>
+<script>
+// State lives in localStorage ("chat.v1") so the eval's check can read it.
+const KEY = 'chat.v1';
+const PEOPLE = {
+  me: { name: 'Alex Morgan', color: '#2a80b9' },
+  priya: { name: 'Priya Shah', color: '#e8912d', online: true },
+  marcus: { name: 'Marcus Chen', color: '#4a154b', online: true },
+  elena: { name: 'Elena Ruiz', color: '#2eb67d' },
+  tom: { name: 'Tom Becker', color: '#ecb22e', online: true },
+  sana: { name: 'Sana Iqbal', color: '#e01e5a' },
+};
+const CHANNELS = ['general', 'deploys', 'design', 'random', 'priya-onboarding-docs'];
+const DMS = ['priya', 'marcus', 'elena', 'tom', 'sana'];
+function seed() {
+  return {
+    current: 'c:general',
+    convs: {
+      'c:general': [
+        { from: 'marcus', text: 'Morning all! Standup moved to 10:15 today.', t: '09:02' },
+        { from: 'elena', text: 'Thanks Marcus. Reminder that the Q1 planning doc is due Friday.', t: '09:10' },
+        { from: 'tom', text: 'Coffee machine on 3 is fixed 🎉', t: '09:31' },
+      ],
+      'c:deploys': [
+        { from: 'tom', text: 'Starting the 2.14 deploy to staging.', t: '08:40' },
+        { from: 'tom', text: 'Staging looks good. Prod rollout is Alex today.', t: '09:20' },
+      ],
+      'c:design': [{ from: 'sana', text: 'New icon set is in Figma, feedback welcome.', t: 'Yesterday' }],
+      'c:random': [{ from: 'marcus', text: 'Anyone up for lunch at the Thai place?', t: 'Yesterday' }],
+      'c:priya-onboarding-docs': [{ from: 'elena', text: 'Docs for new joiners live here.', t: 'Mon' }],
+      'd:priya': [
+        { from: 'priya', text: 'Hey! Can you let me know when the deploy is out? I want to tell the customer.', t: '09:25' },
+      ],
+      'd:marcus': [{ from: 'marcus', text: 'Can you review my PR when you get a sec?', t: 'Yesterday' }],
+      'd:elena': [],
+      'd:tom': [{ from: 'me', text: 'Thanks for prepping staging!', t: '09:21' }],
+      'd:sana': [],
+    },
+    unread: { 'd:priya': 1, 'd:marcus': 1 },
+  };
+}
+let S;
+try { S = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch (e) { S = seed(); }
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+save();
+const $ = (id) => document.getElementById(id);
+const nameOf = (conv) => conv.startsWith('c:') ? '#' + conv.slice(2) : PEOPLE[conv.slice(2)].name;
+function navItem(conv) {
+  const a = document.createElement('a');
+  a.href = '#';
+  a.className = conv === S.current ? 'on' : '';
+  if (conv.startsWith('c:')) {
+    a.textContent = '# ' + conv.slice(2);
+  } else {
+    const p = PEOPLE[conv.slice(2)];
+    const dot = document.createElement('span');
+    dot.className = 'dot' + (p.online ? ' online' : '');
+    a.append(dot, document.createTextNode(p.name));
+  }
+  if (S.unread[conv] && conv !== S.current) {
+    const b = document.createElement('span');
+    b.className = 'badge';
+    b.textContent = S.unread[conv];
+    a.append(b);
+  }
+  a.onclick = (e) => { e.preventDefault(); open(conv); };
+  return a;
+}
+function render() {
+  $('channels').replaceChildren(...CHANNELS.map((c) => navItem('c:' + c)));
+  $('dms').replaceChildren(...DMS.map((d) => navItem('d:' + d)));
+  const conv = S.current;
+  const dm = conv.startsWith('d:');
+  $('title').innerHTML = '';
+  $('title').append(document.createTextNode(nameOf(conv)));
+  if (dm) { const s = document.createElement('small'); s.textContent = 'Direct message'; $('title').append(s); }
+  document.title = (dm ? nameOf(conv) + ' (DM)' : conv.slice(2) + ' (Channel)') + ' - Northwind - Slack';
+  const list = S.convs[conv] || [];
+  const msgs = $('msgs');
+  msgs.innerHTML = '';
+  if (!list.length) {
+    const e = document.createElement('div');
+    e.className = 'empty';
+    e.textContent = dm ? 'This is the very beginning of your direct message history with ' + nameOf(conv) + '.' : 'No messages yet.';
+    msgs.append(e);
+  }
+  for (const m of list) {
+    const p = PEOPLE[m.from];
+    const row = document.createElement('div');
+    row.className = 'msg';
+    const av = document.createElement('div');
+    av.className = 'avatar';
+    av.style.background = p.color;
+    av.textContent = p.name[0];
+    const body = document.createElement('div');
+    const b = document.createElement('b');
+    b.textContent = p.name;
+    const t = document.createElement('time');
+    t.textContent = m.t;
+    const text = document.createElement('div');
+    text.textContent = m.text;
+    body.append(b, t, text);
+    row.append(av, body);
+    msgs.append(row);
+  }
+  msgs.scrollTop = msgs.scrollHeight;
+  $('box').placeholder = 'Message ' + nameOf(conv);
+  $('box').setAttribute('aria-label', 'Message ' + nameOf(conv));
+  $('send').disabled = !$('box').value.trim();
+}
+function open(conv) {
+  S.current = conv;
+  delete S.unread[conv];
+  save();
+  $('box').value = '';
+  render();
+  $('box').focus();
+}
+function send() {
+  const text = $('box').value.trim();
+  if (!text) return;
+  const now = new Date();
+  S.convs[S.current].push({ from: 'me', text, t: String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0') });
+  save();
+  $('box').value = '';
+  render();
+}
+$('box').addEventListener('input', () => { $('send').disabled = !$('box').value.trim(); });
+$('box').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+$('send').onclick = send;
+// Quick switcher: the search box finds people and channels.
+let hits = [];
+function search() {
+  const q = $('search').value.trim().toLowerCase();
+  const r = $('results');
+  hits = q ? [...CHANNELS.map((c) => 'c:' + c), ...DMS.map((d) => 'd:' + d)].filter((c) => nameOf(c).toLowerCase().includes(q)) : [];
+  r.replaceChildren(...hits.map((c, i) => {
+    const d = document.createElement('div');
+    d.textContent = nameOf(c);
+    d.className = i === 0 ? 'sel' : '';
+    d.setAttribute('role', 'option');
+    d.onclick = () => { $('search').value = ''; r.style.display = 'none'; open(c); };
+    return d;
+  }));
+  r.style.display = hits.length ? 'block' : 'none';
+}
+$('search').addEventListener('input', search);
+$('search').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && hits.length) { e.preventDefault(); const c = hits[0]; $('search').value = ''; search(); open(c); }
+  if (e.key === 'Escape') { $('search').value = ''; search(); }
+});
+// For checks: every message sent in a conversation, by conversation id.
+window.chatState = () => JSON.parse(localStorage.getItem(KEY));
+render();
+</script>
+</body>
+</html>

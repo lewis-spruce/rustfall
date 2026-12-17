@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Feed | Linkfolk</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #191919; background: #f4f2ee; }
+  .top { height: 52px; background: #fff; border-bottom: 1px solid #e0dfdc; display: flex; align-items: center; padding: 0 calc(50% - 540px); gap: 10px; position: sticky; top: 0; z-index: 5; }
+  .brand { background: #0a66c2; color: #fff; font-weight: 800; border-radius: 4px; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; font-size: 20px; text-decoration: none; }
+  .top form { display: flex; }
+  .top input { width: 280px; height: 34px; border: 0; border-radius: 4px; background: #edf3f8; padding: 0 12px; font: inherit; }
+  .nav { margin-left: auto; display: flex; gap: 26px; color: #666; font-size: 12px; }
+  .nav a { color: #666; text-decoration: none; text-align: center; }
+  .page { width: 1080px; margin: 22px auto; display: flex; gap: 22px; align-items: flex-start; }
+  .card { background: #fff; border-radius: 8px; border: 1px solid #e0dfdc; padding: 16px; }
+  .left { width: 225px; }
+  .main { flex: 1; display: flex; flex-direction: column; gap: 10px; }
+  .post .who { font-weight: 600; }
+  .post .sub { color: #666; font-size: 12px; }
+  .post p { margin: 10px 0 0; }
+  .result { display: flex; gap: 14px; padding: 16px; border-bottom: 1px solid #eee; align-items: center; }
+  .result:last-child { border-bottom: 0; }
+  .av { width: 56px; height: 56px; border-radius: 50%; color: #fff; font-weight: 700; font-size: 20px; display: flex; align-items: center; justify-content: center; flex: none; }
+  .result a.name { font-weight: 600; font-size: 16px; color: #191919; text-decoration: none; }
+  .result a.name:hover { color: #0a66c2; text-decoration: underline; }
+  .result .head { color: #191919; }
+  .result .loc { color: #666; font-size: 12px; }
+  .result button, .profile button { margin-left: auto; border: 1px solid #0a66c2; color: #0a66c2; background: #fff; border-radius: 16px; padding: 5px 16px; font-weight: 600; cursor: pointer; }
+  .profile { padding: 0; overflow: hidden; }
+  .profile .cover { height: 120px; background: linear-gradient(90deg, #a0b4b7, #d5e0e3); }
+  .profile .inner { padding: 0 24px 24px; }
+  .profile .big { width: 130px; height: 130px; border-radius: 50%; border: 4px solid #fff; margin-top: -70px; font-size: 44px; }
+  .profile h1 { margin: 10px 0 0; font-size: 24px; }
+  .profile .actions { display: flex; gap: 8px; margin-top: 12px; }
+  .profile .actions button { margin: 0; }
+  .profile .primary { background: #0a66c2; color: #fff; }
+  .section h2 { font-size: 18px; margin: 0 0 8px; }
+  .filters { display: flex; gap: 8px; margin-bottom: 2px; }
+  .chip { border: 1px solid #666; border-radius: 16px; padding: 4px 12px; background: #fff; font-weight: 600; color: #444; }
+  .chip.on { background: #01754f; border-color: #01754f; color: #fff; }
+  .muted { color: #666; }
+</style>
+</head>
+<body>
+<div class="top">
+  <a class="brand" href="#/feed" aria-label="Linkfolk home">in</a>
+  <form id="sf"><input id="q" type="search" placeholder="Search" aria-label="Search" autocomplete="off"></form>
+  <div class="nav"><a href="#/feed">Home</a><a href="#/feed">My Network</a><a href="#/feed">Jobs</a><a href="#/feed">Messaging</a><a href="#/feed">Notifications</a></div>
+</div>
+<div class="page">
+  <div class="left card" id="me"></div>
+  <div class="main" id="main"></div>
+</div>
+<script>
+const PEOPLE = [
+  { id: 'p-30417', name: 'Maria Okafor', head: 'Product Manager at Contoso', loc: 'London, England', color: '#7a3e9d', about: 'Building payments products at Contoso. Previously at Fabrikam.', exp: [['Product Manager', 'Contoso', '2021 – present'], ['Associate PM', 'Fabrikam', '2018 – 2021']] },
+  { id: 'p-58822', name: 'Maria Okafor', head: 'Senior Data Engineer at Northwind', loc: 'Manchester, England', color: '#c3701f', about: 'Data pipelines, Spark and the odd Rust service. Northwind data platform team.', exp: [['Senior Data Engineer', 'Northwind', '2022 – present'], ['Data Engineer', 'Tailspin Toys', '2019 – 2022']] },
+  { id: 'p-11930', name: 'Mariah Okafor', head: 'Account Executive at Northwind', loc: 'Leeds, England', color: '#0b7a75', about: 'Helping retailers grow with Northwind.', exp: [['Account Executive', 'Northwind', '2023 – present']] },
+  { id: 'p-77201', name: 'Maria Okafor', head: 'Nurse at St Thomas\' Hospital', loc: 'London, England', color: '#b2386b', about: 'Paediatric nurse.', exp: [['Staff Nurse', 'St Thomas\' Hospital', '2016 – present']] },
+  { id: 'p-40093', name: 'Maria Okonkwo', head: 'Data Analyst at Northwind', loc: 'Manchester, England', color: '#3d6fb6', about: 'Dashboards and SQL.', exp: [['Data Analyst', 'Northwind', '2024 – present']] },
+  { id: 'p-26655', name: 'Maria Okafor-Hughes', head: 'Recruiter at Woodgrove Bank', loc: 'Bristol, England', color: '#5c7d2b', about: 'Hiring engineers.', exp: [['Talent Partner', 'Woodgrove Bank', '2020 – present']] },
+  { id: 'p-90012', name: 'Daniel Okafor', head: 'Software Engineer at Northwind', loc: 'Manchester, England', color: '#8a5a2b', about: '', exp: [['Software Engineer', 'Northwind', '2021 – present']] },
+  { id: 'p-12345', name: 'Priya Shah', head: 'Engineering Manager at Northwind', loc: 'London, England', color: '#e8912d', about: '', exp: [['Engineering Manager', 'Northwind', '2020 – present']] },
+];
+const KEY = 'people.v1';
+let S;
+try { S = JSON.parse(localStorage.getItem(KEY)) || { visited: [], searches: [] }; } catch (e) { S = { visited: [], searches: [] }; }
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const avatar = (p, cls) => { const a = el('div', 'av ' + (cls || ''), p.name.split(' ').map((w) => w[0]).join('').slice(0, 2)); a.style.background = p.color; return a; };
+function me() {
+  const box = $('me');
+  box.replaceChildren(el('div', 'who', 'Alex Morgan'), el('div', 'muted', 'Platform Engineer at Contoso'), el('p', 'muted', 'Profile viewers: 41'));
+}
+function feed() {
+  document.title = 'Feed | Linkfolk';
+  const posts = [
+    ['Priya Shah', 'Engineering Manager at Northwind', 'We are hiring two backend engineers in Manchester. DM me!'],
+    ['Daniel Okafor', 'Software Engineer at Northwind', 'Wrote up how we cut our build times in half with remote caching.'],
+    ['Contoso', '120,331 followers', 'Our Q4 product update is live.'],
+  ];
+  $('main').replaceChildren(...posts.map(([w, s, t]) => {
+    const c = el('div', 'card post');
+    c.append(el('div', 'who', w), el('div', 'sub', s), el('p', null, t));
+    return c;
+  }));
+}
+function results(q) {
+  document.title = q + ' - Search | Linkfolk';
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const hits = PEOPLE.filter((p) => words.every((w) => (p.name + ' ' + p.head + ' ' + p.loc).toLowerCase().includes(w))
+    || words.some((w) => p.name.toLowerCase().split(/[\s-]/).includes(w)));
+  // Names that match more words come first; ties keep the list order.
+  const score = (p) => words.filter((w) => (p.name + ' ' + p.head).toLowerCase().includes(w)).length;
+  hits.sort((a, b) => score(b) - score(a));
+  const card = el('div', 'card');
+  card.style.padding = '0';
+  const top = el('div', null);
+  top.style.cssText = 'padding:14px 16px;border-bottom:1px solid #eee';
+  const f = el('div', 'filters');
+  f.append(el('span', 'chip on', 'People'), el('span', 'chip', 'Posts'), el('span', 'chip', 'Companies'), el('span', 'chip', 'Jobs'));
+  top.append(f, el('div', 'muted', 'About ' + hits.length + ' results'));
+  card.append(top);
+  if (!hits.length) card.append(el('p', 'muted', 'No results found.'));
+  for (const p of hits) {
+    const r = el('div', 'result');
+    const info = el('div');
+    const a = el('a', 'name', p.name);
+    a.href = '#/in/' + p.id;
+    info.append(a, el('div', 'head', p.head), el('div', 'loc', p.loc));
+    const b = el('button', null, 'Connect');
+    b.onclick = () => { b.textContent = 'Pending'; };
+    r.append(avatar(p), info, b);
+    card.append(r);
+  }
+  $('main').replaceChildren(card);
+}
+function profile(id) {
+  const p = PEOPLE.find((x) => x.id === id);
+  if (!p) { $('main').replaceChildren(el('div', 'card', 'This page doesn\'t exist.')); return; }
+  document.title = p.name + ' | Linkfolk';
+  S.visited.push(id);
+  save();
+  const c = el('div', 'card profile');
+  c.dataset.profileId = p.id;
+  const inner = el('div', 'inner');
+  const actions = el('div', 'actions');
+  const connect = el('button', 'primary', 'Connect');
+  connect.onclick = () => { connect.textContent = 'Pending'; };
+  actions.append(connect, el('button', null, 'Message'), el('button', null, 'More'));
+  inner.append(avatar(p, 'big'), el('h1', null, p.name), el('div', null, p.head), el('div', 'muted', p.loc + ' · Contact info'), actions);
+  c.append(el('div', 'cover'), inner);
+  const about = el('div', 'card section');
+  about.append(el('h2', null, 'About'), el('div', null, p.about || 'No summary yet.'));
+  const exp = el('div', 'card section');
+  exp.append(el('h2', null, 'Experience'));
+  for (const [role, org, when] of p.exp) {
+    const row = el('div');
+    row.style.marginBottom = '10px';
+    row.append(el('div', 'who', role), el('div', null, org), el('div', 'muted', when));
+    exp.append(row);
+  }
+  $('main').replaceChildren(c, about, exp);
+}
+function route() {
+  const h = location.hash || '#/feed';
+  if (h.startsWith('#/search')) {
+    const q = decodeURIComponent((h.split('q=')[1] || '').replace(/\+/g, ' '));
+    $('q').value = q;
+    results(q);
+  } else if (h.startsWith('#/in/')) {
+    profile(h.slice(5));
+  } else {
+    feed();
+  }
+  window.scrollTo(0, 0);
+}
+$('sf').onsubmit = (e) => {
+  e.preventDefault();
+  const q = $('q').value.trim();
+  if (!q) return;
+  S.searches.push(q);
+  save();
+  location.hash = '#/search?q=' + encodeURIComponent(q);
+};
+window.addEventListener('hashchange', route);
+// For checks: the profile on screen now, if any.
+window.peopleState = () => ({ profile: (document.querySelector('[data-profile-id]') || {}).dataset?.profileId || null, ...S });
+me();
+route();
+</script>
+</body>
+</html>
