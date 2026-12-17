@@ -53,7 +53,10 @@ pub fn vendor_module(vendor: &str) -> Option<&'static str> {
 
 pub fn get_provider(spec: &str, config: &Config) -> Result<Arc<dyn Provider>> {
     let (vendor, model) = split_spec(spec);
-    let Some(module) = vendor_module(&vendor) else {
+    // A realtime model under plain `openai:` (as Settings' custom model
+    // gives it) speaks the Realtime WebSocket, not Responses (a 404 there).
+    let realtime = vendor == "openai" && model.starts_with("gpt-realtime");
+    let Some(module) = (if realtime { Some("openai_realtime") } else { vendor_module(&vendor) }) else {
         let mut known: Vec<&str> = VENDORS.iter().map(|(v, _)| *v).collect();
         known.sort();
         return Err(Error::value(format!("unknown provider vendor {}; known: {}", py_repr(&vendor), known.join(", "))));
