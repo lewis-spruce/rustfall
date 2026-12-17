@@ -16,6 +16,7 @@ button{font:inherit;border:0;background:none;color:inherit;padding:0;cursor:defa
 .pri{font-size:12.5px;font-weight:600;color:#fff;height:28px;padding:0 12px;border-radius:7px;background:linear-gradient(var(--canopyHi),var(--canopy));box-shadow:0 2px 4px rgba(255,98,51,.35)}
 .sec{font-size:12.5px;font-weight:500;height:28px;padding:0 12px;border-radius:7px;background:var(--surface);border:.5px solid var(--hairS)}
 .link{font-size:12px;color:var(--ink2)}button:disabled{opacity:.45}
+input,textarea{-webkit-user-select:text;cursor:text}
 input[type=text],input[type=password],select{font:inherit;color:var(--ink);background:var(--surface);border:.5px solid var(--hairS);border-radius:6px;height:24px;padding:0 7px;outline:none}
 input:focus,select:focus{border-color:var(--canopy)}
 .key{font:11px ui-monospace,Menlo;color:var(--ink2);padding:0 6px;height:20px;line-height:19px;border-radius:5px;background:var(--surface);border:.5px solid var(--hairS);display:inline-block}
@@ -193,7 +194,7 @@ ${t.steps.map((s,i)=>`<div class="ar"><span class="mono" style="width:16px;color
 const VIEWS={onboarding,settings:settingsView,history:historyView,disclosure:disclosureView};
 function draw(){if(!S)return;const keep={},a=document.activeElement;document.querySelectorAll("input").forEach(i=>{if(i.id&&i.type!="range")keep[i.id]=i.value});
 const focus=a&&a.id,sel=a&&a.selectionStart;document.getElementById("root").innerHTML=VIEWS[VIEW]();
-for(const[id,v]of Object.entries(keep)){const i=document.getElementById(id);if(i&&i.id!="model"&&i.id!="brain_url")i.value=v}
+for(const[id,v]of Object.entries(keep)){const i=document.getElementById(id);if(i&&((i.id!="model"&&i.id!="brain_url")||i.id==focus))i.value=v}
 if(focus){const i=document.getElementById(focus);if(i){i.focus();try{i.setSelectionRange(sel,sel)}catch(e){}}}
 }
 window.ff={focus(){const t=document.getElementById("ask");if(t&&!(S&&S.listening))t.focus()},
