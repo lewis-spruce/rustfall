@@ -107,6 +107,9 @@ pub struct App {
     shot_clock: Option<f64>,
     /// The Dock tile shows the icon without its arrow: the arrow is out.
     arrow_out: bool,
+    /// Opened from the Dock (or Finder): the tick at which the arrow flies
+    /// out of the Dock icon to the composer, once the icon has settled.
+    summon_at: Option<u64>,
     brain: Arc<Mutex<BrainProcess>>,
     brain_tx: Sender<BrainMsg>,
     brain_rx: Receiver<BrainMsg>,
@@ -229,6 +232,10 @@ pub fn install(app: App) {
     APP.with(|a| *a.borrow_mut() = Some(app));
 }
 
+/// Ticks (60 Hz) between launch and the first summon: the Dock icon has
+/// stopped bouncing and its frame can be read.
+const SUMMON_DELAY_TICKS: u64 = 30;
+
 /// Start the app (Dock icon and menu-bar item) and run until quit.
 pub fn run(launch: Launch) {
     let mtm = MainThreadMarker::new().expect("the app runs on the main thread");
@@ -280,6 +287,7 @@ impl App {
             memory: None,
             shot_clock: None,
             arrow_out: false,
+            summon_at: None,
             brain: Arc::new(Mutex::new(brain)),
             brain_tx,
             brain_rx,
@@ -350,6 +358,9 @@ impl App {
             self.show("onboarding");
         } else if !self.launch.demo {
             self.connect();
+            // Opening the app is asking for it: the arrow leaves the Dock
+            // icon and opens the composer, as a click on the icon does.
+            self.summon_at = Some(self.ticks + SUMMON_DELAY_TICKS);
         }
     }
 
@@ -734,6 +745,12 @@ impl App {
         let now = self.ticks as f64 / 60.0;
         let _ = t;
         self.flow.tick(now);
+        if self.summon_at.is_some_and(|at| self.ticks >= at) {
+            self.summon_at = None;
+            if !self.composer.as_ref().is_some_and(Composer::is_shown) {
+                self.summon();
+            }
+        }
         // Brain.
         while let Ok(m) = self.brain_rx.try_recv() {
             match m {
