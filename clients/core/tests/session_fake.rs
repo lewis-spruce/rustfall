@@ -711,6 +711,26 @@ fn steered_and_queued_input_and_memory_reach_the_ui() {
     assert!(e.iter().any(|e| matches!(e, UiEvent::Memory(m) if m.app_notes["mail"] == ["Sign off Best"])));
 }
 
+#[test]
+fn a_slow_reply_still_clicks_when_its_frame_was_dropped_but_the_mapping_held() {
+    let (mut c, mut brain, _h) = session(Mode::DryRun, false);
+    for _ in 0..40 {
+        assert!(c.capture_once().unwrap());
+        brain.expect("media");
+        brain.expect("media.frame.meta");
+    }
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "s1", "line": "click 640 360", "frame_seq": 2, "mode": "dry-run"},
+            {"cmd_id": "s2", "line": "click 640 360", "frame_seq": 41, "mode": "dry-run"},
+        ]),
+    );
+    assert_eq!(r[0]["observed"]["via"], json!("dry-run"), "{r:?}");
+    assert_eq!(r[1]["error"], json!("no_frame_mapping"), "a frame never sent has no mapping");
+}
+
 // ------------------------------------------------------------ whole-screen tables
 
 const FRONT: TargetBinding = TargetBinding { pid: 77, start_time: 8 };
