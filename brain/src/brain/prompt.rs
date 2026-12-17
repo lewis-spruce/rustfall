@@ -62,7 +62,7 @@ fn fill(os_name: &str, modifier: &str, shortcuts: &str, open: &str) -> String {
 
 /// With "show its work" on: websites are visited the way a person does it,
 /// so the user can watch; `open` stays for apps and folders.
-const MAC_OPEN_SHOWN: &str = "open \"name\"               (an app or a folder: open \"Safari\", open \"Downloads\"; open \"default browser\" brings the browser forward. To visit a website do not write open \"https://...\": bring the browser forward, press cmd+t, type the address and press return, as a person would)\n";
+const MAC_OPEN_SHOWN: &str = "open \"name\"               (an app or a folder: open \"Safari\", open \"Downloads\"; open \"default browser\" brings the browser forward. To visit a website bring the browser forward, press cmd+t, type the address and press return, as a person would; if that did not load it, open \"the address\")\n";
 
 pub fn mac_prompt() -> String {
     fill("macOS", "cmd", MAC_SHORTCUTS, MAC_OPEN)
@@ -73,7 +73,7 @@ pub fn mac_prompt_shown() -> String {
     fill("macOS", "cmd", &MAC_SHORTCUTS.replace("app, folder or website, write open \"name\" (open \"Slack\")", "app or folder, write open \"name\" (open \"Slack\")"), MAC_OPEN_SHOWN)
         .replace(
             "- If the app you need",
-            "- To visit a website: open \"default browser\", press cmd+t, type \"the address\", press return. Never open a website with open \"https://...\".\n- If the app you need",
+            "- To visit a website: open \"default browser\", press cmd+t, type \"the address\", press return. Do not start with open \"https://...\". If the page has not loaded after one try, write open \"the address\" instead of typing it again.\n- If the app you need",
         )
 }
 
@@ -352,7 +352,8 @@ mod tests {
         let shown = system_prompt_for("pixels", false, false, false, true);
         assert!(!shown.contains("open \"lichess.org\""));
         assert!(shown.contains("cmd+t, type \"the address\", press return"));
-        assert!(shown.contains("Never open a website with open \"https://...\""));
+        assert!(shown.contains("Do not start with open \"https://...\""));
+        assert!(shown.contains("If the page has not loaded after one try, write open \"the address\""));
         // Apps and folders still launch with open.
         assert!(shown.contains("open \"Safari\"") && shown.contains("open \"Downloads\""));
         assert!(shown.contains("start or switch to any app or folder, write open \"name\""));
