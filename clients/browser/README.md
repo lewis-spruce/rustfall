@@ -117,6 +117,7 @@ The exit code is 0 when every task not marked as a stretch task passed.
 cargo run -p rustfall-browser -- sites                       # serve the mock sites to look at
 cargo run -p rustfall-browser -- elements /shop/             # the element table a page gives
 cargo run -p rustfall-browser -- shot https://lichess.org x.jpg
+cargo run -p rustfall-browser -- replay target/browser-eval/<time>/<task>/result.json   # re-post its lines, timed
 ```
 
 ## Tests
