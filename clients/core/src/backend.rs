@@ -147,6 +147,8 @@ pub trait Input {
     fn held(&self) -> Vec<String>;
     /// Let go of everything held. Returns the names released.
     fn release_all(&mut self) -> Vec<String>;
+    /// How human pointer moves and clicks posted as real input should look.
+    fn set_style(&mut self, _style: crate::human::Style) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

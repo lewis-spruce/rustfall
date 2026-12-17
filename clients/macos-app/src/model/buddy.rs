@@ -91,9 +91,28 @@ pub struct Flight {
     pub end: (f64, f64),
     pub duration: f64,
     pub start_time: f64,
+    /// Moves like a hand: one sweep to `reach` of the way, then a correction.
+    pub human: bool,
+    pub reach: f64,
 }
 
 impl Flight {
+    /// A work flight that moves like a person's pointer: its time from
+    /// distance (as the session's travel wait reckons it), landing a little
+    /// short or past, then settling.
+    pub fn human(s: (f64, f64), t: (f64, f64), at: f64) -> Flight {
+        use rustfall_client_core::human::{Rng, Style, move_seconds};
+        let mut f = Flight::plan(s, t, at);
+        let d = (t.0 - s.0).hypot(t.1 - s.1);
+        let mut rng = Rng::seeded(&format!("{:.0},{:.0},{:.0},{:.0}", s.0, s.1, t.0, t.1));
+        f.duration = move_seconds(d, 30.0, Style::Natural).max(0.12);
+        f.human = true;
+        f.reach = rng.range(0.94, 1.05);
+        // A gentler arc than the launch flights.
+        f.control = (f.control.0 * 0.5 + (s.0 + t.0) / 4.0, f.control.1 * 0.5 + (s.1 + t.1) / 4.0);
+        f
+    }
+
     pub fn plan(s: (f64, f64), t: (f64, f64), at: f64) -> Flight {
         let (dx, dy) = (t.0 - s.0, t.1 - s.1);
         let d = dx.hypot(dy).max(0.001);
@@ -111,6 +130,20 @@ impl Flight {
             // ~0.42 s, inside the session's travel wait (Pace::HUMAN, 0.45 s).
             duration: (d / 2600.0).clamp(0.26, 0.42),
             start_time: at,
+            human: false,
+            reach: 1.0,
+        }
+    }
+
+    /// A hand's move: a smooth sweep to `reach`, then a small correction.
+    fn sweep(&self, u: f64) -> f64 {
+        let mj = |v: f64| 10.0 * v.powi(3) - 15.0 * v.powi(4) + 6.0 * v.powi(5);
+        if u >= 1.0 {
+            1.0
+        } else if u < 0.78 {
+            self.reach * mj(u / 0.78)
+        } else {
+            self.reach + (1.0 - self.reach) * mj((u - 0.78) / 0.22)
         }
     }
 
@@ -137,7 +170,7 @@ impl Flight {
 
     pub fn point(&self, t: f64) -> (f64, f64) {
         let u = ((t - self.start_time) / self.duration).clamp(0.0, 1.0);
-        let e = Self::ease(u);
+        let e = if self.human { self.sweep(u) } else { Self::ease(u) };
         let (a, b, c) = ((1.0 - e) * (1.0 - e), 2.0 * (1.0 - e) * e, e * e);
         (a * self.start.0 + b * self.control.0 + c * self.end.0, a * self.start.1 + b * self.control.1 + c * self.end.1)
     }
@@ -509,7 +542,11 @@ impl Buddy {
     pub fn fly(&mut self, target: (f64, f64)) {
         self.hold_until = None;
         self.touch();
-        let mut flight = Flight::plan(self.tip, target, self.time);
+        let mut flight = if matches!(self.perch, Perch::Docked | Perch::Returning) {
+            Flight::plan(self.tip, target, self.time)
+        } else {
+            Flight::human(self.tip, target, self.time)
+        };
         if matches!(self.perch, Perch::Docked | Perch::Returning) {
             // Pops out: lifts, grows and glows in the first stretch of one
             // flight, so it still lands inside the session's travel wait.

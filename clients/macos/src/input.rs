@@ -23,6 +23,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rustfall_client_core::backend::Input;
+use rustfall_client_core::human::{self, Style};
 use rustfall_client_core::plan::PlannedEvent;
 use rustfall_client_core::privacy::{ProcessProbe, TargetBinding};
 use rustfall_client_core::protocol::Mode;
@@ -143,6 +144,9 @@ pub struct MacInput {
     /// The app the opener just brought forward: keys with no target go there.
     pub front: sys::FrontHint,
     desktop: Box<dyn Desktop>,
+    /// How human real pointer moves and clicks look.
+    style: Style,
+    moves: u64,
 }
 
 impl MacInput {
@@ -165,6 +169,8 @@ impl MacInput {
             probe: MacProbe,
             front: Default::default(),
             desktop: Box::new(RealDesktop),
+            style: Style::Fast,
+            moves: 0,
         }
     }
 
@@ -181,6 +187,8 @@ impl MacInput {
             return Err("target_changed".into());
         }
         self.last_target = Some(to);
+        let human = to == PostTarget::System && self.style != Style::Fast;
+        let mut moved = false;
         for e in evs {
             // Cut short: what is held stays recorded for the session's release_all.
             cancel.check()?;
@@ -188,12 +196,50 @@ impl MacInput {
                 cancel.sleep(Duration::from_millis(e.ms))?;
                 continue;
             }
+            // Real input the user sees: the pointer travels like a hand, and
+            // a press waits a moment and is held as a finger holds it.
+            if human && e.kind == Kind::MouseMove && e.point().is_some() {
+                self.travel(e, cancel)?;
+                moved = true;
+                continue;
+            }
+            if human && e.kind == Kind::MouseDown {
+                self.moves += 1;
+                let (dwell, _) = human::click_timing(self.style, &self.moves.to_string());
+                if moved {
+                    cancel.sleep(Duration::from_millis(dwell))?;
+                }
+            }
+            if human && e.kind == Kind::MouseUp {
+                let (_, hold) = human::click_timing(self.style, &self.moves.to_string());
+                cancel.sleep(Duration::from_millis(hold))?;
+            }
             if let Err(err) = self.poster.post(e, to) {
                 self.release_all();
                 return Err(err);
             }
             self.held.record(e);
         }
+        Ok(())
+    }
+
+    /// One pointer move as a hand makes it, from where the pointer is now.
+    /// A held button stays held: the path is a drag.
+    fn travel(&mut self, e: &OsEvent, cancel: &Cancel) -> Result<(), String> {
+        let to = e.point().expect("checked by the caller");
+        self.moves += 1;
+        let path = human::mouse_path(sys::pointer(), to, 30.0, self.style, &self.moves.to_string());
+        let mut t = 0.0;
+        for (p, at) in path {
+            cancel.sleep(Duration::from_secs_f64((at - t).max(0.0)))?;
+            t = at;
+            let step = OsEvent { x: Some(p.0), y: Some(p.1), ..e.clone() };
+            if let Err(err) = self.poster.post(&step, PostTarget::System) {
+                self.release_all();
+                return Err(err);
+            }
+        }
+        self.held.record(e);
         Ok(())
     }
 
@@ -283,7 +329,11 @@ impl MacInput {
             ms: 0,
             ..evs[0].clone()
         };
-        let _ = self.poster.post(&back, PostTarget::System);
+        // A person leaves the pointer where they clicked: put back only when
+        // moves are not shown as a hand's.
+        if self.style == Style::Fast {
+            let _ = self.poster.post(&back, PostTarget::System);
+        }
         posted.map(|()| "hid-borrowed")
     }
 
@@ -405,6 +455,10 @@ impl Input for MacInput {
     }
 
     /// Let go of every held key and button, to where they were posted.
+    fn set_style(&mut self, style: Style) {
+        self.style = style;
+    }
+
     fn release_all(&mut self) -> Vec<String> {
         let names = self.held.names();
         if names.is_empty() {
