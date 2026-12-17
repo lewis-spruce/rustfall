@@ -5,6 +5,7 @@
 //! rustfall-browser sites               serve the mock sites and print their address
 //! rustfall-browser elements URL        print the element table a page gives the brain
 //! rustfall-browser shot URL FILE.jpg   save what the brain would see of a page
+//! rustfall-browser replay RESULT.json   post an eval task's pixel and key lines again, to debug the harness
 //! ```
 
 use std::time::Duration;
@@ -14,7 +15,7 @@ use rustfall_browser::chrome::Chrome;
 use rustfall_browser::{eval, sites};
 use rustfall_client_core::privacy::front_rows;
 
-const USAGE: &str = "usage: rustfall-browser eval [--help] | sites | elements URL | shot URL FILE.jpg";
+const USAGE: &str = "usage: rustfall-browser eval [--help] | sites | elements URL | shot URL FILE.jpg | replay RESULT.json";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -73,6 +74,46 @@ fn run(args: &[String]) -> Result<i32, String> {
             println!("{} ({:?})", args[2], rustfall_browser::chrome::jpeg_size(&jpeg));
             Ok(0)
         }
+        Some("replay") if args.len() == 2 => replay(&args[1]),
         _ => Err(USAGE.into()),
     }
+}
+
+/// Post the lines an eval task's brain sent, in order, on a fresh page at
+/// the task's start URL (from the default suite): input and `open` only,
+/// a second apart. Says how each went, so a harness fault shows apart
+/// from the model's choices.
+fn replay(path: &str) -> Result<i32, String> {
+    use rustfall_client_core::lines::{self, Line};
+    use rustfall_client_core::plan::{self, Mapping};
+    use rustfall_client_core::protocol::Mode;
+    use rustfall_client_core::safety::Cancel;
+
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let r: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+    let name = r["name"].as_str().ok_or("no task name in the result")?;
+    let suite = rustfall_browser::suite::load(&rustfall_browser::suite::default_path())?;
+    let task = suite.tasks.iter().find(|t| t.name == name).ok_or(format!("no task {name} in the default suite"))?;
+    let (_server, chrome) = open_page(&task.start_url)?;
+    let tab = Tab::new(chrome);
+    let mut b = rustfall_browser::backends::backends(&tab);
+    let map = Mapping { region: [0.0, 0.0, 1280.0, 800.0], frame: rustfall_browser::chrome::VIEWPORT };
+    for item in r["lines"].as_array().into_iter().flatten() {
+        let line_text = item[1].as_str().unwrap_or_default();
+        let Ok(line) = lines::parse(line_text) else { continue };
+        let started = std::time::Instant::now();
+        let outcome = match &line {
+            Line::Open { name } => {
+                b.open.open(name, None, rustfall_client_core::backend::OpenHow::Background).map(|k| k.as_str())
+            }
+            l if l.is_element() => continue,
+            l => plan::plan_held(l, &map, &b.input.held())
+                .and_then(|ev| b.input.post(&ev, Mode::Background, None, &Cancel::never())),
+        };
+        println!("{:>6} ms  {line_text}  -> {outcome:?}", started.elapsed().as_millis());
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    let (pass, detail) = rustfall_browser::eval::check(&mut tab.borrow_mut(), &task.check);
+    println!("check: {} {detail}", if pass { "PASS" } else { "FAIL" });
+    Ok(0)
 }
