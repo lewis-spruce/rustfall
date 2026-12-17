@@ -5,7 +5,7 @@
 # fixed with its checksum in Cargo.lock. Build with `--locked`.
 [workspace]
 resolver = "3"
-members = ["brain", "clients/core", "clients/windows", "clients/linux", "clients/macos", "clients/macos-app"]
+members = ["brain", "clients/core", "clients/windows", "clients/linux", "clients/macos", "clients/macos-app", "clients/browser"]
 
 [workspace.package]
 version = "0.1.0"
