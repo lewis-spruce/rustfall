@@ -109,6 +109,12 @@ fn gemini_vendors_registered() {
     assert!(get_provider("gemini-computer-use:gemini-3.5-flash-lite", &c).unwrap().name().contains("gemini"));
     let c = cfg(&[("OPENAI_API_KEY", "o")]);
     assert_eq!(get_provider("openai-realtime:gpt-realtime-2.1", &c).unwrap().name(), "openai-realtime:gpt-realtime-2.1");
+    assert_eq!(
+        get_provider("openai:gpt-realtime-2.1", &c).unwrap().name(),
+        "openai-realtime:gpt-realtime-2.1",
+        "a realtime model under openai: uses the Realtime socket"
+    );
+    assert_eq!(get_provider("openai:gpt-6-luna", &c).unwrap().name(), "openai:gpt-6-luna");
 }
 
 // ------------------------------------------------------------- grid mapping

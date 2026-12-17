@@ -19,6 +19,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::backend::{AxAction, Backends, Change, ElementHandle, OpenHow};
+use crate::human::{self, Key, Style};
 use crate::lines::{self, Line};
 use crate::media::{self, MediaKind};
 use crate::plan::{self, Mapping};
@@ -26,7 +27,6 @@ use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
 use crate::safety::{self, Cancel, Decision, GUIDE_REFUSAL, Safety, UserEvent};
 use crate::transport::{Incoming, Transport};
-use crate::typing;
 use crate::ui::{GuideKind, GuideMark, NoUi, Ui, UiEvent};
 
 #[derive(Debug, Clone)]
@@ -67,14 +67,34 @@ pub struct Pace {
     pub per_char: Duration,
     /// Longer text types faster, to take at most this long.
     pub max_typing: Duration,
+    /// How human typing and pointer moves look (see [`human`]).
+    pub style: Style,
 }
 
 impl Pace {
-    pub const HUMAN: Pace =
-        Pace { travel: Duration::from_millis(450), per_char: Duration::from_millis(28), max_typing: Duration::from_millis(2500) };
+    pub const HUMAN: Pace = Pace {
+        travel: Duration::from_millis(450),
+        per_char: Duration::from_millis(28),
+        max_typing: Duration::from_millis(2500),
+        style: Style::Natural,
+    };
     /// No waiting for a cursor, but typed text still goes a character at a
     /// time: an app that is watched or not should see typing, not a paste.
-    pub const TYPING: Pace = Pace { travel: Duration::ZERO, ..Pace::HUMAN };
+    pub const TYPING: Pace = Pace { travel: Duration::ZERO, style: Style::Fast, ..Pace::HUMAN };
+
+    /// The UI's pace in `style`.
+    pub fn with_style(style: Style) -> Pace {
+        Pace { style, ..Pace::HUMAN }
+    }
+
+    /// The wait while the UI's cursor travels `distance` points.
+    fn travel_for(&self, distance: Option<f64>) -> Duration {
+        match (self.style, distance) {
+            _ if self.travel.is_zero() => Duration::ZERO,
+            (Style::Fast, _) | (_, None) => self.travel,
+            (style, Some(d)) => Duration::from_secs_f64(human::move_seconds(d, 30.0, style) + 0.05),
+        }
+    }
 }
 
 impl ClientConfig {
@@ -120,6 +140,8 @@ pub struct Client<T: Transport> {
     frames: VecDeque<(u32, Mapping)>,
     /// The first frame sent with the current mapping.
     mapping_since: u32,
+    /// Where the last command acted, for how far the cursor travels next.
+    last_at: Option<(f64, f64)>,
     guard: FrameGuard,
     /// Tables sent, newest last: id, the app instance read, rows.
     tables: VecDeque<(String, TargetBinding, Vec<Row>)>,
@@ -139,7 +161,8 @@ pub struct Client<T: Transport> {
 }
 
 impl<T: Transport> Client<T> {
-    pub fn new(cfg: ClientConfig, t: T, b: Backends) -> Self {
+    pub fn new(cfg: ClientConfig, t: T, mut b: Backends) -> Self {
+        b.input.set_style(cfg.pace.map_or(Style::Fast, |p| p.style));
         let guard = FrameGuard::new(&cfg.scope);
         let safety = Safety::new(cfg.interrupts());
         Client {
@@ -156,6 +179,7 @@ impl<T: Transport> Client<T> {
             last_sent: None,
             frames: VecDeque::new(),
             mapping_since: 0,
+            last_at: None,
             guard,
             tables: VecDeque::new(),
             last_table: None,
@@ -623,8 +647,12 @@ impl<T: Transport> Client<T> {
                 cut = Some(i);
                 break;
             }
-            let lands = self.announce(c);
-            let travel = self.cfg.pace.filter(|_| lands).map_or(Ok(()), |p| cancel.sleep(p.travel));
+            let at = self.announce(c);
+            let distance = at.zip(self.last_at).map(|(a, b)| (a.0 - b.0).hypot(a.1 - b.1));
+            if at.is_some() {
+                self.last_at = at;
+            }
+            let travel = self.cfg.pace.filter(|_| at.is_some()).map_or(Ok(()), |p| cancel.sleep(p.travel_for(distance)));
             let r = match travel {
                 Ok(()) => self.execute(c, &cancel),
                 Err(error) => {
@@ -684,11 +712,11 @@ impl<T: Transport> Client<T> {
     /// (global points), so an overlay can show it: the point of a pointer
     /// line, the element of an element line, the focused field for keys.
     /// True when the UI was told a point.
-    fn announce(&mut self, c: &WireCommand) -> bool {
+    fn announce(&mut self, c: &WireCommand) -> Option<(f64, f64)> {
         let line = lines::parse(&c.line).ok();
         let at = line.as_ref().and_then(|l| self.where_acts(c, l));
         self.emit(UiEvent::Command { cmd_id: c.cmd_id.clone(), line: c.line.clone(), at });
-        at.is_some()
+        at
     }
 
     fn where_acts(&mut self, c: &WireCommand, line: &Line) -> Option<(f64, f64)> {
@@ -796,13 +824,16 @@ impl<T: Transport> Client<T> {
     ) -> Result<Value, String> {
         let mut via = "";
         let mut typed = 0usize;
-        for (gap, chunk) in typing::schedule(text, pace.per_char, pace.max_typing) {
+        for (gap, key) in human::type_plan(text, pace.style, true) {
             cancel.sleep(gap)?;
-            let events = plan::plan_held(&Line::Type { text: chunk.clone() }, mapping, &self.b.input.held())?;
+            let line = match &key {
+                Key::Text(chunk) => Line::Type { text: chunk.clone() },
+                Key::Backspace => Line::Press { keys: vec!["delete".into()] },
+            };
+            let events = plan::plan_held(&line, mapping, &self.b.input.held())?;
             via = self.b.input.post(&events, self.cfg.mode, target, cancel)?;
-            let before = typed;
-            typed += chunk.chars().count();
-            if typed / 3 > before / 3 {
+            typed += 1;
+            if typed % 3 == 0 {
                 self.emit(UiEvent::Typing);
             }
         }
@@ -936,7 +967,11 @@ impl<T: Transport> Client<T> {
         let pace = self.cfg.pace.unwrap_or(Pace::TYPING);
         let mut via = self.b.ax.act(target, element, handle, &AxAction::Focus, cancel)?;
         let mut typed = 0usize;
-        for (gap, chunk) in typing::schedule(text, pace.per_char, pace.max_typing) {
+        // Text put in by accessibility cannot be backspaced: the rhythm, no slips.
+        let plan = human::type_plan(text, pace.style, false)
+            .into_iter()
+            .filter_map(|(gap, key)| if let Key::Text(t) = key { Some((gap, t)) } else { None });
+        for (gap, chunk) in plan {
             cancel.sleep(gap)?;
             let n = chunk.chars().count();
             via = self.b.ax.act(target, element, handle, &AxAction::Insert(chunk), cancel)?;

@@ -655,7 +655,12 @@ fn live_events_and_agent_voice_reach_the_ui() {
 #[test]
 fn at_a_person_s_pace_it_reaches_the_point_then_types_a_letter_at_a_time() {
     use rustfall_client_core::Pace;
-    let pace = Pace { travel: Duration::from_millis(60), per_char: Duration::from_millis(5), max_typing: Duration::from_secs(1) };
+    let pace = Pace {
+        travel: Duration::from_millis(60),
+        per_char: Duration::from_millis(5),
+        max_typing: Duration::from_secs(1),
+        style: rustfall_client_core::human::Style::Fast,
+    };
     let (mut c, mut brain, h, _) = session_with(Mode::Background, true, |cfg| cfg.pace = Some(pace), None);
     assert!(c.capture_once().unwrap());
     drain(&mut brain);

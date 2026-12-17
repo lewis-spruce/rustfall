@@ -16,6 +16,7 @@ button{font:inherit;border:0;background:none;color:inherit;padding:0;cursor:defa
 .pri{font-size:12.5px;font-weight:600;color:#fff;height:28px;padding:0 12px;border-radius:7px;background:linear-gradient(var(--canopyHi),var(--canopy));box-shadow:0 2px 4px rgba(255,98,51,.35)}
 .sec{font-size:12.5px;font-weight:500;height:28px;padding:0 12px;border-radius:7px;background:var(--surface);border:.5px solid var(--hairS)}
 .link{font-size:12px;color:var(--ink2)}button:disabled{opacity:.45}
+input,textarea{-webkit-user-select:text;cursor:text}
 input[type=text],input[type=password],select{font:inherit;color:var(--ink);background:var(--surface);border:.5px solid var(--hairS);border-radius:6px;height:24px;padding:0 7px;outline:none}
 input:focus,select:focus{border-color:var(--canopy)}
 .key{font:11px ui-monospace,Menlo;color:var(--ink2);padding:0 6px;height:20px;line-height:19px;border-radius:5px;background:var(--surface);border:.5px solid var(--hairS);display:inline-block}
@@ -174,7 +175,7 @@ ${f("Countdown",`<button class="sec" style="width:28px;padding:0" data-set="coun
 ${f("Allow Drive mode",sw("drive_consent",s.drive_consent),"Drive uses your real mouse and keyboard. Press Esc twice to stop.")}
 ${f("Stop",`<span class="call">Esc twice, always on</span>`)}
 ${f("Pointer tolerance",`<div class="seg" style="width:260px">${S.tolerances.map(t=>`<button class="${s.pointer_tolerance==t.id?"on":""}" data-set="pointer_tolerance" data-v='"${t.id}"'>${t.title}</button>`).join("")}</div>`,(S.tolerances.find(t=>t.id==s.pointer_tolerance)||{}).note+" Used in Drive and Dry-run.")}</div>`;
-if(ui.pane=="General")b=`<div class="cap">Behaviour</div><div class="form">${f("Input mode",`<div style="width:320px">${modeSeg()}</div>`,modeNote())}${f("Show the buddy",sw("show_buddy",s.show_buddy))}${f("Show its work",sw("show_work",s.show_work),"Opens a site in a new tab and types the address, like a person. Off: it just opens.")}</div>${safety}${brain}`;
+if(ui.pane=="General")b=`<div class="cap">Behaviour</div><div class="form">${f("Input mode",`<div style="width:320px">${modeSeg()}</div>`,modeNote())}${f("Show the buddy",sw("show_buddy",s.show_buddy))}${f("Show its work",sw("show_work",s.show_work),"Opens a site in a new tab and types the address, like a person. Off: it just opens.")}${f("How it moves and types",`<div class="seg" style="width:260px">${[["fast","Fast"],["natural","Natural"],["human","Very human"]].map(([id,t])=>`<button class="${(s.input_style||"natural")==id?"on":""}" data-set="input_style" data-v='"${id}"'>${t}</button>`).join("")}</div>`,{fast:"Quickest: straight to the target, steady typing.",natural:"A person's pointer paths and typing rhythm.",human:"Natural, plus the odd typo, noticed and fixed. Never in addresses, passwords or codes."}[s.input_style||"natural"])}</div>${safety}${brain}`;
 if(ui.pane=="Safety")b=safety;
 if(ui.pane=="Models"){const a=ui.keyAcct||S.keys[0].account;b=brain+`<div class="cap">API keys</div><div class="form">${f("Key",`<select id="keyAcct" class="mono">${S.keys.map(k=>`<option ${k.account==a?"selected":""}>${k.account}</option>`).join("")}</select>`)}<div class="f" style="display:block">${keyRow(a,a)}</div>
 <div class="f call">Keys stay in your login Keychain. rustfall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing either model restarts that brain.</div></div>`}
@@ -193,7 +194,7 @@ ${t.steps.map((s,i)=>`<div class="ar"><span class="mono" style="width:16px;color
 const VIEWS={onboarding,settings:settingsView,history:historyView,disclosure:disclosureView};
 function draw(){if(!S)return;const keep={},a=document.activeElement;document.querySelectorAll("input").forEach(i=>{if(i.id&&i.type!="range")keep[i.id]=i.value});
 const focus=a&&a.id,sel=a&&a.selectionStart;document.getElementById("root").innerHTML=VIEWS[VIEW]();
-for(const[id,v]of Object.entries(keep)){const i=document.getElementById(id);if(i&&i.id!="model"&&i.id!="brain_url")i.value=v}
+for(const[id,v]of Object.entries(keep)){const i=document.getElementById(id);if(i&&((i.id!="model"&&i.id!="brain_url")||i.id==focus))i.value=v}
 if(focus){const i=document.getElementById(focus);if(i){i.focus();try{i.setSelectionRange(sel,sel)}catch(e){}}}
 }
 window.ff={focus(){const t=document.getElementById("ask");if(t&&!(S&&S.listening))t.focus()},

@@ -37,6 +37,13 @@ pub struct Settings {
     /// sensitive | standard | assistive
     pub pointer_tolerance: String,
     pub live_provider: String,
+    /// How human the pointer and typing look: fast | natural | human.
+    #[serde(default = "natural")]
+    pub input_style: String,
+}
+
+fn natural() -> String {
+    "natural".into()
 }
 
 impl Default for Settings {
@@ -60,6 +67,7 @@ impl Default for Settings {
             voice_rate: 0.5,
             pointer_tolerance: "standard".into(),
             live_provider: "gemini-live:gemini-4-live".into(),
+            input_style: natural(),
         }
     }
 }
