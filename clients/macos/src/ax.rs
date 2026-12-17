@@ -323,6 +323,22 @@ pub struct MacElement {
 
 // ---------------------------------------------------------------- actions shared with input
 
+/// Press the hit itself or its parent when it is a button, link or the
+/// like (never a container further up): for browsers, where a press on an
+/// ancestor of a web element can report success and do nothing. Returns
+/// `observed.via`, or None to click for real instead.
+pub fn ax_press_direct(hit: &AxNode) -> Option<&'static str> {
+    let mut node = Some(hit.clone());
+    for _ in 0..2 {
+        let n = node?;
+        if PRESS_ROLES.contains(&n.role().as_str()) && n.actions().iter().any(|a| a == "AXPress") {
+            return n.perform("AXPress").then_some("ax-press");
+        }
+        node = n.parent();
+    }
+    None
+}
+
 /// Press a button-like element or focus a text element, walking up to four
 /// parents from a hit (`Executor.axClick`). Returns `observed.via`.
 pub fn ax_click(hit: &AxNode) -> Option<&'static str> {
@@ -559,9 +575,15 @@ impl Accessibility for MacAccessibility {
         cancel.check()?;
         match action {
             AxAction::Press => {
-                // A Firefox-family browser answers AXPress on a page with
-                // success and often does nothing: a real click instead.
+                // A Firefox-family browser: a button or link takes AXPress
+                // (the user's pointer stays put); anything else, a real click.
                 if self.mode == Mode::Background && !node.is_text() && crate::input::ignores_background_pointer(pid) {
+                    if PRESS_ROLES.contains(&node.role().as_str())
+                        && node.actions().iter().any(|a| a == "AXPress")
+                        && node.perform("AXPress")
+                    {
+                        return Ok("ax-press");
+                    }
                     let mut input = crate::input::MacInput::new(self.mode, false, "");
                     return input.real_click(pid, now.center(), cancel);
                 }

@@ -28,7 +28,7 @@ use rustfall_client_core::privacy::{ProcessProbe, TargetBinding};
 use rustfall_client_core::protocol::Mode;
 use rustfall_client_core::safety::Cancel;
 
-use crate::ax::{AxNode, ax_click, ax_confirm};
+use crate::ax::{AxNode, ax_click, ax_confirm, ax_press_direct};
 use crate::events::{self, HeldState, Kind, OsEvent};
 use crate::geometry::{click_stack, off_target, off_target_message, pid_at};
 use crate::own_windows;
@@ -235,16 +235,17 @@ impl MacInput {
     }
 
     fn background(&mut self, evs: &[OsEvent], pid: i32, cancel: &Cancel) -> Result<&'static str, String> {
-        // Firefox-family browsers answer AXPress with success on a web page
-        // yet often do nothing (a board square, a div with a click handler
-        // under a link), so the click looked done and was not: they get the
-        // real pointer instead.
+        // Firefox-family browsers: a button or link right under the point
+        // takes AXPress, so the user's pointer stays put. Anything else (a
+        // board square, a div with a click handler) gets the real pointer,
+        // borrowed for an instant: an AXPress further up the tree can report
+        // success and do nothing.
         let gecko = self.desktop.ignores_background_input(pid);
         if self.prefer_ax {
             cancel.check()?;
             let app = AxNode::application(pid);
             let via = match ax_shortcut(evs) {
-                Some(AxShortcut::Click(_)) if gecko => None,
+                Some(AxShortcut::Click((x, y))) if gecko => app.element_or_deepest(x, y).and_then(|hit| ax_press_direct(&hit)),
                 Some(AxShortcut::Click((x, y))) => app.element_or_deepest(x, y).and_then(|hit| ax_click(&hit)),
                 // Typed text is never set as a value: it goes in as key events,
                 // a character at a time (see `typing`), as a person types it.
@@ -403,8 +404,29 @@ pub fn is_gecko_bundle(id: &str) -> bool {
     BACKGROUND_POINTER_IGNORED.iter().any(|p| id.starts_with(p))
 }
 
+/// Chromium browsers, which drop mouse events posted to their process too.
+const CHROMIUM_BROWSERS: &[&str] = &[
+    "com.google.Chrome",
+    "com.brave.Browser",
+    "com.microsoft.edgemac",
+    "company.thebrowser.",
+    "com.vivaldi.Vivaldi",
+    "com.operasoftware.",
+    "org.chromium.Chromium",
+];
+
+/// Does this app drop mouse events posted to its process? Gecko and
+/// Chromium browsers, and Electron apps (Slack, Discord, VS Code, Notion…),
+/// which are Chromium inside: a click sent to Slack's process did nothing.
 pub fn ignores_background_pointer(pid: i32) -> bool {
-    sys::running_apps().into_iter().find(|a| a.pid == pid).and_then(|a| a.bundle_id).is_some_and(|id| is_gecko_bundle(&id))
+    let Some(app) = sys::running_apps().into_iter().find(|a| a.pid == pid) else { return false };
+    app.bundle_id.as_deref().is_some_and(|id| is_gecko_bundle(id) || CHROMIUM_BROWSERS.iter().any(|p| id.starts_with(p)))
+        || app.bundle_path.as_deref().is_some_and(is_electron_bundle)
+}
+
+/// Is the app at `path` built on Electron?
+pub fn is_electron_bundle(path: &str) -> bool {
+    std::path::Path::new(path).join("Contents/Frameworks/Electron Framework.framework").exists()
 }
 
 impl Input for MacInput {
