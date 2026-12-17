@@ -386,11 +386,50 @@ impl Cdp {
         }
     }
 
-    /// A JPEG of the viewport, decoded from base64.
+    /// A JPEG of the viewport at `quality`, as one interleaved scan (see [`reencode`]).
     pub fn screenshot_jpeg(&mut self, quality: u8) -> Result<Vec<u8>, String> {
-        let r = self.call("Page.captureScreenshot", json!({"format": "jpeg", "quality": quality, "fromSurface": true}))?;
-        crate::b64::decode(r["data"].as_str().ok_or("no screenshot data")?)
+        let r = self.call("Page.captureScreenshot", json!({"format": "jpeg", "quality": 95, "fromSurface": true}))?;
+        reencode(&crate::b64::decode(r["data"].as_str().ok_or("no screenshot data")?)?, quality)
     }
+}
+
+/// Chromium writes a baseline JPEG with one scan per colour component. Some
+/// model providers decode that wrongly: the ChatGPT-plan model then reads y
+/// coordinates about twice too large on a 1280x800 frame, though the same
+/// pixels as one interleaved scan (as macOS ImageIO and the brain write
+/// them) give exact positions. So frames are decoded and written again.
+pub fn reencode(jpeg: &[u8], quality: u8) -> Result<Vec<u8>, String> {
+    let img = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+        .map_err(|e| format!("cannot decode the screenshot: {e}"))?
+        .to_rgb8();
+    let mut out = std::io::Cursor::new(Vec::new());
+    let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100));
+    img.write_with_encoder(enc).map_err(|e| format!("cannot encode the screenshot: {e}"))?;
+    Ok(out.into_inner())
+}
+
+/// The number of components in each scan (SOS) of a JPEG, in order.
+pub fn jpeg_scans(jpeg: &[u8]) -> Vec<u8> {
+    let mut scans = Vec::new();
+    let mut i = 2;
+    while i + 4 < jpeg.len() && jpeg[i] == 0xFF {
+        let marker = jpeg[i + 1];
+        let len = u16::from_be_bytes([jpeg[i + 2], jpeg[i + 3]]) as usize;
+        if marker == 0xDA {
+            scans.push(jpeg[i + 4]);
+            // Skip the entropy-coded data to the next marker that is not a stuffed 0xFF00 or a restart.
+            i += 2 + len;
+            while i + 1 < jpeg.len() && !(jpeg[i] == 0xFF && jpeg[i + 1] != 0 && !(0xD0..=0xD7).contains(&jpeg[i + 1])) {
+                i += 1;
+            }
+            continue;
+        }
+        if marker == 0xD9 {
+            break;
+        }
+        i += 2 + len;
+    }
+    scans
 }
 
 /// `[width, height]` of a baseline or progressive JPEG, from its SOF marker.
@@ -421,6 +460,14 @@ mod tests {
         let fixture = include_bytes!("../../core/fixtures/frame.jpg");
         assert_eq!(jpeg_size(fixture), Some([1280, 800]));
         assert_eq!(jpeg_size(b"not a jpeg"), None);
+    }
+
+    #[test]
+    fn frames_are_one_interleaved_scan() {
+        let fixture = include_bytes!("../../core/fixtures/frame.jpg");
+        let out = reencode(fixture, 80).unwrap();
+        assert_eq!((jpeg_size(&out), jpeg_scans(&out)), (Some([1280, 800]), vec![3]));
+        assert!(reencode(b"not a jpeg", 80).is_err());
     }
 
     #[test]

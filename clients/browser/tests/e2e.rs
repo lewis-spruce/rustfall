@@ -69,6 +69,19 @@ impl Page {
 
 #[test]
 #[ignore = "needs Chromium"]
+fn frames_are_the_viewport_in_one_interleaved_scan() {
+    let mut p = open("/chat/");
+    let raw = p.tab.borrow_mut().chrome.cdp.call("Page.captureScreenshot", serde_json::json!({"format": "jpeg"})).unwrap();
+    let raw = rustfall_browser::b64::decode(raw["data"].as_str().unwrap()).unwrap();
+    // Chromium's own JPEG has a scan per component: the reason for re-encoding.
+    assert!(rustfall_browser::chrome::jpeg_scans(&raw).len() > 1);
+    let plan = rustfall_client_core::privacy::CapturePlan { region: [0.0, 0.0, 1280.0, 800.0], keep: None, windows: None };
+    let f = p.b.capture.grab(1, &plan).unwrap();
+    assert_eq!(([f.width, f.height], rustfall_browser::chrome::jpeg_scans(&f.jpeg)), ([1280, 800], vec![3]));
+}
+
+#[test]
+#[ignore = "needs Chromium"]
 fn chat_dm_to_priya() {
     let mut p = open("/chat/");
     assert!(!p.check("chat-dm-priya").0);

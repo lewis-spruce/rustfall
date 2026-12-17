@@ -16,3 +16,5 @@ rustfall-client-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tungstenite.workspace = true
+# Re-encodes Chromium's screenshots as one interleaved JPEG scan (as the brain uses it).
+image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
