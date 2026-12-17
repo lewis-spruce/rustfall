@@ -118,6 +118,8 @@ pub struct Client<T: Transport> {
     audio_seq: u32,
     last_sent: Option<Instant>,
     frames: VecDeque<(u32, Mapping)>,
+    /// The first frame sent with the current mapping.
+    mapping_since: u32,
     guard: FrameGuard,
     /// Tables sent, newest last: id, the app instance read, rows.
     tables: VecDeque<(String, TargetBinding, Vec<Row>)>,
@@ -153,6 +155,7 @@ impl<T: Transport> Client<T> {
             audio_seq: 0,
             last_sent: None,
             frames: VecDeque::new(),
+            mapping_since: 0,
             guard,
             tables: VecDeque::new(),
             last_table: None,
@@ -363,7 +366,11 @@ impl<T: Transport> Client<T> {
             windows: plan.windows,
         };
         self.send(ev::FRAME_META, &meta)?;
-        self.frames.push_back((seq, Mapping { region: plan.region, frame: size }));
+        let mapping = Mapping { region: plan.region, frame: size };
+        if self.frames.back().is_none_or(|(_, m)| *m != mapping) {
+            self.mapping_since = seq;
+        }
+        self.frames.push_back((seq, mapping));
         while self.frames.len() > KEEP_FRAMES {
             self.frames.pop_front();
         }
@@ -716,7 +723,13 @@ impl<T: Transport> Client<T> {
 
     fn mapping_for(&self, c: &WireCommand) -> Option<Mapping> {
         let seq = c.frame_seq.or(c.seq)?;
-        self.frames.iter().find(|(s, _)| *s == seq).map(|(_, m)| *m)
+        if let Some((_, m)) = self.frames.iter().find(|(s, _)| *s == seq) {
+            return Some(*m);
+        }
+        // A slow reply planned on a frame that has since been dropped: its
+        // pixels still mean the same if every frame since used one mapping.
+        let (oldest, _) = self.frames.front()?;
+        (seq < *oldest && seq >= self.mapping_since && seq <= self.seq).then(|| self.frames.back().map(|(_, m)| *m)).flatten()
     }
 
     fn run(&mut self, c: &WireCommand, cancel: &Cancel) -> Result<Value, String> {
