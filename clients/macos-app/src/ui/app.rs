@@ -583,7 +583,12 @@ impl App {
             listen: true,
             speak_live: true,
             // With the cursor shown, act as a person would so it can be followed.
-            pace: s.show_buddy.then_some(rustfall_client_core::Pace::HUMAN),
+            pace: Some({
+                let style = rustfall_client_core::human::Style::parse(&s.input_style).unwrap_or_default();
+                let pace = rustfall_client_core::Pace::with_style(style);
+                // No buddy to watch: no wait for it, the same typing and pointer.
+                if s.show_buddy { pace } else { rustfall_client_core::Pace { travel: std::time::Duration::ZERO, ..pace } }
+            }),
             show_work: s.show_work,
             ..Default::default()
         };
@@ -1293,13 +1298,14 @@ impl App {
         self.save();
         match key {
             // A mode switch is a new session.
-            "mode" | "drive_consent" | "confirm_risky" | "pointer_tolerance" | "brain_url" | "show_work" => {
+            "mode" | "drive_consent" | "confirm_risky" | "pointer_tolerance" | "brain_url" | "show_work" | "input_style"
+            | "show_buddy" => {
                 if self.session.is_some() {
                     self.close_session();
                 }
+                self.buddy.borrow_mut().visible = self.settings.show_buddy;
             }
             "model" | "decider" => self.brain_settings_changed(),
-            "show_buddy" => self.buddy.borrow_mut().visible = self.settings.show_buddy,
             "let_model_see_rustfall" => self.overlay.set_visible_to_capture(self.settings.let_model_see_rustfall),
             "voice_on" | "voice_rate" => self.speech = speech::make(&self.speech_settings()),
             _ => {}

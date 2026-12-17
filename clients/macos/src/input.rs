@@ -23,12 +23,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rustfall_client_core::backend::Input;
+use rustfall_client_core::human::{self, Style};
 use rustfall_client_core::plan::PlannedEvent;
 use rustfall_client_core::privacy::{ProcessProbe, TargetBinding};
 use rustfall_client_core::protocol::Mode;
 use rustfall_client_core::safety::Cancel;
 
-use crate::ax::{AxNode, ax_click, ax_confirm};
+use crate::ax::{AxNode, ax_click, ax_confirm, ax_press_direct};
 use crate::events::{self, HeldState, Kind, OsEvent};
 use crate::geometry::{click_stack, off_target, off_target_message, pid_at};
 use crate::own_windows;
@@ -147,6 +148,9 @@ pub struct MacInput {
     /// The app the opener just brought forward: keys with no target go there.
     pub front: sys::FrontHint,
     desktop: Box<dyn Desktop>,
+    /// How human real pointer moves and clicks look.
+    style: Style,
+    moves: u64,
 }
 
 impl MacInput {
@@ -169,6 +173,8 @@ impl MacInput {
             probe: MacProbe,
             front: Default::default(),
             desktop: Box::new(RealDesktop),
+            style: Style::Fast,
+            moves: 0,
         }
     }
 
@@ -197,6 +203,10 @@ impl MacInput {
             return Err("target_changed".into());
         }
         self.last_target = Some(to);
+        // Only Drive shows the real pointer moving like a hand: in Background
+        // the user's own pointer is theirs, borrowed for an instant at most.
+        let human = to == PostTarget::System && self.style != Style::Fast && self.mode == Mode::Drive;
+        let mut moved = false;
         for e in evs {
             // Cut short: what is held stays recorded for the session's release_all.
             cancel.check()?;
@@ -204,12 +214,50 @@ impl MacInput {
                 cancel.sleep(Duration::from_millis(e.ms))?;
                 continue;
             }
+            // Real input the user sees: the pointer travels like a hand, and
+            // a press waits a moment and is held as a finger holds it.
+            if human && e.kind == Kind::MouseMove && e.point().is_some() {
+                self.travel(e, cancel)?;
+                moved = true;
+                continue;
+            }
+            if human && e.kind == Kind::MouseDown {
+                self.moves += 1;
+                let (dwell, _) = human::click_timing(self.style, &self.moves.to_string());
+                if moved {
+                    cancel.sleep(Duration::from_millis(dwell))?;
+                }
+            }
+            if human && e.kind == Kind::MouseUp {
+                let (_, hold) = human::click_timing(self.style, &self.moves.to_string());
+                cancel.sleep(Duration::from_millis(hold))?;
+            }
             if let Err(err) = self.poster.post(e, to) {
                 self.release_all();
                 return Err(err);
             }
             self.held.record(e);
         }
+        Ok(())
+    }
+
+    /// One pointer move as a hand makes it, from where the pointer is now.
+    /// A held button stays held: the path is a drag.
+    fn travel(&mut self, e: &OsEvent, cancel: &Cancel) -> Result<(), String> {
+        let to = e.point().expect("checked by the caller");
+        self.moves += 1;
+        let path = human::mouse_path(sys::pointer(), to, 30.0, self.style, &self.moves.to_string());
+        let mut t = 0.0;
+        for (p, at) in path {
+            cancel.sleep(Duration::from_secs_f64((at - t).max(0.0)))?;
+            t = at;
+            let step = OsEvent { x: Some(p.0), y: Some(p.1), ..e.clone() };
+            if let Err(err) = self.poster.post(&step, PostTarget::System) {
+                self.release_all();
+                return Err(err);
+            }
+        }
+        self.held.record(e);
         Ok(())
     }
 
@@ -235,16 +283,17 @@ impl MacInput {
     }
 
     fn background(&mut self, evs: &[OsEvent], pid: i32, cancel: &Cancel) -> Result<&'static str, String> {
-        // Firefox-family browsers answer AXPress with success on a web page
-        // yet often do nothing (a board square, a div with a click handler
-        // under a link), so the click looked done and was not: they get the
-        // real pointer instead.
+        // Firefox-family browsers: a button or link right under the point
+        // takes AXPress, so the user's pointer stays put. Anything else (a
+        // board square, a div with a click handler) gets the real pointer,
+        // borrowed for an instant: an AXPress further up the tree can report
+        // success and do nothing.
         let gecko = self.desktop.ignores_background_input(pid);
         if self.prefer_ax {
             cancel.check()?;
             let app = AxNode::application(pid);
             let via = match ax_shortcut(evs) {
-                Some(AxShortcut::Click(_)) if gecko => None,
+                Some(AxShortcut::Click((x, y))) if gecko => app.element_or_deepest(x, y).and_then(|hit| ax_press_direct(&hit)),
                 Some(AxShortcut::Click((x, y))) => app.element_or_deepest(x, y).and_then(|hit| ax_click(&hit)),
                 // Typed text is never set as a value: it goes in as key events,
                 // a character at a time (see `typing`), as a person types it.
@@ -314,7 +363,11 @@ impl MacInput {
             ms: 0,
             ..evs[0].clone()
         };
-        let _ = self.poster.post(&back, PostTarget::System);
+        // Background: the user's pointer goes straight back. Drive with
+        // human moves: left where it clicked, as a person leaves it.
+        if self.style == Style::Fast || self.mode != Mode::Drive {
+            let _ = self.poster.post(&back, PostTarget::System);
+        }
         posted.map(|()| "hid-borrowed")
     }
 
@@ -443,6 +496,10 @@ impl Input for MacInput {
     }
 
     /// Let go of every held key and button, to where they were posted.
+    fn set_style(&mut self, style: Style) {
+        self.style = style;
+    }
+
     fn release_all(&mut self) -> Vec<String> {
         let names = self.held.names();
         if names.is_empty() {
