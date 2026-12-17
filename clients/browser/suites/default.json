@@ -36,7 +36,7 @@
       "name": "lichess-start-vs-computer",
       "start_url": "about:blank",
       "task": "open lichess and start a game against the computer",
-      "check": "const board = !!document.querySelector('cg-board'); const game = location.hostname === 'lichess.org' && /^\\/[A-Za-z0-9]{8}([A-Za-z0-9]{4})?\\/?$/.test(location.pathname); const ai = /stockfish|level \\d/i.test(document.body.innerText); return { pass: board && game && ai, detail: location.href + ' board=' + board + ' vs-computer=' + ai }",
+      "check": "const board = !!document.querySelector('cg-board'); const game = location.hostname === 'lichess.org' && /^\\/(game\\/)?[A-Za-z0-9]{8}([A-Za-z0-9]{4})?\\/?$/.test(location.pathname); const ai = /stockfish level \\d/i.test(document.body.innerText); return { pass: board && game && ai, detail: location.href + ' board=' + board + ' vs-computer=' + ai }",
       "timeout_s": 300,
       "online": true
     },
