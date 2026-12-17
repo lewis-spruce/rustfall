@@ -110,6 +110,8 @@ pub struct App {
     /// Opened from the Dock (or Finder): the tick at which the arrow flies
     /// out of the Dock icon to the composer, once the icon has settled.
     summon_at: Option<u64>,
+    /// Asked for click permission this launch already.
+    asked_perms: bool,
     brain: Arc<Mutex<BrainProcess>>,
     brain_tx: Sender<BrainMsg>,
     brain_rx: Receiver<BrainMsg>,
@@ -288,6 +290,7 @@ impl App {
             shot_clock: None,
             arrow_out: false,
             summon_at: None,
+            asked_perms: false,
             brain: Arc::new(Mutex::new(brain)),
             brain_tx,
             brain_rx,
@@ -354,6 +357,15 @@ impl App {
         });
         // SAFETY: a repeating timer on the main run loop; the block owns no borrows.
         let _ = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 60.0, true, &block) };
+        let p = permissions::status();
+        eprintln!(
+            "rustfall: launch permissions: accessibility={} post_events={} screen={} input_monitoring={} exe={}",
+            p.accessibility,
+            p.post_events,
+            p.screen_recording,
+            p.listen_events,
+            std::env::current_exe().map(|e| e.display().to_string()).unwrap_or_default()
+        );
         if !self.settings.onboarded {
             self.show("onboarding");
         } else if !self.launch.demo {
@@ -628,6 +640,15 @@ impl App {
         let running = self.flow.running()
             || matches!(self.buddy.borrow().state, State::Thinking | State::Working | State::Waiting | State::Paused);
         self.flow.asked(t);
+        // Acting without click permission fails silently: ask macOS once a
+        // launch, which shows its prompt or opens the Accessibility pane.
+        let acts = matches!(self.settings.mode.as_str(), "background" | "drive");
+        let p = permissions::status();
+        if acts && !(p.accessibility && p.post_events) && !self.asked_perms {
+            self.asked_perms = true;
+            eprintln!("rustfall: no click permission (accessibility={} post_events={}): asking", p.accessibility, p.post_events);
+            permissions::request(Permission::Accessibility);
+        }
         if !running {
             // Spin at once: the brain's own label comes a round trip later.
             self.buddy.borrow_mut().set(State::Thinking, None);
