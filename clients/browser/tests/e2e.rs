@@ -175,6 +175,15 @@ fn keys_mouse_and_the_address_bar() {
     p.press(&["return"]);
     assert!(p.eval("location.pathname").as_str().unwrap().starts_with("/people/"));
     assert!(p.b.input.held().is_empty());
+    // cmd+[ goes back to the chat, cmd+] forward again.
+    p.press(&["cmd", "["]);
+    assert!(p.eval("location.pathname").as_str().unwrap().starts_with("/chat/"));
+    p.press(&["cmd", "]"]);
+    assert!(p.eval("location.pathname").as_str().unwrap().starts_with("/people/"));
+    // Escape must not wedge the mouse (a Windows key code sent as the Mac
+    // native one did: every later mouse event waited for good).
+    p.press(&["escape"]);
+    p.click("document.getElementById('q')");
     // A wheel scroll moves the page.
     p.eval("document.body.style.height = '4000px'");
     p.post(&[MouseMove { x: 600.0, y: 400.0 }, Scroll { dx: 0, dy: 400 }]);

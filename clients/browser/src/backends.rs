@@ -80,9 +80,14 @@ impl Tab {
                     self.chrome.cdp.wait_loaded(Duration::from_secs(15));
                 }
                 Action::Back | Action::Forward => {
-                    let js = if a == Action::Back { "history.back()" } else { "history.forward()" };
-                    self.chrome.cdp.eval(js)?;
-                    self.chrome.cdp.wait_loaded(Duration::from_secs(10));
+                    // The browser's own history, as its back button uses it; nothing at either end.
+                    let h = self.chrome.cdp.call("Page.getNavigationHistory", json!({}))?;
+                    let step = if a == Action::Back { -1 } else { 1 };
+                    let to = h["currentIndex"].as_i64().unwrap_or(0) + step;
+                    if let Some(entry) = usize::try_from(to).ok().and_then(|i| h["entries"].get(i)) {
+                        self.chrome.cdp.call("Page.navigateToHistoryEntry", json!({ "entryId": entry["id"] }))?;
+                        self.chrome.cdp.wait_loaded(Duration::from_secs(10));
+                    }
                 }
                 Action::Omnibox(shown) => {
                     let (text, selected) = shown.map(|(t, s)| (json!(t), s)).unwrap_or((Value::Null, false));

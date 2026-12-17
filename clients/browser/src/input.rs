@@ -109,7 +109,7 @@ impl InputState {
     fn key(&self, kind: &str, d: &KeyDef, mods: u32, text: bool, commands: &[&str]) -> Action {
         let mut p = json!({
             "type": kind, "key": d.key, "code": d.code, "modifiers": mods,
-            "windowsVirtualKeyCode": d.key_code, "nativeVirtualKeyCode": d.key_code,
+            "windowsVirtualKeyCode": d.key_code,
         });
         if text && let Some(t) = &d.text {
             p["text"] = json!(t);
@@ -421,6 +421,9 @@ mod tests {
             summary(&a),
             ["key rawKeyDown Meta m4", "key rawKeyDown a m4 cmds=[\"selectAll\"]", "key keyUp a m4", "key keyUp Meta m0"]
         );
+        // Windows key codes only: sent as the Mac native code, Escape (27)
+        // wedged every later mouse event in Chromium on macOS.
+        assert!(a.iter().all(|x| matches!(x, Action::Cdp { params, .. } if params.get("nativeVirtualKeyCode").is_none())));
         let enter = run(&mut s, &[KeyDown { key: "enter".into() }, KeyUp { key: "enter".into() }]);
         assert_eq!(summary(&enter), ["key keyDown Enter m0 text=\"\\r\"", "key keyUp Enter m0"]);
         let shift_tab = run(&mut s, &[KeyDown { key: "shift".into() }, KeyDown { key: "tab".into() }]);
