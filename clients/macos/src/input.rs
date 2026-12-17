@@ -28,7 +28,7 @@ use rustfall_client_core::privacy::{ProcessProbe, TargetBinding};
 use rustfall_client_core::protocol::Mode;
 use rustfall_client_core::safety::Cancel;
 
-use crate::ax::{AxNode, ax_click, ax_confirm};
+use crate::ax::{AxNode, ax_click, ax_confirm, ax_press_direct};
 use crate::events::{self, HeldState, Kind, OsEvent};
 use crate::geometry::{click_stack, off_target, off_target_message, pid_at};
 use crate::own_windows;
@@ -235,16 +235,17 @@ impl MacInput {
     }
 
     fn background(&mut self, evs: &[OsEvent], pid: i32, cancel: &Cancel) -> Result<&'static str, String> {
-        // Firefox-family browsers answer AXPress with success on a web page
-        // yet often do nothing (a board square, a div with a click handler
-        // under a link), so the click looked done and was not: they get the
-        // real pointer instead.
+        // Firefox-family browsers: a button or link right under the point
+        // takes AXPress, so the user's pointer stays put. Anything else (a
+        // board square, a div with a click handler) gets the real pointer,
+        // borrowed for an instant: an AXPress further up the tree can report
+        // success and do nothing.
         let gecko = self.desktop.ignores_background_input(pid);
         if self.prefer_ax {
             cancel.check()?;
             let app = AxNode::application(pid);
             let via = match ax_shortcut(evs) {
-                Some(AxShortcut::Click(_)) if gecko => None,
+                Some(AxShortcut::Click((x, y))) if gecko => app.element_or_deepest(x, y).and_then(|hit| ax_press_direct(&hit)),
                 Some(AxShortcut::Click((x, y))) => app.element_or_deepest(x, y).and_then(|hit| ax_click(&hit)),
                 // Typed text is never set as a value: it goes in as key events,
                 // a character at a time (see `typing`), as a person types it.
