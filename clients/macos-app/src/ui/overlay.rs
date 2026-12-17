@@ -260,9 +260,16 @@ impl OverlayView {
                     c.stroke();
                 }
             }
-            // A task is running: a turning arc round the cursor, moving with it.
-            if b.thinking() && !docked && hop.is_none() {
-                let ring_at = (tip.0 + 9.0, tip.1 + 11.0); // round the arrow's body
+            // A task is running and the cursor is out: the spinner stays in
+            // the slot it came from; with no slot, round the arrow's body.
+            if b.thinking()
+                && !docked
+                && let Some(h) = b.home
+            {
+                super::slot::draw_busy(&b, self.local(h.center), still);
+            } else if b.thinking() && !docked && hop.is_none() {
+                let body = crate::model::buddy::BODY;
+                let ring_at = (tip.0 + body.0, tip.1 + body.1);
                 let spin = if still { 0.0 } else { (b.time * 400.0) % 360.0 };
                 let track = circle(ring_at, 18.0);
                 track.setLineWidth(2.0);
