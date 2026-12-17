@@ -112,8 +112,8 @@ async fn open_is_in_the_prompt_and_the_cap_is_not() {
 #[test]
 fn one_source_for_the_run_budget() {
     let (b, c) = (BrainConfig::default(), Config::default());
-    assert_eq!((b.max_turns, c.max_turns), (40, 40));
-    assert_eq!((b.max_seconds, c.max_seconds), (600.0, 600.0));
+    assert_eq!((b.max_turns, c.max_turns), (200, 200));
+    assert_eq!((b.max_seconds, c.max_seconds), (1800.0, 1800.0));
     assert_eq!(i64::from(b.max_tokens), c.max_tokens);
     assert_eq!(b.app_response_timeout_s, c.app_response_timeout_s);
 }

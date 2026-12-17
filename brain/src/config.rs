@@ -18,9 +18,11 @@ use crate::error::{Error, Result};
 use crate::pyfmt::{J, py_float_repr, py_repr};
 
 /// Run budget defaults: the one source for `Config` and `BrainConfig`.
-/// Room for real tasks (a game, a form): 6 turns ended them early.
-pub const DEFAULT_MAX_TURNS: i64 = 40;
-pub const DEFAULT_MAX_SECONDS: f64 = 600.0;
+/// Room for long tasks: a whole game of chess is over a hundred turns, and
+/// 40 turns or 10 minutes ended them half way. The stuck check ends a run
+/// that stops making progress long before this.
+pub const DEFAULT_MAX_TURNS: i64 = 200;
+pub const DEFAULT_MAX_SECONDS: f64 = 1800.0;
 /// Room for a reasoning model's thinking as well as its lines: at 600 a long
 /// think ended the reply before any command.
 pub const DEFAULT_MAX_TOKENS: i64 = 1500;
