@@ -47,7 +47,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         Some("eval") => eval::run(&eval::parse_args(&args[1..])?),
         Some("sites") => {
             let s = sites::Server::start(sites::default_root())?;
-            println!("mock sites on {}/ (chat/, calendar/, people/, shop/); Ctrl-C to stop", s.base());
+            println!("mock sites on {}/ (chat/, calendar/, people/, shop/, board/); Ctrl-C to stop", s.base());
             loop {
                 std::thread::sleep(Duration::from_secs(3600));
             }
@@ -80,7 +80,7 @@ fn run(args: &[String]) -> Result<i32, String> {
 }
 
 /// Post the lines an eval task's brain sent, in order, on a fresh page at
-/// the task's start URL (from the default suite): input and `open` only,
+/// the task's start URL (from the shipped suites): input and `open` only,
 /// a second apart. Says how each went, so a harness fault shows apart
 /// from the model's choices.
 fn replay(path: &str) -> Result<i32, String> {
@@ -92,8 +92,12 @@ fn replay(path: &str) -> Result<i32, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let r: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
     let name = r["name"].as_str().ok_or("no task name in the result")?;
-    let suite = rustfall_browser::suite::load(&rustfall_browser::suite::default_path())?;
-    let task = suite.tasks.iter().find(|t| t.name == name).ok_or(format!("no task {name} in the default suite"))?;
+    let mut task = None;
+    for suite_name in ["default", "hard"] {
+        let suite = rustfall_browser::suite::load(&rustfall_browser::suite::named_path(suite_name))?;
+        task = task.or_else(|| suite.tasks.into_iter().find(|t| t.name == name));
+    }
+    let task = task.ok_or(format!("no task {name} in the shipped suites"))?;
     let (_server, chrome) = open_page(&task.start_url)?;
     let tab = Tab::new(chrome);
     let mut b = rustfall_browser::backends::backends(&tab);

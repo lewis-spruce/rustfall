@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Platform roadmap | Taskboard</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #172b4d; background: #0c66e4; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  .top { height: 48px; background: rgba(0,0,0,.25); color: #fff; display: flex; align-items: center; gap: 16px; padding: 0 16px; }
+  .top b { font-size: 18px; }
+  .tabs { display: flex; gap: 4px; margin-left: 20px; }
+  .tabs button { background: rgba(255,255,255,.2); color: #fff; border: 0; border-radius: 4px; padding: 6px 14px; cursor: pointer; font: inherit; font-weight: 600; }
+  .tabs button[aria-selected="true"] { background: #fff; color: #0c66e4; }
+  .lists { flex: 1; display: flex; gap: 12px; padding: 14px; align-items: flex-start; min-height: 0; overflow-x: auto; }
+  .list { width: 272px; flex: none; background: #f1f2f4; border-radius: 12px; display: flex; flex-direction: column; max-height: 100%; }
+  .list h2 { font-size: 14px; margin: 0; padding: 12px 14px 8px; display: flex; justify-content: space-between; }
+  .list h2 small { color: #626f86; font-weight: 400; }
+  .cards { overflow-y: auto; padding: 0 8px 10px; display: flex; flex-direction: column; gap: 8px; max-height: 590px; }
+  .card { background: #fff; border-radius: 8px; padding: 8px 10px; box-shadow: 0 1px 1px rgba(9,30,66,.25); cursor: pointer; }
+  .card:hover { outline: 2px solid #388bff; }
+  .labels { display: flex; gap: 4px; margin-bottom: 4px; }
+  .lab { height: 8px; width: 36px; border-radius: 4px; }
+  .meta { display: flex; gap: 8px; color: #626f86; font-size: 12px; margin-top: 4px; }
+  .who { margin-left: auto; width: 24px; height: 24px; border-radius: 50%; color: #fff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  .archive { background: #fff; margin: 14px; border-radius: 12px; padding: 16px 20px; width: 640px; }
+  .archive h2 { margin: 0 0 10px; font-size: 18px; }
+  .arow { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #eee; }
+  .arow small { color: #626f86; }
+  .arow button, .side button, .dd > button { border: 0; background: #e9ebee; border-radius: 4px; padding: 6px 12px; cursor: pointer; font: inherit; color: #172b4d; }
+  .arow button { margin-left: auto; }
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: flex-start; justify-content: center; padding-top: 50px; z-index: 10; }
+  .modal.on { display: flex; }
+  .dialog { background: #f1f2f4; width: 720px; border-radius: 12px; padding: 20px 24px; display: flex; gap: 20px; position: relative; }
+  .dialog .main { flex: 1; }
+  .dialog h1 { font-size: 20px; margin: 0 0 4px; }
+  .dialog .in { color: #626f86; margin-bottom: 14px; }
+  .dialog .x { position: absolute; right: 12px; top: 10px; border: 0; background: none; font-size: 22px; cursor: pointer; color: #44546f; }
+  .field { margin: 10px 0; }
+  .field > span { display: block; font-size: 12px; font-weight: 600; color: #44546f; margin-bottom: 4px; }
+  .side { width: 170px; display: flex; flex-direction: column; gap: 8px; padding-top: 34px; }
+  .side h3 { font-size: 12px; color: #44546f; margin: 6px 0 0; }
+  .dd { position: relative; }
+  .dd > button { width: 100%; text-align: left; }
+  .menu { position: absolute; left: 0; top: 36px; background: #fff; border-radius: 6px; box-shadow: 0 8px 20px rgba(9,30,66,.3); z-index: 20; display: none; min-width: 200px; max-height: 260px; overflow-y: auto; }
+  .menu.on { display: block; }
+  .menu div[role=option] { padding: 8px 12px; cursor: pointer; }
+  .menu div[role=option]:hover { background: #e9f2ff; }
+  .menu table { border-collapse: collapse; margin: 6px 8px 8px; }
+  .menu td { width: 30px; height: 28px; text-align: center; cursor: pointer; border-radius: 50%; }
+  .menu td:hover { background: #e9f2ff; }
+  .menu .head { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px 0; font-weight: 600; }
+  .menu .head button { border: 0; background: none; font-size: 18px; cursor: pointer; }
+  .card.dragging { opacity: .35; }
+  .ghost { position: fixed; z-index: 30; pointer-events: none; width: 256px; transform: rotate(3deg); box-shadow: 0 8px 18px rgba(9,30,66,.35); }
+  .drop { height: 4px; background: #388bff; border-radius: 2px; }
+  .desc { background: #fff; border-radius: 6px; padding: 8px 10px; min-height: 60px; color: #44546f; }
+</style>
+</head>
+<body>
+<div class="top">
+  <b>Taskboard</b><span>Platform roadmap</span>
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tab-board" aria-selected="true">Board</button>
+    <button role="tab" id="tab-archive" aria-selected="false">Archived cards</button>
+  </div>
+</div>
+<div id="view" class="lists"></div>
+<div class="modal" id="modal"><div class="dialog" role="dialog" aria-label="Card details" id="dialog"></div></div>
+<script>
+// State lives in localStorage ("board.v1") so the eval's check can read it.
+const KEY = 'board.v1';
+const LISTS = [['backlog', 'Backlog'], ['todo', 'To do'], ['doing', 'In progress'], ['done', 'Done']];
+const PEOPLE = { alex: ['Alex Morgan', '#2a80b9'], priya: ['Priya Shah', '#e8912d'], marcus: ['Marcus Chen', '#4a154b'], elena: ['Elena Ruiz', '#2eb67d'], tom: ['Tom Becker', '#ecb22e'], sana: ['Sana Iqbal', '#e01e5a'] };
+const LABELS = { security: ['Security', '#f87168'], infra: ['Infra', '#579dff'], ux: ['UX', '#9f8fef'], billing: ['Billing', '#4bce97'] };
+const MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const DAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const TODAY = '2026-12-17';
+const d = (s) => new Date(s + 'T00:00:00Z');
+const iso = (dt) => dt.toISOString().slice(0, 10);
+const add = (s, n) => { const x = d(s); x.setUTCDate(x.getUTCDate() + n); return iso(x); };
+const fmtDate = (s) => { const x = d(s); return DAY[x.getUTCDay()].slice(0, 3) + ' ' + x.getUTCDate() + ' ' + MON[x.getUTCMonth()].slice(0, 3) + ' ' + x.getUTCFullYear(); };
+function seed() {
+  const c = (id, title, list, extra) => ({ id, title, list, assignee: null, due: null, labels: [], archived: false, desc: '', ...(extra || {}) });
+  return {
+    cards: [
+      c('c1', 'Rotate staging TLS certificates', 'backlog', { labels: ['security'] }),
+      c('c2', 'Dark mode for the admin console', 'backlog', { labels: ['ux'] }),
+      c('c3', 'Move CI runners to arm64', 'backlog', { labels: ['infra'] }),
+      c('c4', 'Audit log retention to 400 days', 'backlog', { labels: ['security'] }),
+      c('c5', 'Self-serve invoice download', 'backlog', { labels: ['billing'] }),
+      c('c6', 'Postgres 17 upgrade', 'backlog', { labels: ['infra'], assignee: 'tom' }),
+      c('c7', 'Onboarding checklist for new teams', 'backlog', { labels: ['ux'] }),
+      c('c8', 'Rate limits per API key', 'backlog', { labels: ['infra'] }),
+      c('c9', 'SSO login for customers', 'backlog', { labels: ['security'], desc: 'SAML and OIDC for customer workspaces.' }),
+      c('c10', 'Status page for incidents', 'backlog', { labels: ['infra'] }),
+      c('c11', 'Usage alerts by email', 'backlog', { labels: ['billing'] }),
+      c('c12', 'Keyboard shortcuts in the editor', 'backlog', { labels: ['ux'] }),
+      c('c13', 'SSO login for admins', 'backlog', { labels: ['security'], desc: 'Admins sign in with the company IdP; remove local admin passwords.' }),
+      c('c14', 'Weekly digest email', 'backlog', { labels: ['ux'] }),
+      c('c15', 'Tag cloud costs by team', 'todo', { labels: ['infra', 'billing'], assignee: 'marcus' }),
+      c('c16', 'Fix flaky upload test', 'todo', { assignee: 'priya' }),
+      c('c17', 'Secrets scanning in CI', 'todo', { labels: ['security'], assignee: 'sana', due: '2027-01-08' }),
+      c('c18', 'Billing page redesign', 'doing', { labels: ['billing', 'ux'], assignee: 'elena', due: '2026-12-22' }),
+      c('c19', 'Backups to a second region', 'doing', { labels: ['infra'], assignee: 'tom' }),
+      c('c20', 'Billing export to CSV', 'backlog', { labels: ['billing'], archived: true, archivedOn: 'Mon 30 Nov 2026' }),
+      c('c21', 'Billing export to PDF', 'backlog', { labels: ['billing'], archived: true, archivedOn: 'Wed 2 Dec 2026' }),
+      c('c22', 'Legacy dashboard sunset', 'done', { labels: ['ux'], archived: true, archivedOn: 'Fri 11 Dec 2026' }),
+      c('c23', 'Status emails from noreply', 'done', { assignee: 'marcus' }),
+      c('c24', 'Terraform state locking', 'done', { labels: ['infra'], assignee: 'alex' }),
+    ],
+    tab: 'board',
+  };
+}
+let S;
+try { S = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch (e) { S = seed(); }
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+save();
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const listName = (id) => LISTS.find(([k]) => k === id)[1];
+const byId = (id) => S.cards.find((c) => c.id === id);
+function avatar(who) {
+  const [name, color] = PEOPLE[who];
+  const a = el('div', 'who', name.split(' ').map((w) => w[0]).join(''));
+  a.style.background = color;
+  a.title = name;
+  return a;
+}
+function render() {
+  $('tab-board').setAttribute('aria-selected', String(S.tab === 'board'));
+  $('tab-archive').setAttribute('aria-selected', String(S.tab === 'archive'));
+  document.title = (S.tab === 'board' ? 'Platform roadmap' : 'Archived cards - Platform roadmap') + ' | Taskboard';
+  if (S.tab === 'archive') return renderArchive();
+  const lists = LISTS.map(([k, name]) => {
+    const cards = S.cards.filter((c) => c.list === k && !c.archived);
+    const l = el('section', 'list');
+    const h = el('h2', null, name);
+    h.append(el('small', null, String(cards.length)));
+    const box = el('div', 'cards');
+    for (const c of cards) {
+      const card = el('div', 'card');
+      card.setAttribute('role', 'button');
+      card.setAttribute('aria-label', c.title);
+      card.dataset.id = c.id;
+      const labs = el('div', 'labels');
+      for (const lb of c.labels) { const x = el('span', 'lab'); x.style.background = LABELS[lb][1]; x.title = LABELS[lb][0]; labs.append(x); }
+      const meta = el('div', 'meta');
+      if (c.due) meta.append(el('span', null, '🕒 ' + fmtDate(c.due).slice(4, 10)));
+      if (c.desc) meta.append(el('span', null, '≡'));
+      if (c.assignee) meta.append(avatar(c.assignee));
+      card.append(labs, el('div', null, c.title), meta);
+      card.onmousedown = (e) => startDrag(e, c, card);
+      card.onclick = () => { if (!dragged) openCard(c.id); };
+      box.append(card);
+    }
+    l.append(h, box);
+    return l;
+  });
+  const scrolls = [...document.querySelectorAll('section.list .cards')].map((b) => b.scrollTop);
+  $('view').className = 'lists';
+  $('view').replaceChildren(...lists);
+  document.querySelectorAll('section.list .cards').forEach((b, i) => { b.scrollTop = scrolls[i] || 0; });
+}
+// Cards move by dragging (mouse events, as a pointer drags) or by the
+// dialog's Move menu; a press without a drag opens the card.
+// `dragged`: the last press was a drag, so its click opens nothing.
+let drag = null, dragged = false;
+function startDrag(e, c, card) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  dragged = false;
+  drag = { c, card, x: e.clientX, y: e.clientY, moved: false, ghost: null };
+}
+function dropTarget(x, y) {
+  const lists = [...document.querySelectorAll('section.list')];
+  const i = lists.findIndex((l) => { const r = l.getBoundingClientRect(); return x >= r.left && x <= r.right; });
+  if (i < 0) return null;
+  const cards = [...lists[i].querySelectorAll('.card')].filter((el) => el.dataset.id !== drag.c.id);
+  let before = null;
+  for (const el of cards) { const r = el.getBoundingClientRect(); if (y < r.top + r.height / 2) { before = el.dataset.id; break; } }
+  return { list: LISTS[i][0], before, box: lists[i].querySelector('.cards'), at: before ? cards.find((el) => el.dataset.id === before) : null };
+}
+document.addEventListener('mousemove', (e) => {
+  if (!drag) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+  if (!drag.moved) {
+    drag.moved = true;
+    drag.ghost = drag.card.cloneNode(true);
+    drag.ghost.className = 'card ghost';
+    document.body.append(drag.ghost);
+    drag.card.classList.add('dragging');
+  }
+  drag.ghost.style.left = (e.clientX - 120) + 'px';
+  drag.ghost.style.top = (e.clientY - 20) + 'px';
+  document.querySelectorAll('.drop').forEach((x) => x.remove());
+  const t = dropTarget(e.clientX, e.clientY);
+  if (t) { const bar = el('div', 'drop'); if (t.at) t.box.insertBefore(bar, t.at); else t.box.append(bar); }
+});
+document.addEventListener('mouseup', (e) => {
+  if (!drag) return;
+  const d = drag;
+  drag = null;
+  document.querySelectorAll('.drop').forEach((x) => x.remove());
+  if (d.ghost) d.ghost.remove();
+  if (!d.moved) return;
+  dragged = true;
+  drag = d;
+  const t = dropTarget(e.clientX, e.clientY);
+  drag = null;
+  if (t) {
+    S.cards = S.cards.filter((x) => x !== d.c);
+    d.c.list = t.list;
+    const at = t.before ? S.cards.findIndex((x) => x.id === t.before) : -1;
+    if (at >= 0) S.cards.splice(at, 0, d.c);
+    else S.cards.push(d.c);
+    save();
+  }
+  render();
+});
+function renderArchive() {
+  const box = el('div', 'archive');
+  box.append(el('h2', null, 'Archived cards'));
+  const arch = S.cards.filter((c) => c.archived);
+  if (!arch.length) box.append(el('p', null, 'No archived cards.'));
+  for (const c of arch) {
+    const row = el('div', 'arow');
+    const t = el('div');
+    t.append(el('div', null, c.title), el('small', null, 'in ' + listName(c.list) + ' · archived ' + c.archivedOn));
+    const r = el('button', null, 'Restore');
+    r.setAttribute('aria-label', 'Restore: ' + c.title);
+    r.onclick = () => { c.archived = false; delete c.archivedOn; save(); render(); };
+    row.append(t, r);
+    box.append(row);
+  }
+  $('view').className = '';
+  $('view').replaceChildren(box);
+}
+function closeMenus() { document.querySelectorAll('.menu.on').forEach((m) => m.classList.remove('on')); }
+function dropdown(label, current, options, pick) {
+  const box = el('div', 'dd');
+  const b = el('button', null, current);
+  b.setAttribute('aria-label', label + ': ' + current);
+  const menu = el('div', 'menu');
+  for (const [v, text] of options) {
+    const o = el('div', null, text);
+    o.setAttribute('role', 'option');
+    o.onclick = (e) => { e.stopPropagation(); closeMenus(); pick(v); };
+    menu.append(o);
+  }
+  b.onclick = (e) => { e.stopPropagation(); const on = menu.classList.contains('on'); closeMenus(); if (!on) menu.classList.add('on'); };
+  box.append(b, menu);
+  return box;
+}
+function datePicker(c) {
+  const box = el('div', 'dd');
+  const b = el('button', null, c.due ? fmtDate(c.due) : 'No due date');
+  b.setAttribute('aria-label', 'Due date: ' + (c.due ? fmtDate(c.due) : 'none'));
+  const menu = el('div', 'menu');
+  let month = (c.due || TODAY).slice(0, 8) + '01';
+  const draw = () => {
+    const head = el('div', 'head');
+    const prev = el('button', null, '‹'); prev.setAttribute('aria-label', 'Previous month');
+    const next = el('button', null, '›'); next.setAttribute('aria-label', 'Next month');
+    const shift = (n) => { const x = d(month); x.setUTCMonth(x.getUTCMonth() + n); month = iso(x); draw(); };
+    prev.onclick = (e) => { e.stopPropagation(); shift(-1); };
+    next.onclick = (e) => { e.stopPropagation(); shift(1); };
+    head.append(prev, el('span', null, MON[d(month).getUTCMonth()] + ' ' + d(month).getUTCFullYear()), next);
+    const t = document.createElement('table');
+    const hr = t.insertRow();
+    for (const n of 'SMTWTFS') hr.insertCell().textContent = n;
+    let cur = add(month, -d(month).getUTCDay());
+    for (let w = 0; w < 6; w++) {
+      const r = t.insertRow();
+      for (let i = 0; i < 7; i++) {
+        const cell = r.insertCell();
+        const s = cur;
+        cell.textContent = d(s).getUTCDate();
+        if (d(s).getUTCMonth() !== d(month).getUTCMonth()) cell.style.color = '#bbb';
+        cell.setAttribute('role', 'gridcell');
+        cell.setAttribute('aria-label', fmtDate(s));
+        cell.tabIndex = 0;
+        cell.onclick = (e) => { e.stopPropagation(); closeMenus(); c.due = s; save(); render(); openCard(c.id); };
+        cur = add(cur, 1);
+      }
+    }
+    const clear = el('div', null, 'Remove due date');
+    clear.setAttribute('role', 'option');
+    clear.onclick = (e) => { e.stopPropagation(); closeMenus(); c.due = null; save(); render(); openCard(c.id); };
+    menu.replaceChildren(head, t, clear);
+  };
+  draw();
+  b.onclick = (e) => { e.stopPropagation(); const on = menu.classList.contains('on'); closeMenus(); if (!on) menu.classList.add('on'); };
+  box.append(b, menu);
+  return box;
+}
+function openCard(id) {
+  const c = byId(id);
+  const dlg = $('dialog');
+  const main = el('div', 'main');
+  main.append(el('h1', null, c.title), el('div', 'in', 'in list ' + listName(c.list)));
+  const labs = el('div', 'field');
+  labs.append(el('span', null, 'Labels'), el('div', null, c.labels.map((l) => LABELS[l][0]).join(', ') || 'None'));
+  const who = el('div', 'field');
+  who.append(el('span', null, 'Assignee'), el('div', null, c.assignee ? PEOPLE[c.assignee][0] : 'Nobody'));
+  const due = el('div', 'field');
+  due.append(el('span', null, 'Due date'), el('div', null, c.due ? fmtDate(c.due) : 'None'));
+  const desc = el('div', 'field');
+  desc.append(el('span', null, 'Description'), el('div', 'desc', c.desc || 'Add a more detailed description…'));
+  main.append(labs, who, due, desc);
+  const side = el('div', 'side');
+  const reopen = () => { save(); render(); openCard(id); };
+  side.append(
+    el('h3', null, 'Move to list'),
+    dropdown('Move to list', listName(c.list), LISTS, (v) => { if (v !== c.list) { S.cards = S.cards.filter((x) => x !== c); c.list = v; S.cards.push(c); } reopen(); }),
+    el('h3', null, 'Assignee'),
+    dropdown('Assignee', c.assignee ? PEOPLE[c.assignee][0] : 'Nobody', [[null, 'Nobody'], ...Object.entries(PEOPLE).map(([k, [n]]) => [k, n])], (v) => { c.assignee = v; reopen(); }),
+    el('h3', null, 'Due date'),
+    datePicker(c),
+  );
+  const arch = el('button', null, '🗄 Archive');
+  arch.onclick = () => { c.archived = true; c.archivedOn = fmtDate(TODAY); save(); closeCard(); };
+  side.append(el('h3', null, 'Actions'), arch);
+  const x = el('button', 'x', '×');
+  x.setAttribute('aria-label', 'Close');
+  x.onclick = closeCard;
+  dlg.replaceChildren(main, side, x);
+  dlg.dataset.id = id;
+  $('modal').classList.add('on');
+}
+function closeCard() { $('modal').classList.remove('on'); render(); }
+$('modal').onclick = (e) => { if (e.target === $('modal')) closeCard(); else closeMenus(); };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (document.querySelector('.menu.on')) closeMenus(); else if ($('modal').classList.contains('on')) closeCard(); } });
+$('tab-board').onclick = () => { S.tab = 'board'; save(); render(); };
+$('tab-archive').onclick = () => { S.tab = 'archive'; save(); render(); };
+// For checks: every card, archived or not.
+window.boardState = () => JSON.parse(localStorage.getItem(KEY));
+render();
+</script>
+<script src="../apps.js"></script>
+</body>
+</html>

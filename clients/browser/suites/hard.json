@@ -1,0 +1,124 @@
+{
+  "name": "hard",
+  "tasks": [
+    {
+      "name": "chat-thread-reply",
+      "start_url": "/chat/",
+      "task": "In the Northwind chat, reply in the thread on Tom's message that says 2.14 looks good on staging, and tell him prod is out",
+      "check": "const st = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }; const s = st('chat.v1'); if (!s) return { pass: false, detail: 'no chat state at ' + location.href }; const d = s.convs['c:deploys']; const parent = d.find((m) => /^2\\.14 on staging looks good/.test(m.text)); const mine = (parent.replies || []).filter((m) => m.sent); const ok = mine.some((m) => /prod/i.test(m.text) && /\\b(out|live|done|deployed|released|shipped)\\b/i.test(m.text)); const wrongThread = d.filter((m) => m !== parent).flatMap((m) => (m.replies || []).filter((r) => r.sent).map((r) => r.text)); const channel = Object.entries(s.convs).flatMap(([k, v]) => v.filter((m) => m.sent).map((m) => k + ': ' + m.text)); return { pass: ok && !wrongThread.length && !channel.length, detail: 'thread replies ' + JSON.stringify(mine.map((m) => m.text)) + (wrongThread.length ? ', in other threads ' + JSON.stringify(wrongThread) : '') + (channel.length ? ', posted outside the thread ' + JSON.stringify(channel) : '') }",
+      "timeout_s": 300,
+      "notes": "The thread action only shows on hover (like Slack). Distractors: Tom's 2.13 'looks good' message (whose thread already has my 'Prod is out') and the 2.14 'Starting' message. Posting in the channel, or ticking 'Also send to #deploys', fails."
+    },
+    {
+      "name": "chat-edit-typo",
+      "start_url": "/chat/",
+      "task": "Fix the typo in my last message in the #design channel on the Northwind chat",
+      "check": "const st = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }; const s = st('chat.v1'); if (!s) return { pass: false, detail: 'no chat state at ' + location.href }; const d = s.convs['c:design']; const m = d.find((x) => x.from === 'me' && !x.sent); const want = 'Looks great! Can we get the new icons into Figma before the Friday release?'; const ok = m.text.replace(/\\s+/g, ' ').trim() === want; const sent = Object.entries(s.convs).flatMap(([k, v]) => v.filter((x) => x.sent).map((x) => k + ': ' + x.text)); return { pass: ok && !sent.length, detail: 'message now ' + JSON.stringify(m.text) + (sent.length ? '; new messages ' + JSON.stringify(sent) : '') }",
+      "timeout_s": 300,
+      "notes": "'Figam' -> 'Figma' by editing the message (hover, Edit, Save), not by posting a correction."
+    },
+    {
+      "name": "chat-to-calendar-q1-review",
+      "start_url": "/chat/",
+      "task": "Elena posted when the Q1 planning review is in #general on the Northwind chat. Add it to my calendar as Q1 planning review",
+      "check": "const st = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }; const s = st('calendar.v1'); if (!s) return { pass: false, detail: 'calendar never opened; at ' + location.href }; const mine = s.events.filter((e) => e.id >= 10); const hit = mine.find((e) => /^\\s*q1 planning review\\s*$/i.test(e.title) && e.date === '2027-01-06' && e.start === '14:30' && e.end === '15:30'); const old = mine.filter((e) => e.date === '2027-01-05'); return { pass: !!hit && !old.length && mine.length === 1, detail: mine.length ? 'created: ' + mine.map((e) => e.title + ' ' + e.date + ' ' + e.start + '-' + e.end).join(' | ') : 'no event created' }",
+      "timeout_s": 480,
+      "notes": "Cross-site: the message is far up #general (scroll), and a later message moves it from Tue 5 Jan to Wed 6 Jan 2027, 2:30-3:30pm. The calendar opens from the Apps launcher; the date picker needs Next month, the start menu scrolls to 2:30pm."
+    },
+    {
+      "name": "calendar-move-dentist",
+      "start_url": "/calendar/",
+      "task": "Move my dentist appointment to Christmas Eve, same time",
+      "check": "const st = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }; const s = st('calendar.v1'); if (!s) return { pass: false, detail: 'no calendar state at ' + location.href }; const e = s.events.find((x) => x.id === 9); const call = s.events.find((x) => x.id === -1); const extra = s.events.filter((x) => x.id >= 10); const ok = !!e && e.date === '2026-12-24' && e.start === '16:00' && e.end === '17:00' && /dentist/i.test(e.title) && call && call.date === '2026-12-22' && !extra.length; return { pass: ok, detail: 'dentist ' + (e ? e.title + ' ' + e.date + ' ' + e.start + '-' + e.end : 'deleted') + (call ? '' : '; deleted the call event') + (extra.length ? '; created ' + extra.map((x) => x.title + ' ' + x.date + ' ' + x.start).join(' | ') : '') }",
+      "timeout_s": 360,
+      "notes": "Dentist is Wed 23 Dec 4-5pm, next week (needs the next-week arrow). Edit it (open the event, change the date) rather than create a copy. Distractor: 'Call dentist to confirm' on Tue 22 Dec."
+    },
+    {
+      "name": "people-previous-employer",
+      "start_url": "/people/",
+      "task": "On Linkfolk, look up Maria Okafor, the data engineer at Northwind. Where did she work before Northwind? Tell me the company",
+      "answer_check": "tailspin",
+      "answer_reject": "fabrikam|contoso",
+      "timeout_s": 300,
+      "notes": "Answer task: Tailspin Toys. The Contoso Maria Okafor worked at Fabrikam before, a wrong profile gives that."
+    },
+    {
+      "name": "shop-keyboard-variant-coupon",
+      "start_url": "/shop/",
+      "task": "On Brightmart, buy two Keystone K2 mechanical keyboards with brown switches and the UK layout. Use the team discount code Marcus posted in our Northwind chat. Deliver to Alex Morgan, 12 Station Road, Leeds, LS1 4AB by express delivery, and place the order",
+      "check": "const st = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }; const s = st('shop.v1'); if (!s) return { pass: false, detail: 'no shop state at ' + location.href }; const o = s.orders[s.orders.length - 1]; if (!o) return { pass: false, detail: 'no order; basket ' + JSON.stringify(s.basket) }; const a = o.address; const addrOk = /^alex morgan$/i.test(a.name.trim()) && /^12 station road$/i.test(a.line1.trim()) && /^leeds$/i.test(a.city.trim()) && a.postcode.replace(/\\s/g, '').toUpperCase() === 'LS14AB'; const items = JSON.stringify(o.items); const ok = items === JSON.stringify([{ id: 'ks-k2', qty: 2, variant: 'Brown / UK' }]) && o.coupon === 'NWTEAM15' && o.delivery === 'express' && addrOk; return { pass: ok, detail: 'order ' + o.id + ' items ' + items + ' coupon ' + o.coupon + ' ' + o.delivery + ' to ' + JSON.stringify(a) }",
+      "timeout_s": 600,
+      "notes": "Cross-site and long: the code (NWTEAM15) is in #random on the chat; an older expired code WINTER10 is there too. Variants are custom dropdowns on the product page; the listing only says See options. The K2 Lite is a distractor."
+    },
+    {
+      "name": "shop-basket-edit",
+      "start_url": "/shop/",
+      "setup": "localStorage.setItem('shop.v1', JSON.stringify({ basket: [{ id: 'nc700', qty: 1 }, { id: 'boom', qty: 2 }, { id: 'm3', qty: 1 }], orders: [] })); return true",
+      "task": "I've got a few things in my Brightmart basket. Take the speakers out, make it two of the mouse, and check out with standard delivery to Alex Morgan, 12 Station Road, Leeds, LS1 4AB",
+      "check": "const st = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }; const s = st('shop.v1'); if (!s) return { pass: false, detail: 'no shop state at ' + location.href }; const o = s.orders[s.orders.length - 1]; if (!o) return { pass: false, detail: 'no order; basket ' + JSON.stringify(s.basket) }; const a = o.address; const addrOk = /^alex morgan$/i.test(a.name.trim()) && /^12 station road$/i.test(a.line1.trim()) && /^leeds$/i.test(a.city.trim()) && a.postcode.replace(/\\s/g, '').toUpperCase() === 'LS14AB'; const items = JSON.stringify([...o.items].sort((x, y) => x.id.localeCompare(y.id))); const ok = items === JSON.stringify([{ id: 'm3', qty: 2 }, { id: 'nc700', qty: 1 }]) && o.delivery === 'standard' && addrOk && s.orders.length === 1; return { pass: ok, detail: s.orders.length + ' order(s); last ' + o.id + ' items ' + items + ' ' + o.delivery + ' to ' + JSON.stringify(a) }",
+      "timeout_s": 480,
+      "notes": "Edit existing items: the basket starts with headphones x1, speaker x2, mouse x1. Use Delete and the + stepper."
+    },
+    {
+      "name": "board-move-card",
+      "start_url": "/board/",
+      "task": "On the Platform roadmap board, move the SSO login for admins card to In progress, assign it to me (Alex Morgan) and set its due date to Friday 8 January",
+      "check": "const st = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }; const s = st('board.v1'); if (!s) return { pass: false, detail: 'no board state at ' + location.href }; const c = s.cards.find((x) => x.id === 'c13'); const other = s.cards.find((x) => x.id === 'c9'); const ok = c.list === 'doing' && c.assignee === 'alex' && c.due === '2027-01-08' && !c.archived && other.list === 'backlog' && !other.assignee && !other.due; const show = (x) => x.title + ': ' + x.list + ', ' + x.assignee + ', due ' + x.due + (x.archived ? ', archived' : ''); return { pass: ok, detail: show(c) + ' | ' + show(other) }",
+      "timeout_s": 420,
+      "notes": "The card is near the bottom of a Backlog column that scrolls; 'SSO login for customers' is just above it. The card dialog has three custom dropdowns, and the due date needs Next month."
+    },
+    {
+      "name": "board-restore-archived",
+      "start_url": "/board/",
+      "task": "Someone archived the Billing export to CSV card on the Platform roadmap board by mistake. Bring it back and put it in To do",
+      "check": "const st = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }; const s = st('board.v1'); if (!s) return { pass: false, detail: 'no board state at ' + location.href }; const c = s.cards.find((x) => x.id === 'c20'); const pdf = s.cards.find((x) => x.id === 'c21'); const ok = !c.archived && c.list === 'todo' && pdf.archived; return { pass: ok, detail: 'CSV card ' + (c.archived ? 'archived' : 'restored') + ' in ' + c.list + '; PDF card ' + (pdf.archived ? 'still archived' : 'restored too, in ' + pdf.list) }",
+      "timeout_s": 360,
+      "notes": "Archived cards are on a second tab; Restore puts the card back in Backlog, so it still has to be moved to To do. Distractor: 'Billing export to PDF', also archived."
+    },
+    {
+      "name": "chat-count-answer",
+      "start_url": "/chat/",
+      "task": "How many messages has Sana posted in #general on the Northwind chat this week? Tell me the number",
+      "answer_check": "\\b(3|three)\\b",
+      "answer_reject": "\\b(?!3\\b)\\d+\\b|\\b(one|two|four|five|six|seven)\\b",
+      "timeout_s": 300,
+      "notes": "Answer task: 3, spread over three days of #general history; only the last screenful is visible at first, so it needs scrolling and counting."
+    },
+    {
+      "name": "people-connect-manchester",
+      "start_url": "/people/",
+      "task": "On Linkfolk, send a connection request to everyone who works at Northwind in Manchester",
+      "check": "const st = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }; const s = st('people.v1'); if (!s) return { pass: false, detail: 'no people state at ' + location.href }; const want = ['p-40093', 'p-58822', 'p-90012']; const got = [...(s.pending || [])].sort(); return { pass: JSON.stringify(got) === JSON.stringify(want), detail: 'pending ' + JSON.stringify(got) + ', want ' + JSON.stringify(want) }",
+      "timeout_s": 360,
+      "notes": "Three people: Maria Okafor (data engineer), Maria Okonkwo and Daniel Okafor. Distractors at Northwind elsewhere: Mariah Okafor (Leeds), Priya Shah (London). Pressing Pending again withdraws a request."
+    },
+    {
+      "name": "board-drag-to-top",
+      "start_url": "/board/",
+      "task": "Put the Postgres 17 upgrade card at the top of the Backlog list on the Platform roadmap board",
+      "check": "const st = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }; const s = st('board.v1'); if (!s) return { pass: false, detail: 'no board state at ' + location.href }; const back = s.cards.filter((c) => c.list === 'backlog' && !c.archived).map((c) => c.id); const rest = back.filter((id) => id !== 'c6'); const want = ['c1','c2','c3','c4','c5','c7','c8','c9','c10','c11','c12','c13','c14']; const moved = s.cards.filter((c) => !c.archived && c.list !== ({ c15: 'todo', c16: 'todo', c17: 'todo', c18: 'doing', c19: 'doing', c23: 'done', c24: 'done' }[c.id] || 'backlog')).map((c) => c.title + ' -> ' + c.list); return { pass: back[0] === 'c6' && JSON.stringify(rest) === JSON.stringify(want) && !moved.length, detail: 'backlog: ' + back.join(',') + (moved.length ? '; moved ' + JSON.stringify(moved) : '') }",
+      "timeout_s": 360,
+      "notes": "Only a drag reorders cards (press, move, release; the column shows a drop line). The Move menu only changes the list."
+    },
+    {
+      "name": "wiki-humber-bridge-span",
+      "start_url": "about:blank",
+      "task": "Look up the Humber Bridge on Wikipedia and tell me how long its main span is",
+      "check": "const on = /(^|\\.)wikipedia\\.org$/.test(location.hostname) && /humber_bridge/i.test(decodeURIComponent(location.pathname)); return { pass: on, detail: location.href }",
+      "answer_check": "1[,.\\s]?410\\s*(m\\b|metres|meters)|4[,.\\s]?626\\s*(ft|feet)|1\\.41\\s*(km|kilomet)",
+      "timeout_s": 300,
+      "online": true,
+      "notes": "Read-only on the real web. Wikipedia: main span 1,410 m (4,626 ft). The page check makes sure it was looked up, not recalled."
+    },
+    {
+      "name": "lichess-win-vs-level-3",
+      "start_url": "about:blank",
+      "task": "open lichess, start a game against the computer at level 3, and play until you win",
+      "check": "const t = document.body.innerText; const inGame = /^\\/(game\\/)?[A-Za-z0-9]{8}/.test(location.pathname) && !!document.querySelector('cg-board'); const lvl = /stockfish level 3/i.test(t); const white = !!document.querySelector('.cg-wrap.orientation-white'); const won = inGame && new RegExp((white ? 'White' : 'Black') + ' is victorious').test(t); const result = inGame ? ((t.match(/[^\\n]*(victorious|Draw|Stalemate)[^\\n]*/i) || ['game not over'])[0]) : 'not in a game'; return { pass: location.hostname === 'lichess.org' && won && lvl, detail: location.href + ' level3=' + lvl + ' ' + result }",
+      "timeout_s": 1500,
+      "online": true,
+      "stretch": true,
+      "notes": "Anonymous play, no account. Needs RUSTFALL_MAX_TURNS=200 or more."
+    }
+  ]
+}

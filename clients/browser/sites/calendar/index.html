@@ -84,7 +84,7 @@
       <div class="pick"><button id="eend" aria-label="End time"></button><div class="menu" id="endmenu"></div></div>
     </div>
     <div class="err" id="err"></div>
-    <div class="actions"><button class="btn" id="cancel">Cancel</button><button class="save" id="save">Save</button></div>
+    <div class="actions"><button class="btn" id="delete" style="margin-right:auto;color:#d93025">Delete</button><button class="btn" id="cancel">Cancel</button><button class="save" id="save">Save</button></div>
   </div>
 </div>
 <script>
@@ -115,6 +115,11 @@ function seed() {
       { id: 7, title: 'Lunch with Priya', date: '2026-12-17', start: '12:30', end: '13:30' },
       { id: 8, title: 'Sprint planning', date: '2026-12-21', start: '10:00', end: '11:30' },
       { id: 9, title: 'Dentist', date: '2026-12-23', start: '16:00', end: '17:00' },
+      // Older seeds sit below 1 so "the user's events" stay ids from 10 up.
+      { id: -1, title: 'Call dentist to confirm', date: '2026-12-22', start: '09:00', end: '09:30' },
+      { id: -2, title: 'Team standup', date: '2026-12-21', start: '09:30', end: '10:00' },
+      { id: -3, title: 'Team standup', date: '2026-12-22', start: '09:30', end: '10:00' },
+      { id: -4, title: 'Christmas party', date: '2026-12-18', start: '18:00', end: '21:00' },
     ],
     next: 10,
   };
@@ -168,7 +173,9 @@ function render() {
       ev.style.height = Math.max(18, (mins(e.end) - mins(e.start)) * 40 / 60 - 2) + 'px';
       ev.textContent = e.title + ', ' + fmtTime(e.start) + ' – ' + fmtTime(e.end);
       ev.title = e.title;
-      ev.onclick = (x) => { x.stopPropagation(); };
+      ev.setAttribute('role', 'button');
+      ev.setAttribute('aria-label', e.title + ', ' + fmtDate(e.date) + ', ' + fmtTime(e.start) + ' – ' + fmtTime(e.end));
+      ev.onclick = (x) => { x.stopPropagation(); openDialog(e.date, e.start, e); };
       col.append(ev);
     }
     cols.push(col);
@@ -205,10 +212,12 @@ function mini() {
 }
 // The event dialog: title, a date picker and start/end time menus (no native pickers).
 let draft = null;
-function openDialog(date, start) {
+// A new event, or with `ev` the event to edit (its id kept, Delete shown).
+function openDialog(date, start, ev) {
   const s = mins(start || '10:00');
-  draft = { date: date || TODAY, start: hm(s), end: hm(Math.min(s + 60, 23 * 60 + 30)) };
-  $('etitle').value = '';
+  draft = ev ? { id: ev.id, date: ev.date, start: ev.start, end: ev.end } : { date: date || TODAY, start: hm(s), end: hm(Math.min(s + 60, 23 * 60 + 30)) };
+  $('etitle').value = ev ? ev.title : '';
+  $('delete').style.display = ev ? '' : 'none';
   $('err').textContent = '';
   closeMenus();
   showDraft();
@@ -259,13 +268,22 @@ $('cancel').onclick = () => $('dialog').classList.remove('on');
 function saveEvent() {
   const title = $('etitle').value.trim();
   if (!title) { $('err').textContent = 'Add a title'; return; }
-  S.events.push({ id: S.next++, title, date: draft.date, start: draft.start, end: draft.end });
+  const old = draft.id != null && S.events.find((e) => e.id === draft.id);
+  if (old) Object.assign(old, { title, date: draft.date, start: draft.start, end: draft.end, edited: true });
+  else S.events.push({ id: S.next++, title, date: draft.date, start: draft.start, end: draft.end });
   S.week = weekStart(draft.date);
   save();
   $('dialog').classList.remove('on');
   render();
 }
 $('save').onclick = saveEvent;
+$('delete').onclick = () => {
+  S.events = S.events.filter((e) => e.id !== draft.id);
+  (S.deleted = S.deleted || []).push(draft.id);
+  save();
+  $('dialog').classList.remove('on');
+  render();
+};
 $('etitle').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveEvent(); } });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if ($('datemenu').classList.contains('on') || $('startmenu').classList.contains('on') || $('endmenu').classList.contains('on')) closeMenus(); else $('dialog').classList.remove('on'); } });
 $('create').onclick = () => openDialog(TODAY, '10:00');
@@ -277,5 +295,6 @@ window.calendarState = () => JSON.parse(localStorage.getItem(KEY));
 render();
 $('grid').scrollTop = 0;
 </script>
+<script src="../apps.js"></script>
 </body>
 </html>

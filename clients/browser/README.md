@@ -32,12 +32,21 @@ logged-in accounts. Every task gets a fresh browser with an empty profile.
   - One app, "Chromium", is always in front.
 - **Mock sites** (`sites/`): plain HTML and JS served on 127.0.0.1. State lives
   in localStorage so checks can read it.
-  - `chat/`: Slack-like.
+  - `chat/`: Slack-like, with days of history, threads (hover actions) and
+    editing your own messages.
   - `calendar/`: Google-Calendar-like. Today is fixed at Thu 17 Dec 2026.
+    Events open to be edited or deleted.
   - `people/`: LinkedIn-like, with look-alike names.
-  - `shop/`: filters, basket and checkout.
-- **Suite** (`suites/default.json`): a task text, a start URL, and a JavaScript
+  - `shop/`: filters, product options, basket steppers, discount codes and checkout.
+  - `board/`: Trello-like, with a scrolling column, a card dialog and an archive tab.
+  - Every site has an Apps launcher (bottom left) to the others. They share
+    one origin, so a check can read any site's localStorage.
+- **Suites** (`suites/`): a task text, a start URL, and a JavaScript
   `check` run in the page when the task ends. The model's own "done" never counts.
+  - `default.json`: one everyday task per site, plus lichess.
+  - `hard.json`: long and cross-site flows, threads, edits and moves,
+    distractors, exact typed data, a question answered in words, a
+    Wikipedia lookup and a stretch chess game.
 
 ## Run it
 
@@ -68,6 +77,8 @@ cargo run -p rustfall-browser -- eval --spawn-brain "--provider openai:gpt-5 --d
 cargo run -p rustfall-browser -- eval --brain ws://127.0.0.1:8765/v1/session   # a brain you started
 cargo run -p rustfall-browser -- eval --scope app      # Private mode: the model also gets the element table
 cargo run -p rustfall-browser -- eval --offline --no-stretch
+cargo run -p rustfall-browser -- eval --suite hard --repeat 3            # pass rates over 3 runs
+cargo run -p rustfall-browser -- eval --brain-bin /tmp/base/target/release/rustfall   # another brain build
 cargo run -p rustfall-browser -- eval --help
 ```
 
@@ -102,6 +113,9 @@ them, or `--confirm off` to tell the brain not to ask.
 Results go to `target/browser-eval/<time>/`, or to `--out DIR`:
 
 - `results.json` and `results.txt`: every task, plus the table printed at the end.
+  With `--repeat N`, each run is in `<task>/run-K/`, and a second table gives
+  each task's pass rate, median time and turns, and the confirmations asked for.
+  `results.json` names the brain binary used.
 - `<task>/result.json`: the full record for one task:
   - pass/fail and the check's detail
   - how the task ended (`done`, `stopped`, `timeout`, ...)
@@ -156,6 +170,13 @@ Add an entry to `suites/default.json`, or to a suite of your own passed with `--
 
 - `start_url` starting with `/` is on the mock site server.
 - `check` is an expression, or a function body when it contains `return`.
+  Read state with `localStorage.getItem(...)` when the task may end on
+  another site.
+- `"answer_check": "regex"` judges a question: the regex (JavaScript,
+  case-insensitive) must match what the brain said or its done summary.
+  `"answer_reject"` must not match (a hedge naming wrong candidates too).
+  A task needs a `check`, an `answer_check`, or both.
+- `setup` runs in the start page, which is then reloaded.
 - The harness refuses a check that already passes before the task starts.
 - `"online": true` marks a task that needs the internet.
 - `"stretch": true` keeps a task out of the main score.

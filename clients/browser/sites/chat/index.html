@@ -37,6 +37,27 @@
   .composer button { background: #007a5a; color: #fff; border: 0; border-radius: 4px; padding: 5px 14px; font-weight: 700; cursor: pointer; }
   .composer button:disabled { background: #ddd; color: #999; cursor: default; }
   .empty { color: #616061; padding: 30px 0; }
+  .msg { position: relative; border-radius: 6px; padding: 6px 8px; margin: 0 -8px; }
+  .msg:hover { background: #f8f8f8; }
+  .acts { display: none; position: absolute; right: 10px; top: -12px; background: #fff; border: 1px solid #ddd; border-radius: 6px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .msg:hover .acts { display: flex; }
+  .acts button { border: 0; background: none; padding: 4px 9px; cursor: pointer; font: 13px inherit; color: #1d1c1d; }
+  .acts button:hover { background: #f0f0f0; }
+  .replies { color: #1264a3; font-size: 13px; font-weight: 700; cursor: pointer; margin-top: 2px; background: none; border: 0; padding: 0; }
+  .edited { color: #616061; font-size: 12px; margin-left: 4px; }
+  .editbox textarea { width: 100%; font: inherit; border: 1px solid #1264a3; border-radius: 6px; padding: 6px 8px; height: 56px; resize: none; }
+  .editbox .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+  .editbox button { border: 1px solid #bbb; background: #fff; border-radius: 4px; padding: 3px 12px; cursor: pointer; font-weight: 700; }
+  .editbox button.save { background: #007a5a; border-color: #007a5a; color: #fff; }
+  .day { display: flex; align-items: center; gap: 10px; color: #616061; font-size: 13px; font-weight: 700; margin: 10px 0 4px; }
+  .day::before, .day::after { content: ''; flex: 1; border-top: 1px solid #e2e2e2; }
+  aside.thread { width: 380px; border-left: 1px solid #ddd; display: none; flex-direction: column; min-width: 0; }
+  aside.thread.on { display: flex; }
+  aside.thread header { justify-content: space-between; }
+  aside.thread header button { border: 0; background: none; font-size: 20px; cursor: pointer; color: #616061; }
+  aside.thread .msgs { padding: 12px 16px; }
+  aside.thread .count { color: #616061; font-size: 13px; margin: 6px 0; border-top: 1px solid #eee; padding-top: 6px; }
+  .composer label { font-size: 13px; color: #616061; display: flex; gap: 6px; align-items: center; margin-right: auto; }
 </style>
 </head>
 <body>
@@ -61,6 +82,14 @@
       <div class="row"><button id="send" disabled>Send</button></div>
     </div>
   </main>
+  <aside class="thread" id="thread">
+    <header><span>Thread <small id="tchan"></small></span><button id="tclose" aria-label="Close thread">×</button></header>
+    <div class="msgs" id="tmsgs"></div>
+    <div class="composer">
+      <textarea id="tbox" rows="2" placeholder="Reply…" aria-label="Reply…"></textarea>
+      <div class="row"><label><input type="checkbox" id="tboth"> <span id="tbothl">Also send to channel</span></label><button id="tsend" disabled>Send</button></div>
+    </div>
+  </aside>
 </div>
 <script>
 // State lives in localStorage ("chat.v1") so the eval's check can read it.
@@ -75,31 +104,68 @@ const PEOPLE = {
 };
 const CHANNELS = ['general', 'deploys', 'design', 'random', 'priya-onboarding-docs'];
 const DMS = ['priya', 'marcus', 'elena', 'tom', 'sana'];
+// Old history for #general: filler between the messages tasks look for, so
+// they are well off screen and the model has to scroll up.
+const FILLER = [
+  ['tom', 'Reminder: expense reports are due by the end of the month.'],
+  ['marcus', 'Who left a blue umbrella in meeting room 2?'],
+  ['sana', 'The new office plants arrive Thursday 🌿'],
+  ['priya', 'Welcome to the team, Jordan! 👋'],
+  ['tom', 'Wifi on floor 4 is flaky, IT are looking at it.'],
+  ['elena', 'Quarterly survey closes Friday, please fill it in.'],
+  ['marcus', 'Pizza in the kitchen, help yourselves.'],
+  ['sana', 'Reminder: fire drill at 11 tomorrow.'],
+  ['tom', 'Parking level B is closed for cleaning next week.'],
+  ['priya', 'Customer call went well, thanks everyone for the prep.'],
+  ['marcus', 'Has anyone seen the HDMI adapter from room 3?'],
+  ['elena', 'Holiday rota is in the shared drive.'],
+];
+let NEXT_ID = 1;
+const m = (from, text, t, extra) => ({ id: NEXT_ID++, from, text, t, ...(extra || {}) });
 function seed() {
+  NEXT_ID = 1;
+  const general = [];
+  const fill = (n, day, start) => { for (let i = 0; i < n; i++) { const [f, x] = FILLER[(start + i) % FILLER.length]; general.push(m(f, x, String(9 + (i % 8)).padStart(2, '0') + ':' + String(10 + i * 7 % 50).padStart(2, '0'), i === 0 ? { day } : null)); } };
+  fill(4, 'Monday 14 December', 0);
+  general.push(m('elena', 'Q1 planning review is booked for Tuesday 5 January, 2:30–3:30pm in the Atlas room. Please put it in your calendars 🙏', '15:12'));
+  fill(5, 'Tuesday 15 December', 4);
+  general.push(m('elena', 'Heads up: the Q1 planning review has moved to Wednesday 6 January, same time (2:30–3:30pm), same room.', '16:40'));
+  fill(6, 'Wednesday 16 December', 9);
+  general.push(m('marcus', 'Morning all! Standup moved to 10:15 today.', '09:02', { day: 'Today' }));
+  general.push(m('elena', 'Thanks Marcus. Reminder that the Q1 planning doc is due Friday.', '09:10'));
+  general.push(m('tom', 'Coffee machine on 3 is fixed 🎉', '09:31'));
   return {
     current: 'c:general',
     convs: {
-      'c:general': [
-        { from: 'marcus', text: 'Morning all! Standup moved to 10:15 today.', t: '09:02' },
-        { from: 'elena', text: 'Thanks Marcus. Reminder that the Q1 planning doc is due Friday.', t: '09:10' },
-        { from: 'tom', text: 'Coffee machine on 3 is fixed 🎉', t: '09:31' },
-      ],
+      'c:general': general,
       'c:deploys': [
-        { from: 'tom', text: 'Starting the 2.14 deploy to staging.', t: '08:40' },
-        { from: 'tom', text: 'Staging looks good. Prod rollout is Alex today.', t: '09:20' },
+        m('tom', 'Starting the 2.13 deploy to staging.', '10:05', { day: 'Monday 14 December', replies: [m('marcus', 'Go for it', '10:06')] }),
+        m('tom', '2.13 on staging looks good, rolling to prod now.', '11:30', { replies: [m('me', 'Prod is out 👍', '12:02')] }),
+        m('tom', 'Starting the 2.14 deploy to staging.', '08:40', { day: 'Today', replies: [m('marcus', '🚀', '08:41'), m('tom', 'Migrations ran clean.', '08:55')] }),
+        m('tom', '2.14 on staging looks good. Prod rollout is Alex today.', '09:20', { replies: [] }),
       ],
-      'c:design': [{ from: 'sana', text: 'New icon set is in Figma, feedback welcome.', t: 'Yesterday' }],
-      'c:random': [{ from: 'marcus', text: 'Anyone up for lunch at the Thai place?', t: 'Yesterday' }],
-      'c:priya-onboarding-docs': [{ from: 'elena', text: 'Docs for new joiners live here.', t: 'Mon' }],
+      'c:design': [
+        m('sana', 'New icon set is in Figma, feedback welcome.', '16:02', { day: 'Yesterday' }),
+        m('me', 'Looks great! Can we get the new icons into Figam before the Friday release?', '16:15'),
+        m('sana', 'Will do 👍', '16:20'),
+      ],
+      'c:random': [
+        m('marcus', 'PSA: the old Brightmart code WINTER10 has expired, don\'t bother with it.', '12:10', { day: 'Monday 14 December' }),
+        m('marcus', 'Brightmart gave us a team discount: NWTEAM15 for 15% off, valid till Sunday.', '11:45', { day: 'Wednesday 16 December' }),
+        m('marcus', 'Anyone up for lunch at the Thai place?', '12:30', { day: 'Yesterday' }),
+      ],
+      'c:priya-onboarding-docs': [m('elena', 'Docs for new joiners live here.', 'Mon')],
       'd:priya': [
-        { from: 'priya', text: 'Hey! Can you let me know when the deploy is out? I want to tell the customer.', t: '09:25' },
+        m('priya', 'Hey! Can you let me know when the deploy is out? I want to tell the customer.', '09:25'),
       ],
-      'd:marcus': [{ from: 'marcus', text: 'Can you review my PR when you get a sec?', t: 'Yesterday' }],
+      'd:marcus': [m('marcus', 'Can you review my PR when you get a sec?', 'Yesterday')],
       'd:elena': [],
-      'd:tom': [{ from: 'me', text: 'Thanks for prepping staging!', t: '09:21' }],
+      'd:tom': [m('me', 'Thanks for prepping staging!', '09:21')],
       'd:sana': [],
     },
     unread: { 'd:priya': 1, 'd:marcus': 1 },
+    thread: null,
+    next: NEXT_ID,
   };
 }
 let S;
@@ -147,32 +213,131 @@ function render() {
     e.textContent = dm ? 'This is the very beginning of your direct message history with ' + nameOf(conv) + '.' : 'No messages yet.';
     msgs.append(e);
   }
-  for (const m of list) {
-    const p = PEOPLE[m.from];
-    const row = document.createElement('div');
-    row.className = 'msg';
-    const av = document.createElement('div');
-    av.className = 'avatar';
-    av.style.background = p.color;
-    av.textContent = p.name[0];
-    const body = document.createElement('div');
-    const b = document.createElement('b');
-    b.textContent = p.name;
-    const t = document.createElement('time');
-    t.textContent = m.t;
-    const text = document.createElement('div');
-    text.textContent = m.text;
-    body.append(b, t, text);
-    row.append(av, body);
-    msgs.append(row);
-  }
+  for (const msg of list) msgs.append(...messageRow(msg, S.current, false));
   msgs.scrollTop = msgs.scrollHeight;
   $('box').placeholder = 'Message ' + nameOf(conv);
   $('box').setAttribute('aria-label', 'Message ' + nameOf(conv));
   $('send').disabled = !$('box').value.trim();
+  renderThread();
 }
+const now = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+const findMsg = (conv, id) => (S.convs[conv] || []).find((x) => x.id === id);
+let editing = null;
+// One message (with its day divider): hover actions, replies link, inline edit.
+function messageRow(msg, conv, inThread) {
+  const out = [];
+  if (msg.day && !inThread) { const d = document.createElement('div'); d.className = 'day'; d.textContent = msg.day; out.push(d); }
+  const p = PEOPLE[msg.from];
+  const row = document.createElement('div');
+  row.className = 'msg';
+  row.dataset.id = msg.id;
+  const av = document.createElement('div');
+  av.className = 'avatar';
+  av.style.background = p.color;
+  av.textContent = p.name[0];
+  const body = document.createElement('div');
+  body.style.flex = '1';
+  const b = document.createElement('b');
+  b.textContent = p.name;
+  const t = document.createElement('time');
+  t.textContent = msg.t;
+  body.append(b, t);
+  if (editing === msg.id) {
+    const box = document.createElement('div');
+    box.className = 'editbox';
+    const ta = document.createElement('textarea');
+    ta.value = msg.text;
+    ta.setAttribute('aria-label', 'Edit message');
+    const r = document.createElement('div');
+    r.className = 'row';
+    const cancel = document.createElement('button');
+    cancel.textContent = 'Cancel';
+    const saveB = document.createElement('button');
+    saveB.className = 'save';
+    saveB.textContent = 'Save';
+    const commit = () => { const v = ta.value.trim(); if (v && v !== msg.text) { msg.text = v; msg.edited = true; } editing = null; save(); render(); };
+    cancel.onclick = () => { editing = null; render(); };
+    saveB.onclick = commit;
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); } if (e.key === 'Escape') { editing = null; render(); } });
+    r.append(cancel, saveB);
+    box.append(ta, r);
+    body.append(box);
+    setTimeout(() => { ta.focus(); }, 0);
+  } else {
+    const text = document.createElement('div');
+    text.textContent = msg.text;
+    if (msg.edited) { const e = document.createElement('span'); e.className = 'edited'; e.textContent = '(edited)'; text.append(e); }
+    body.append(text);
+  }
+  if (!inThread && msg.replies && msg.replies.length) {
+    const r = document.createElement('button');
+    r.className = 'replies';
+    r.textContent = msg.replies.length + (msg.replies.length === 1 ? ' reply' : ' replies');
+    r.onclick = () => openThread(conv, msg.id);
+    body.append(r);
+  }
+  const acts = document.createElement('div');
+  acts.className = 'acts';
+  if (!inThread) {
+    const rb = document.createElement('button');
+    rb.textContent = '💬 Reply in thread';
+    rb.setAttribute('aria-label', 'Reply in thread');
+    rb.onclick = () => openThread(conv, msg.id);
+    acts.append(rb);
+  }
+  if (msg.from === 'me') {
+    const eb = document.createElement('button');
+    eb.textContent = '✏️ Edit';
+    eb.setAttribute('aria-label', 'Edit message');
+    eb.onclick = () => { editing = msg.id; render(); };
+    acts.append(eb);
+  }
+  row.append(av, body, acts);
+  out.push(row);
+  return out;
+}
+function openThread(conv, id) {
+  S.thread = { conv, id };
+  save();
+  $('tbox').value = '';
+  render();
+  $('tbox').focus();
+}
+function renderThread() {
+  const th = S.thread && findMsg(S.thread.conv, S.thread.id);
+  $('thread').classList.toggle('on', !!th);
+  if (!th) return;
+  $('tchan').textContent = nameOf(S.thread.conv);
+  $('tbothl').textContent = 'Also send to ' + nameOf(S.thread.conv);
+  const list = $('tmsgs');
+  list.replaceChildren(...messageRow(th, S.thread.conv, true));
+  const c = document.createElement('div');
+  c.className = 'count';
+  c.textContent = (th.replies || []).length + ' replies';
+  list.append(c);
+  for (const r of th.replies || []) list.append(...messageRow(r, S.thread.conv, true));
+  $('tsend').disabled = !$('tbox').value.trim();
+}
+function sendReply() {
+  const th = S.thread && findMsg(S.thread.conv, S.thread.id);
+  const text = $('tbox').value.trim();
+  if (!th || !text) return;
+  th.replies = th.replies || [];
+  th.replies.push({ id: S.next++, from: 'me', text, t: now(), sent: true });
+  if ($('tboth').checked) S.convs[S.thread.conv].push({ id: S.next++, from: 'me', text, t: now(), sent: true, alsoThread: th.id });
+  save();
+  $('tbox').value = '';
+  $('tboth').checked = false;
+  render();
+}
+$('tbox').addEventListener('input', () => { $('tsend').disabled = !$('tbox').value.trim(); });
+$('tbox').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendReply(); } });
+$('tsend').onclick = sendReply;
+$('tclose').onclick = () => { S.thread = null; save(); render(); };
 function open(conv) {
   S.current = conv;
+  S.thread = null;
+  editing = null;
   delete S.unread[conv];
   save();
   $('box').value = '';
@@ -182,8 +347,7 @@ function open(conv) {
 function send() {
   const text = $('box').value.trim();
   if (!text) return;
-  const now = new Date();
-  S.convs[S.current].push({ from: 'me', text, t: String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0') });
+  S.convs[S.current].push({ id: S.next++, from: 'me', text, t: now(), sent: true });
   save();
   $('box').value = '';
   render();
@@ -214,9 +378,11 @@ $('search').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && hits.length) { e.preventDefault(); const c = hits[0]; $('search').value = ''; search(); open(c); }
   if (e.key === 'Escape') { $('search').value = ''; search(); }
 });
-// For checks: every message sent in a conversation, by conversation id.
+// For checks: every message in a conversation, by conversation id. What the
+// user sent in this session carries `sent: true`; thread replies sit in `replies`.
 window.chatState = () => JSON.parse(localStorage.getItem(KEY));
 render();
 </script>
+<script src="../apps.js"></script>
 </body>
 </html>

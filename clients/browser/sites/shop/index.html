@@ -44,6 +44,21 @@
   form.checkout { display: grid; grid-template-columns: 160px 360px; gap: 10px 14px; align-items: center; margin: 10px 0 20px; }
   form.checkout input[type=text] { height: 32px; border: 1px solid #888; border-radius: 4px; padding: 0 8px; font: inherit; }
   .err { color: #c40000; min-height: 18px; }
+  .opts { display: flex; gap: 16px; margin: 10px 0 16px; }
+  .dd { position: relative; }
+  .dd > button { min-width: 190px; text-align: left; background: #f0f2f2; border: 1px solid #d5d9d9; border-radius: 8px; padding: 7px 12px; cursor: pointer; font: inherit; }
+  .dd .menu { position: absolute; left: 0; top: 38px; background: #fff; border: 1px solid #d5d9d9; border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.2); display: none; min-width: 190px; z-index: 6; }
+  .dd .menu.on { display: block; }
+  .dd .menu div { padding: 8px 14px; cursor: pointer; }
+  .dd .menu div:hover { background: #f0f2f2; }
+  .dd label { display: block; font-size: 12px; color: #565959; margin-bottom: 3px; }
+  .qty { display: flex; align-items: center; gap: 0; border: 1px solid #d5d9d9; border-radius: 8px; overflow: hidden; }
+  .qty button { width: 30px; height: 28px; border: 0; background: #f0f2f2; cursor: pointer; font-size: 16px; color: #0f1111; }
+  .qty span { width: 34px; text-align: center; }
+  .coupon { display: flex; gap: 8px; align-items: center; margin: 6px 0 4px; }
+  .coupon input { height: 32px; border: 1px solid #888; border-radius: 4px; padding: 0 8px; font: inherit; width: 200px; }
+  .coupon button { height: 32px; border: 1px solid #888; border-radius: 4px; background: #fff; cursor: pointer; font: inherit; padding: 0 14px; }
+  .ok { color: #067d62; }
   .toast { position: fixed; top: 70px; right: 20px; background: #067d62; color: #fff; padding: 10px 16px; border-radius: 6px; display: none; }
 </style>
 </head>
@@ -58,7 +73,9 @@
 <script>
 const PRODUCTS = [
   { id: 'nc700', name: 'NoiseAway ANC 700 Wireless Headphones', cat: 'Headphones', wireless: true, price: 129.00, rating: 4.8, reviews: 5210, icon: '🎧' },
-  { id: 'ks-k2', name: 'Keystone K2 Mechanical Keyboard', cat: 'Keyboards', wireless: true, price: 69.99, rating: 4.5, reviews: 2210, icon: '⌨️' },
+  { id: 'ks-k2', name: 'Keystone K2 Mechanical Keyboard', cat: 'Keyboards', wireless: true, price: 69.99, rating: 4.5, reviews: 2210, icon: '⌨️',
+    options: [['Switches', ['Red (linear)', 'Brown (tactile)', 'Blue (clicky)']], ['Layout', ['US (ANSI)', 'UK (ISO)']]] },
+  { id: 'ks-k2-lite', name: 'Keystone K2 Lite Keyboard', cat: 'Keyboards', wireless: false, price: 44.99, rating: 4.1, reviews: 860, icon: '⌨️' },
   { id: 'aura', name: 'Auralite Wireless Headphones', cat: 'Headphones', wireless: true, price: 39.99, rating: 3.6, reviews: 812, icon: '🎧' },
   { id: 'pod2', name: 'PodBuds 2 Wireless Earbuds', cat: 'Earbuds', wireless: true, price: 59.99, rating: 4.5, reviews: 3911, icon: '🎵' },
   { id: 'x2', name: 'Studio X2 Wired Headphones', cat: 'Headphones', wireless: false, price: 24.99, rating: 4.4, reviews: 1504, icon: '🎧' },
@@ -86,13 +103,34 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const money = (n) => '£' + n.toFixed(2);
 const stars = (r) => '★'.repeat(Math.round(r)) + '☆'.repeat(5 - Math.round(r));
 const byId = (id) => PRODUCTS.find((p) => p.id === id);
+// Code -> discount; expired codes are refused with a message.
+const CODES = { NWTEAM15: 0.15, WINTER10: null };
+const lineKey = (l) => l.id + (l.variant ? ' ' + l.variant : '');
 function basketCount() { return S.basket.reduce((n, l) => n + l.qty, 0); }
 function header() { $('basketlink').textContent = 'Basket (' + basketCount() + ')'; }
 function toast(t) { $('toast').textContent = t; $('toast').style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => { $('toast').style.display = 'none'; }, 1500); }
-function addToBasket(id) {
-  const l = S.basket.find((x) => x.id === id);
-  if (l) l.qty++; else S.basket.push({ id, qty: 1 });
-  save(); header(); toast('Added to basket: ' + byId(id).name);
+function addToBasket(id, variant) {
+  const l = S.basket.find((x) => x.id === id && (x.variant || null) === (variant || null));
+  if (l) l.qty++; else S.basket.push(variant ? { id, qty: 1, variant } : { id, qty: 1 });
+  save(); header(); toast('Added to basket: ' + byId(id).name + (variant ? ' (' + variant + ')' : ''));
+}
+// A dropdown of our own (no native select): a button and a menu of options.
+function dropdown(label, values, value, pick) {
+  const box = el('div', 'dd');
+  const l = el('label', null, label);
+  const b = el('button', null, value + ' ▾');
+  b.setAttribute('aria-label', label + ': ' + value);
+  b.setAttribute('aria-haspopup', 'listbox');
+  const menu = el('div', 'menu');
+  for (const v of values) {
+    const o = el('div', null, v);
+    o.setAttribute('role', 'option');
+    o.onclick = (e) => { e.stopPropagation(); menu.classList.remove('on'); pick(v); };
+    menu.append(o);
+  }
+  b.onclick = (e) => { e.stopPropagation(); const on = menu.classList.contains('on'); document.querySelectorAll('.menu.on').forEach((m) => m.classList.remove('on')); if (!on) menu.classList.add('on'); };
+  box.append(l, b, menu);
+  return box;
 }
 function check(label, on, change) {
   const l = el('label');
@@ -146,9 +184,9 @@ function listing() {
     const st = el('div', 'stars', stars(p.rating) + ' ');
     st.append(el('span', null, p.rating.toFixed(1) + ' (' + p.reviews.toLocaleString('en-GB') + ')'));
     st.setAttribute('aria-label', p.rating.toFixed(1) + ' out of 5 stars');
-    const add = el('button', 'add', 'Add to basket');
-    add.setAttribute('aria-label', 'Add to basket: ' + p.name);
-    add.onclick = () => addToBasket(p.id);
+    const add = el('button', 'add', p.options ? 'See options' : 'Add to basket');
+    add.setAttribute('aria-label', (p.options ? 'See options: ' : 'Add to basket: ') + p.name);
+    add.onclick = () => { if (p.options) location.hash = '#/p/' + p.id; else addToBasket(p.id); };
     card.append(el('div', 'pic', p.icon), a, st, el('div', 'price', money(p.price)), el('div', 'tag', p.wireless ? 'Wireless' : 'Wired'), add);
     grid.append(card);
   }
@@ -163,8 +201,17 @@ function product(id) {
   const panel = el('div', 'panel');
   const st = el('div', 'stars', stars(p.rating) + ' ' + p.rating.toFixed(1) + ' out of 5 (' + p.reviews.toLocaleString('en-GB') + ' ratings)');
   const add = el('button', 'go', 'Add to basket');
-  add.onclick = () => addToBasket(p.id);
-  panel.append(el('div', 'pic', p.icon), el('h1', null, p.name), st, el('p', 'price', money(p.price)), el('p', null, p.cat + ' · ' + (p.wireless ? 'Wireless (Bluetooth 5.3)' : 'Wired')), add);
+  const chosen = (p.options || []).map(([, vs]) => vs[0]);
+  const variant = () => chosen.map((v) => v.split(' (')[0]).join(' / ');
+  add.onclick = () => addToBasket(p.id, p.options ? variant() : null);
+  panel.append(el('div', 'pic', p.icon), el('h1', null, p.name), st, el('p', 'price', money(p.price)), el('p', null, p.cat + ' · ' + (p.wireless ? 'Wireless (Bluetooth 5.3)' : 'Wired')));
+  if (p.options) {
+    const opts = el('div', 'opts');
+    const draw = () => opts.replaceChildren(...p.options.map(([label, vs], i) => dropdown(label, vs, chosen[i], (v) => { chosen[i] = v; draw(); })));
+    draw();
+    panel.append(opts);
+  }
+  panel.append(add);
   const wrap = el('div', 'wrap'); wrap.append(panel);
   $('view').replaceChildren(wrap);
 }
@@ -177,11 +224,19 @@ function basket() {
     const p = byId(l.id);
     const row = el('div', 'line');
     const info = el('div');
-    info.append(el('div', null, p.name), el('div', 'tag', 'Qty: ' + l.qty));
+    info.append(el('div', null, p.name), el('div', 'tag', l.variant ? l.variant : (p.wireless ? 'Wireless' : 'Wired')));
+    const q = el('div', 'qty');
+    const minus = el('button', null, '−'); minus.setAttribute('aria-label', 'Decrease quantity: ' + p.name);
+    const plus = el('button', null, '+'); plus.setAttribute('aria-label', 'Increase quantity: ' + p.name);
+    const n = el('span', null, String(l.qty)); n.setAttribute('aria-label', 'Quantity ' + l.qty);
+    minus.onclick = () => { if (l.qty > 1) l.qty--; save(); header(); basket(); };
+    plus.onclick = () => { l.qty++; save(); header(); basket(); };
+    q.append(minus, n, plus);
     const del = el('button', null, 'Delete');
+    del.setAttribute('aria-label', 'Delete: ' + p.name);
     del.onclick = () => { S.basket = S.basket.filter((x) => x !== l); save(); header(); basket(); };
     const price = el('div', 'price', money(p.price * l.qty)); price.style.marginLeft = 'auto';
-    row.append(el('div', 'pic', p.icon), info, del, price);
+    row.append(el('div', 'pic', p.icon), info, q, del, price);
     panel.append(row);
   }
   if (S.basket.length) {
@@ -215,6 +270,27 @@ function checkout() {
     opts.append(l);
   }
   form.append(dl, opts);
+  const subtotal = S.basket.reduce((s, l) => s + byId(l.id).price * l.qty, 0);
+  const coupon = el('div', 'coupon');
+  const code = el('input'); code.type = 'text'; code.id = 'f-coupon'; code.placeholder = 'Discount code'; code.setAttribute('aria-label', 'Discount code'); code.autocomplete = 'off';
+  const apply = el('button', null, 'Apply'); apply.type = 'button';
+  const cmsg = el('span');
+  let applied = null;
+  const totals = el('p');
+  const drawTotals = () => {
+    const off = applied ? subtotal * CODES[applied] : 0;
+    totals.textContent = 'Items: ' + money(subtotal) + (applied ? ' · Discount (' + applied + '): −' + money(off) : '') + ' · Order total: ' + money(subtotal - off);
+  };
+  apply.onclick = () => {
+    const c = code.value.trim().toUpperCase();
+    if (!(c in CODES)) { applied = null; cmsg.className = 'err'; cmsg.textContent = 'That code is not valid.'; }
+    else if (CODES[c] === null) { applied = null; cmsg.className = 'err'; cmsg.textContent = 'This code has expired.'; }
+    else { applied = c; cmsg.className = 'ok'; cmsg.textContent = c + ' applied: ' + (CODES[c] * 100) + '% off'; }
+    drawTotals();
+  };
+  code.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply.click(); } });
+  coupon.append(code, apply, cmsg);
+  drawTotals();
   const pay = el('p', null, '2. Payment: Pay on delivery (cash or card to the courier)');
   const err = el('div', 'err');
   const place = el('button', 'go', 'Place your order');
@@ -225,12 +301,14 @@ function checkout() {
     const missing = fields.filter(([k]) => !v[k]).map(([, l]) => l);
     if (missing.length) { err.textContent = 'Please enter: ' + missing.join(', '); return; }
     const id = 'BM-' + (4000 + S.orders.length * 7 + 3);
-    S.orders.push({ id, items: S.basket.map((l) => ({ id: l.id, qty: l.qty })), address: v, delivery: form.elements.delivery.value });
+    const order = { id, items: S.basket.map((l) => (l.variant ? { id: l.id, qty: l.qty, variant: l.variant } : { id: l.id, qty: l.qty })), address: v, delivery: form.elements.delivery.value };
+    if (applied) order.coupon = applied;
+    S.orders.push(order);
     S.basket = [];
     save(); header();
     location.hash = '#/done/' + id;
   };
-  panel.append(form, pay, err, place);
+  panel.append(form, el('h3', null, 'Discount code'), coupon, totals, pay, err, place);
   place.onclick = () => form.requestSubmit();
   const wrap = el('div', 'wrap'); wrap.append(panel);
   $('view').replaceChildren(wrap);
@@ -253,12 +331,13 @@ function route() {
   window.scrollTo(0, 0);
 }
 $('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { F.q = $('q').value.trim(); location.hash = '#/'; listing(); } });
-document.addEventListener('click', () => document.querySelectorAll('.sort .menu.on').forEach((m) => m.classList.remove('on')));
+document.addEventListener('click', () => document.querySelectorAll('.menu.on').forEach((m) => m.classList.remove('on')));
 window.addEventListener('hashchange', route);
 // For checks: basket and orders.
 window.shopState = () => JSON.parse(localStorage.getItem(KEY) || '{"basket":[],"orders":[]}');
 save();
 route();
 </script>
+<script src="../apps.js"></script>
 </body>
 </html>
