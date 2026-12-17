@@ -36,6 +36,10 @@ use crate::poster::{CgPoster, PostTarget, Poster};
 use crate::process::MacProbe;
 use crate::sys;
 
+/// Waiting for an app brought forward: up to 1.2 s, checked every 100 ms.
+const FORWARD_POLLS: u32 = 12;
+const FORWARD_POLL_MS: u64 = 100;
+
 /// The AX shortcut for one background command, if its events allow one.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AxShortcut {
@@ -263,8 +267,17 @@ impl MacInput {
             if !app.set("AXFrontmost", objc2_core_foundation::CFBoolean::new(true)) {
                 sys::activate(pid);
             }
-            cancel.sleep(Duration::from_millis(250))?;
-            if !in_front() || !on_top(p) {
+            // Firefox-family browsers can take most of a second to come
+            // forward: 250 ms often failed the click as covered.
+            let mut ready = false;
+            for _ in 0..FORWARD_POLLS {
+                cancel.sleep(Duration::from_millis(FORWARD_POLL_MS))?;
+                if in_front() && on_top(p) {
+                    ready = true;
+                    break;
+                }
+            }
+            if !ready {
                 return Err("target_covered".into());
             }
         }
@@ -296,8 +309,15 @@ impl MacInput {
     fn borrow_keyboard(&mut self, evs: &[OsEvent], pid: i32, cancel: &Cancel) -> Result<&'static str, String> {
         if self.desktop.front_pid() != Some(pid) {
             self.desktop.bring_forward(pid);
-            cancel.sleep(Duration::from_millis(250))?;
-            if self.desktop.front_pid() != Some(pid) {
+            let mut ready = false;
+            for _ in 0..FORWARD_POLLS {
+                cancel.sleep(Duration::from_millis(FORWARD_POLL_MS))?;
+                if self.desktop.front_pid() == Some(pid) {
+                    ready = true;
+                    break;
+                }
+            }
+            if !ready {
                 return Err("target_covered".into());
             }
         }
