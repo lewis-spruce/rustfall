@@ -1,6 +1,7 @@
 //! rustfall-browser: the rustfall client on a headless Chromium.
 //!
 //! ```text
+//! rustfall-browser eval [...]          run a task suite end to end (see `eval --help`)
 //! rustfall-browser sites               serve the mock sites and print their address
 //! rustfall-browser elements URL        print the element table a page gives the brain
 //! rustfall-browser shot URL FILE.jpg   save what the brain would see of a page
@@ -10,10 +11,10 @@ use std::time::Duration;
 
 use rustfall_browser::backends::{Tab, tree_from};
 use rustfall_browser::chrome::Chrome;
-use rustfall_browser::sites;
+use rustfall_browser::{eval, sites};
 use rustfall_client_core::privacy::front_rows;
 
-const USAGE: &str = "usage: rustfall-browser sites | elements URL | shot URL FILE.jpg";
+const USAGE: &str = "usage: rustfall-browser eval [--help] | sites | elements URL | shot URL FILE.jpg";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -42,6 +43,7 @@ fn open_page(url: &str) -> Result<(Option<sites::Server>, Chrome), String> {
 
 fn run(args: &[String]) -> Result<i32, String> {
     match args.first().map(String::as_str) {
+        Some("eval") => eval::run(&eval::parse_args(&args[1..])?),
         Some("sites") => {
             let s = sites::Server::start(sites::default_root())?;
             println!("mock sites on {}/ (chat/, calendar/, people/, shop/); Ctrl-C to stop", s.base());
