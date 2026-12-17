@@ -94,6 +94,8 @@ pub struct Flight {
     /// Moves like a hand: one sweep to `reach` of the way, then a correction.
     pub human: bool,
     pub reach: f64,
+    /// An idle drift while the model thinks: no click when it lands.
+    pub drift: bool,
 }
 
 impl Flight {
@@ -132,6 +134,7 @@ impl Flight {
             start_time: at,
             human: false,
             reach: 1.0,
+            drift: false,
         }
     }
 
@@ -467,8 +470,15 @@ pub struct Buddy {
     reset_at: Option<f64>,
     typed_at: Option<f64>,
     hold_until: Option<f64>,
+    /// When it may next drift a little while the model thinks, and the
+    /// point it stays near (where it last acted).
+    drift_at: f64,
+    anchor: (f64, f64),
     out: Vec<Out>,
 }
+
+/// Seconds after its last action before the cursor starts drifting.
+const DRIFT_AFTER: f64 = 0.9;
 
 /// Where the cursor appears relative to the pointer.
 pub const REST_OFFSET: (f64, f64) = (24.0, 20.0);
@@ -540,6 +550,7 @@ impl Buddy {
 
     /// Fly the hotspot to a global point.
     pub fn fly(&mut self, target: (f64, f64)) {
+        self.anchor = target;
         self.hold_until = None;
         self.touch();
         let mut flight = if matches!(self.perch, Perch::Docked | Perch::Returning) {
@@ -724,7 +735,7 @@ impl Buddy {
                 self.flight = None;
                 self.hop = None;
             } else {
-                if landed && self.ripple.is_none_or(|(p, _)| p != f.end) {
+                if landed && !f.drift && self.ripple.is_none_or(|(p, _)| p != f.end) {
                     self.acted_at = t;
                     self.ripple = Some((f.end, t));
                 }
@@ -739,6 +750,25 @@ impl Buddy {
         } else if !self.acting && self.perch == Perch::Away {
             // Hidden or thinking: wait by the pointer so the next flight starts there.
             self.tip = (pointer.0 + REST_OFFSET.0, pointer.1 + REST_OFFSET.1);
+        }
+        // Dead time while the model thinks: out on screen, it drifts a little,
+        // the way a hand rests on a mouse and nudges it.
+        if (self.perch == Perch::Out || self.perch == Perch::Away && self.acting)
+            && self.flight.is_none()
+            && self.confirm.is_none()
+            && self.marks.is_empty()
+            && matches!(self.state, State::Working | State::Thinking)
+            && t - self.acted_at > DRIFT_AFTER
+            && t >= self.drift_at
+        {
+            let mut rng = rustfall_client_core::human::Rng::seeded(&format!("{t:.3}"));
+            let (r, a) = (rng.range(14.0, 64.0), rng.range(0.0, std::f64::consts::TAU));
+            let to = (self.anchor.0 + r * a.cos(), self.anchor.1 + r * a.sin() * 0.6);
+            let mut f = Flight::human(self.tip, to, t);
+            f.duration *= 1.6;
+            f.drift = true;
+            self.drift_at = t + f.duration + rng.range(0.5, 1.6);
+            self.flight = Some(f);
         }
         if self.hop.is_some_and(|h| h.flight.finished(t)) && self.perch != Perch::Returning {
             self.hop = None;
@@ -798,6 +828,24 @@ mod tests {
         assert_eq!(CURSOR_SIZE, 32.0);
         assert_eq!([ember_index(1.0), ember_index(2.0), ember_index(3.0)], [0, 1, 2]);
         assert!(ember_png(2.0).starts_with(b"\x89PNG"));
+    }
+
+    #[test]
+    fn it_drifts_a_little_while_the_model_thinks_and_never_clicks_doing_so() {
+        let mut b = Buddy::new((0.0, 0.0));
+        b.set(State::Working, None);
+        b.fly((300.0, 300.0));
+        b.advance((0.0, 0.0), 0.01);
+        b.advance((0.0, 0.0), 2.0);
+        assert_eq!(b.tip, (300.0, 300.0));
+        b.set(State::Thinking, None);
+        let mut moved = 0.0f64;
+        for i in 0..400 {
+            b.advance((0.0, 0.0), 2.0 + i as f64 * 0.02);
+            moved = moved.max((b.tip.0 - 300.0).hypot(b.tip.1 - 300.0));
+            assert!(b.ripple.is_none_or(|(p, _)| p == (300.0, 300.0)), "a drift is not a click");
+        }
+        assert!(moved > 5.0 && moved < 70.0, "{moved}");
     }
 
     #[test]
@@ -1011,7 +1059,8 @@ mod tests {
         b.set(State::Thinking, None);
         b.advance((0.0, 0.0), 4.0);
         b.advance((0.0, 0.0), 30.0);
-        assert_eq!((b.perch, b.tip), (Perch::Out, (300.0, 400.0)), "no trip home between steps");
+        assert_eq!(b.perch, Perch::Out, "no trip home between steps");
+        assert!((b.tip.0 - 300.0).hypot(b.tip.1 - 400.0) < 70.0, "only drifts near where it acted: {:?}", b.tip);
         b.set(State::Done, None);
         b.advance((0.0, 0.0), 30.5);
         assert_eq!(b.perch, Perch::Out, "a moment to see the result");
@@ -1047,7 +1096,8 @@ mod tests {
         c.touch();
         c.advance((0.0, 0.0), 3.0);
         c.advance((0.0, 0.0), 8.0);
-        assert_eq!((c.perch, c.tip, c.flight), (Perch::Out, (300.0, 400.0), None));
+        assert_eq!(c.perch, Perch::Out);
+        assert!((c.tip.0 - 300.0).hypot(c.tip.1 - 400.0) < 70.0, "near the last action point, nowhere else: {:?}", c.tip);
         // Never the middle of any screen: the buddy has no such target.
         assert!(c.tip != (0.0, 0.0));
     }

@@ -187,7 +187,9 @@ impl MacInput {
             return Err("target_changed".into());
         }
         self.last_target = Some(to);
-        let human = to == PostTarget::System && self.style != Style::Fast;
+        // Only Drive shows the real pointer moving like a hand: in Background
+        // the user's own pointer is theirs, borrowed for an instant at most.
+        let human = to == PostTarget::System && self.style != Style::Fast && self.mode == Mode::Drive;
         let mut moved = false;
         for e in evs {
             // Cut short: what is held stays recorded for the session's release_all.
@@ -329,9 +331,9 @@ impl MacInput {
             ms: 0,
             ..evs[0].clone()
         };
-        // A person leaves the pointer where they clicked: put back only when
-        // moves are not shown as a hand's.
-        if self.style == Style::Fast {
+        // Background: the user's pointer goes straight back. Drive with
+        // human moves: left where it clicked, as a person leaves it.
+        if self.style == Style::Fast || self.mode != Mode::Drive {
             let _ = self.poster.post(&back, PostTarget::System);
         }
         posted.map(|()| "hid-borrowed")
