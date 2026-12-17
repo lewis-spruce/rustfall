@@ -172,6 +172,18 @@ impl MacInput {
         }
     }
 
+    /// One left click at global point `p` on a Firefox-family app, as real
+    /// input: brought forward and checked on top first, the user's pointer
+    /// put back after (see `borrow_pointer`).
+    pub fn real_click(&mut self, pid: i32, p: (f64, f64), cancel: &Cancel) -> Result<&'static str, String> {
+        let mut evs = vec![OsEvent::new(Kind::MouseMove), OsEvent::new(Kind::MouseDown), OsEvent::new(Kind::MouseUp)];
+        for e in &mut evs {
+            e.x = Some(p.0);
+            e.y = Some(p.1);
+        }
+        self.borrow_pointer(&evs, pid, cancel)
+    }
+
     /// The same, with `desktop` answering what is in front (tests).
     pub fn with_desktop(mut self, desktop: Box<dyn Desktop>) -> Self {
         self.desktop = desktop;
@@ -223,10 +235,16 @@ impl MacInput {
     }
 
     fn background(&mut self, evs: &[OsEvent], pid: i32, cancel: &Cancel) -> Result<&'static str, String> {
+        // Firefox-family browsers answer AXPress with success on a web page
+        // yet often do nothing (a board square, a div with a click handler
+        // under a link), so the click looked done and was not: they get the
+        // real pointer instead.
+        let gecko = self.desktop.ignores_background_input(pid);
         if self.prefer_ax {
             cancel.check()?;
             let app = AxNode::application(pid);
             let via = match ax_shortcut(evs) {
+                Some(AxShortcut::Click(_)) if gecko => None,
                 Some(AxShortcut::Click((x, y))) => app.element_or_deepest(x, y).and_then(|hit| ax_click(&hit)),
                 // Typed text is never set as a value: it goes in as key events,
                 // a character at a time (see `typing`), as a person types it.
@@ -238,7 +256,7 @@ impl MacInput {
                 return Ok(via);
             }
         }
-        match borrow_for(evs, self.desktop.ignores_background_input(pid)) {
+        match borrow_for(evs, gecko) {
             Some(Borrow::Pointer) => return self.borrow_pointer(evs, pid, cancel),
             Some(Borrow::Keyboard) => return self.borrow_keyboard(evs, pid, cancel),
             None => {}
@@ -385,7 +403,7 @@ pub fn is_gecko_bundle(id: &str) -> bool {
     BACKGROUND_POINTER_IGNORED.iter().any(|p| id.starts_with(p))
 }
 
-fn ignores_background_pointer(pid: i32) -> bool {
+pub fn ignores_background_pointer(pid: i32) -> bool {
     sys::running_apps().into_iter().find(|a| a.pid == pid).and_then(|a| a.bundle_id).is_some_and(|id| is_gecko_bundle(&id))
 }
 

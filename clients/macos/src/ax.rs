@@ -551,6 +551,12 @@ impl Accessibility for MacAccessibility {
         cancel.check()?;
         match action {
             AxAction::Press => {
+                // A Firefox-family browser answers AXPress on a page with
+                // success and often does nothing: a real click instead.
+                if self.mode == Mode::Background && !node.is_text() && crate::input::ignores_background_pointer(pid) {
+                    let mut input = crate::input::MacInput::new(self.mode, false, "");
+                    return input.real_click(pid, now.center(), cancel);
+                }
                 if node.is_text() {
                     if node.focus() {
                         return Ok("ax-focus");

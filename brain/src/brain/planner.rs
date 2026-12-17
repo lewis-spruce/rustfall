@@ -208,9 +208,12 @@ struct State {
 /// Verbs whose effect is usually small or invisible on a downscaled frame,
 /// so an unchanged screen after them says little.
 /// How long a turn waits for the element table of its frame. Reading a
-/// browser's tree takes about 0.6 s (Zen with a sidebar of tabs); at 0.3 s
-/// the table always came after the frame it was read for and no turn had one.
-const TABLE_WAIT_S: f64 = 1.5;
+/// browser's tree takes about 0.6 s (Zen with a sidebar of tabs), so the
+/// table of the newest frame is often not there yet: then the newest table
+/// read at most `TABLE_LAG` frames earlier is used rather than none (with
+/// none, every turn in Zen had no table) or a longer wait (it slows every turn).
+const TABLE_WAIT_S: f64 = 0.3;
+const TABLE_LAG: i64 = 4;
 const QUIET_VERBS: &[&str] = &["type", "hold", "el_type", "el_focus"];
 /// Verbs that only send keys: the screen reacts fast or not at all.
 const KEY_VERBS: &[&str] = &["press", "type", "hold", "el_type", "el_focus"];
@@ -1080,7 +1083,10 @@ impl Brain {
         // The element table read for this frame; none when the client sends
         // no tables or its newest one is for another frame size.
         let table = match &self.elements {
-            Some(store) => store.wait_for(frame.seq as i64, frame.width as i64, frame.height as i64, TABLE_WAIT_S).await,
+            Some(store) => store
+                .wait_for(frame.seq as i64, frame.width as i64, frame.height as i64, TABLE_WAIT_S)
+                .await
+                .or_else(|| store.for_frame_at(frame.seq as i64 - TABLE_LAG, frame.width as i64, frame.height as i64)),
             None => None,
         };
         {
