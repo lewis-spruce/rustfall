@@ -1,6 +1,6 @@
-# rustfall
+# Rustfall – open-source AI desktop agent for macOS
 
-The #1 open-source alternative to OpenAI Skydive, rewritten in Rust. Talk, it clicks. Voice + screen agent for macOS that works with any model.
+Rustfall is a computer-use agent written in Rust. Type a task, and Rustfall uses a screenshot and macOS Accessibility data to plan clicks and keystrokes. Preview the steps in the menu bar, run a task from the terminal, or connect another AI assistant through the Model Context Protocol (MCP).
 
 <p>
   <a href="https://github.com/lewis-spruce/rustfall/actions/workflows/ci.yml"><img src="https://github.com/lewis-spruce/rustfall/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -8,58 +8,80 @@ The #1 open-source alternative to OpenAI Skydive, rewritten in Rust. Talk, it cl
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
 </p>
 
-## What it is
+[Install](#install) · [Choose a model](#choose-a-model) · [Command line](#command-line) · [MCP server](#mcp-server) · [Screen privacy](#what-leaves-your-computer) · [Testing status](#status)
 
-rustfall watches your screen, takes a request (typed today; live microphone input is not wired up yet, see Status), plans with the model you pick (OpenAI, Anthropic, Google Gemini, OpenRouter, the ChatGPT plan through your Codex CLI, or a local model through Ollama) and carries it out with clicks and keystrokes. A separate decision model answers quick yes/no checks (risk, is it done) so the main model only plans. Dry-run is the default everywhere: it shows what it would do and posts nothing until you say so.
+## What can Rustfall do?
 
-It is one Rust workspace: the brain (planner, providers, safety gate, session server, MCP server), a macOS menu-bar app, a headless macOS client, and early Windows and Linux clients.
+- **Show you where to click.** Ask “Where can I change the text size?” in Guide mode. Rustfall can point and draw on screen while you control the app.
+- **Preview desktop automation.** Try “Search this page for the word invoice” in Dry-run mode. Inspect the proposed input before letting the agent use your keyboard or mouse.
+- **Work in another window.** Background mode can press a button or insert text in a target app while you keep another app in front.
 
-A Rust rewrite of [Freefall](https://github.com/walidboulanouar/freefall) by Walid Boulanouar, MIT.
+Rustfall is an early open-source alternative to OpenAI Skydive and a Rust rewrite of [Freefall](https://github.com/walidboulanouar/freefall) by Walid Boulanouar. **Requests are typed.** Microphone input is still in development. Live desktop control awaits end-to-end testing on a real Mac. The Windows and Linux clients are experimental.
 
 ## Install
 
-You need macOS 14 or later, the Command Line Tools (`xcode-select --install`) and Rust (`brew install rustup && rustup-init -y`). Xcode is not needed.
+You'll need macOS 14 or later, the Command Line Tools (`xcode-select --install`) and Rust via rustup. With Homebrew, run `brew install rustup && rustup-init -y`, then open a new terminal.
+
+### Try a dry run without an API key
 
 ```bash
-git clone https://github.com/lewis-spruce/rustfall && cd rustfall
-scripts/install.sh            # release build of the brain and the app, records where the brain lives
-make doctor                   # what is missing, and how to fix it, in plain words
+git clone https://github.com/lewis-spruce/rustfall.git
+cd rustfall
+make demo
 ```
 
-`scripts/install.sh` builds with `--locked`, writes the brain's path (never keys) to `~/Library/Application Support/rustfall/brain.json`, and bundles `clients/macos-app/build/rustfall.app`. `make app` does the build and bundle without recording the path; the app then uses the brain next to the bundle.
+The demo builds the CLI and uses a scripted model. It shows the input Rustfall would generate without sending clicks or keystrokes.
 
-Try it without a key: `make demo` runs a dry run in the terminal with the scripted demo model.
+### Open the macOS menu-bar app
+
+From the repository root, build the app and check permissions and model availability.
+
+```bash
+scripts/install.sh --open
+make doctor
+```
+
+The installer builds with `--locked`, bundles `clients/macos-app/build/rustfall.app` and records the path to the local model server (the “brain”) in `~/Library/Application Support/rustfall/brain.json`. It installs nothing system-wide. Use `make app` to build without recording that path.
+
+## Choose a model
+
+The planner decides what to do next. A separate decision model handles short checks such as whether a task is complete. See [the configuration examples](.env.example) for environment variables.
+
+| To use | Set up |
+|---|---|
+| A local vision model | Run Ollama with a model that accepts images. Use `ollama:<model>` for planning and `local` for decisions. |
+| OpenAI, Anthropic Claude, Google Gemini or OpenRouter | Set the corresponding provider API key in your shell or enter it in the app. |
+| A ChatGPT plan | Sign in through the Codex CLI and use the `chatgpt:` provider. |
+
+**Dry-run controls input, not screen sharing.** A cloud model can still receive screenshots. Review [what leaves your computer](#what-leaves-your-computer) before working with sensitive windows.
 
 ## Command line
 
-The binary is `rustfall` (`target/release/rustfall` after a build). Grant Screen Recording, Accessibility and Input Monitoring to the terminal you run it from, then check your setup. `doctor` shows permissions, which API keys it can see (names only, never values), the selected model and whether its key is available, and which models answer, with fixes in plain words:
+After building, add the binary to your current shell's path. Grant your terminal Screen Recording, Accessibility and Input Monitoring permissions as prompted.
 
 ```bash
+export PATH="$PWD/target/release:$PATH"
 rustfall doctor
 ```
 
-Dry run on your real screen. It prints the commands and the OS events they would cause, and injects nothing:
+### Preview a task with Ollama
+
+With Ollama running locally and `qwen2.5vl` installed, open a page and try the following command. Substitute your own vision model if needed.
 
 ```bash
-export OPENROUTER_API_KEY=...       # and OPENAI_API_KEY for the decision model
-rustfall run --dry-run --text "search for Jev in the browser" \
-  --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
+rustfall run --dry-run --text "Search this page for invoice" \
+  --provider ollama:qwen2.5vl --decider local
 ```
 
-When the dry run looks right, `--live` injects real input. It asks you to confirm first. Press **Esc twice** within one second to stop everything; touching the mouse or keyboard pauses the agent.
+Inspect the proposed commands and OS events. For live input, replace `--dry-run` with `--live` and confirm when prompted. The model will plan again. **Press Esc twice within one second to stop.**
+
+### Start a session or review a run
 
 ```bash
-rustfall run --live --text "search for Jev in the browser" \
-  --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
+rustfall serve --provider ollama:qwen2.5vl --decider local
 ```
 
-Other commands:
-
-```bash
-rustfall serve --provider openrouter:anthropic/claude-haiku-5.5   # session server for the app and other clients, ws://127.0.0.1:8765/v1/session
-rustfall mcp                                                     # MCP over stdio (see below)
-rustfall replay runs/                                            # a recorded run with its timing table
-```
+The session server listens on `ws://127.0.0.1:8765/v1/session` by default. Use `rustfall replay runs/` to inspect a recorded run and its timings.
 
 Settings come from `~/.config/rustfall/config.toml`, `./rustfall.toml` (which may not change keys, endpoints, binaries, confirmations, capture exclusions or where logs and data are stored), `RUSTFALL_*` environment variables (any config field, for example `RUSTFALL_PROVIDER`) and flags. Keys are read from the environment; see `.env.example`.
 
@@ -86,33 +108,33 @@ In every mode, **Esc twice** within one second stops everything. Actions that ne
 
 For scripts there is a headless client with the same stack and no UI: `clients/macos-app/build/rustfall-macos doctor`, or `rustfall-macos connect --fake` for fake backends.
 
-## Use it from other agents (MCP)
+## MCP server
 
-`rustfall mcp` serves MCP over stdio. For HTTP, set `RUSTFALL_MCP_TOKEN` to a random secret (`openssl rand -hex 32`), start `rustfall mcp --http 127.0.0.1:8766`, and send `Authorization: Bearer <token>` on every request to `http://127.0.0.1:8766/mcp`. Put your provider keys in the environment the server starts in.
+Connect Claude Code or another MCP client to Rustfall for screen observation and desktop automation. For Claude Code, register the built executable from the repository root.
 
 ```bash
-claude mcp add rustfall -- rustfall mcp
+claude mcp add rustfall -- "$PWD/target/release/rustfall" mcp
 ```
 
-Tools: `rustfall_observe`, `rustfall_run_task`, `rustfall_task_status`, `rustfall_tasks`, `rustfall_act`, `rustfall_decide`, `rustfall_point`, `rustfall_stop`, `rustfall_set_mode`. With the app connected to `rustfall serve`, the MCP server drives the app through the same brain. With no app connected, it captures the screen itself and runs in dry-run only.
+`rustfall mcp` uses stdio by default. Supply provider keys in the server environment. Without an app connection, the server captures the screen itself and runs in dry-run mode only.
+
+| Purpose | MCP tools |
+|---|---|
+| Inspect the screen and point | `rustfall_observe`, `rustfall_point` |
+| Start and monitor tasks | `rustfall_run_task`, `rustfall_task_status`, `rustfall_tasks` |
+| Control execution | `rustfall_act`, `rustfall_decide`, `rustfall_set_mode`, `rustfall_stop` |
+
+For local HTTP, set `RUSTFALL_MCP_TOKEN` to a random secret generated with `openssl rand -hex 32`. Start `rustfall mcp --http 127.0.0.1:8766` and send `Authorization: Bearer <token>` with every request to `http://127.0.0.1:8766/mcp`.
 
 ## What leaves your computer
 
-While rustfall runs, it streams your screen to the model you pick. The first time, one screen says so before any frame is sent, and you accept it once. While it is connected, the menu bar shows what goes where.
+By default, the planner can receive the latest screenshot of the entire active display, the task and Accessibility text from the target app on each planning turn. The menu bar shows the destination. Secure fields are excluded from Accessibility text, but visible information can still appear in screenshots.
 
-| What | Whole screen (default) | Private mode (one app) |
-|---|---|---|
-| Screen frames | Every window on the display you use | That app's windows only, the rest black |
-| Voice | While you hold ⌃Space, or while Live is on | Same |
-| Accessibility text | The app being acted on; never password fields | That app only; never password fields |
+- **To share one app**, choose Private mode in Settings → Privacy. Rustfall blacks out other windows and limits Accessibility text to the selected app.
+- **To keep processing local**, check both the planner and the decision model. A cloud safety check can send an action and screen frame to OpenAI even with a local planner.
+- **For voice features**, the planned integrations use OpenAI for push-to-talk audio and Google or OpenAI for live audio and screen streaming. Live microphone capture is still pending.
 
-| Who gets it | What | How often |
-|---|---|---|
-| Your model (OpenRouter, OpenAI, Anthropic, Google, ChatGPT plan) | Newest frame, task, accessibility text | Once per planning turn |
-| Live model (Google by default, or OpenAI) | Voice and screen | While Live is on |
-| OpenAI, if its key is saved | Push-to-talk audio; the action and frame for the safety check | Per push to talk; per click or typed text |
-
-A local model keeps it all on your Mac. Settings > Privacy switches between the whole screen and Private mode. There is no telemetry.
+Rustfall has no telemetry. Local run logs can contain sensitive text.
 
 ## Safety
 
