@@ -36,6 +36,10 @@ use crate::poster::{CgPoster, PostTarget, Poster};
 use crate::process::MacProbe;
 use crate::sys;
 
+/// Waiting for an app brought forward: up to 1.2 s, checked every 100 ms.
+const FORWARD_POLLS: u32 = 12;
+const FORWARD_POLL_MS: u64 = 100;
+
 /// The AX shortcut for one background command, if its events allow one.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AxShortcut {
@@ -168,6 +172,18 @@ impl MacInput {
         }
     }
 
+    /// One left click at global point `p` on a Firefox-family app, as real
+    /// input: brought forward and checked on top first, the user's pointer
+    /// put back after (see `borrow_pointer`).
+    pub fn real_click(&mut self, pid: i32, p: (f64, f64), cancel: &Cancel) -> Result<&'static str, String> {
+        let mut evs = vec![OsEvent::new(Kind::MouseMove), OsEvent::new(Kind::MouseDown), OsEvent::new(Kind::MouseUp)];
+        for e in &mut evs {
+            e.x = Some(p.0);
+            e.y = Some(p.1);
+        }
+        self.borrow_pointer(&evs, pid, cancel)
+    }
+
     /// The same, with `desktop` answering what is in front (tests).
     pub fn with_desktop(mut self, desktop: Box<dyn Desktop>) -> Self {
         self.desktop = desktop;
@@ -219,10 +235,16 @@ impl MacInput {
     }
 
     fn background(&mut self, evs: &[OsEvent], pid: i32, cancel: &Cancel) -> Result<&'static str, String> {
+        // Firefox-family browsers answer AXPress with success on a web page
+        // yet often do nothing (a board square, a div with a click handler
+        // under a link), so the click looked done and was not: they get the
+        // real pointer instead.
+        let gecko = self.desktop.ignores_background_input(pid);
         if self.prefer_ax {
             cancel.check()?;
             let app = AxNode::application(pid);
             let via = match ax_shortcut(evs) {
+                Some(AxShortcut::Click(_)) if gecko => None,
                 Some(AxShortcut::Click((x, y))) => app.element_or_deepest(x, y).and_then(|hit| ax_click(&hit)),
                 // Typed text is never set as a value: it goes in as key events,
                 // a character at a time (see `typing`), as a person types it.
@@ -234,7 +256,7 @@ impl MacInput {
                 return Ok(via);
             }
         }
-        match borrow_for(evs, self.desktop.ignores_background_input(pid)) {
+        match borrow_for(evs, gecko) {
             Some(Borrow::Pointer) => return self.borrow_pointer(evs, pid, cancel),
             Some(Borrow::Keyboard) => return self.borrow_keyboard(evs, pid, cancel),
             None => {}
@@ -263,8 +285,17 @@ impl MacInput {
             if !app.set("AXFrontmost", objc2_core_foundation::CFBoolean::new(true)) {
                 sys::activate(pid);
             }
-            cancel.sleep(Duration::from_millis(250))?;
-            if !in_front() || !on_top(p) {
+            // Firefox-family browsers can take most of a second to come
+            // forward: 250 ms often failed the click as covered.
+            let mut ready = false;
+            for _ in 0..FORWARD_POLLS {
+                cancel.sleep(Duration::from_millis(FORWARD_POLL_MS))?;
+                if in_front() && on_top(p) {
+                    ready = true;
+                    break;
+                }
+            }
+            if !ready {
                 return Err("target_covered".into());
             }
         }
@@ -296,8 +327,15 @@ impl MacInput {
     fn borrow_keyboard(&mut self, evs: &[OsEvent], pid: i32, cancel: &Cancel) -> Result<&'static str, String> {
         if self.desktop.front_pid() != Some(pid) {
             self.desktop.bring_forward(pid);
-            cancel.sleep(Duration::from_millis(250))?;
-            if self.desktop.front_pid() != Some(pid) {
+            let mut ready = false;
+            for _ in 0..FORWARD_POLLS {
+                cancel.sleep(Duration::from_millis(FORWARD_POLL_MS))?;
+                if self.desktop.front_pid() == Some(pid) {
+                    ready = true;
+                    break;
+                }
+            }
+            if !ready {
                 return Err("target_covered".into());
             }
         }
@@ -365,7 +403,7 @@ pub fn is_gecko_bundle(id: &str) -> bool {
     BACKGROUND_POINTER_IGNORED.iter().any(|p| id.starts_with(p))
 }
 
-fn ignores_background_pointer(pid: i32) -> bool {
+pub fn ignores_background_pointer(pid: i32) -> bool {
     sys::running_apps().into_iter().find(|a| a.pid == pid).and_then(|a| a.bundle_id).is_some_and(|id| is_gecko_bundle(&id))
 }
 
