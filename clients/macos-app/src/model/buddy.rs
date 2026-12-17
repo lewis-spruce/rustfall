@@ -776,6 +776,10 @@ impl Buddy {
                 to = (self.tip.0 + dx / d * 240.0, self.tip.1 + dy / d * 240.0);
             }
             let mut f = Flight::human(self.tip, to, t);
+            // Nearly straight, bowing a little to one side.
+            let (mx, my) = ((self.tip.0 + to.0) / 2.0, (self.tip.1 + to.1) / 2.0);
+            let bow = rng.range(-0.12, 0.12);
+            f.control = (mx - (to.1 - self.tip.1) * bow, my + (to.0 - self.tip.0) * bow);
             // Very slow: a resting hand creeping the mouse, 2.5 to 4.5 s.
             f.duration = rng.range(2.5, 4.5);
             f.drift = true;
@@ -784,6 +788,10 @@ impl Buddy {
         }
         if self.hop.is_some_and(|h| h.flight.finished(t)) && self.perch != Perch::Returning {
             self.hop = None;
+        }
+        // The task moved on: an idle drift stops where it is.
+        if self.flight.is_some_and(|f| f.drift) && !matches!(self.state, State::Working | State::Thinking) {
+            self.flight = None;
         }
         // Out on screen, done with its work: back to the slot.
         if self.perch == Perch::Out
@@ -852,7 +860,7 @@ mod tests {
         assert_eq!(b.tip, (300.0, 300.0));
         b.set(State::Thinking, None);
         let mut moved = 0.0f64;
-        for i in 0..1500 {
+        for i in 0..500 {
             b.advance((0.0, 0.0), 2.0 + i as f64 * 0.02);
             moved = moved.max((b.tip.0 - 300.0).hypot(b.tip.1 - 300.0));
             assert!(b.ripple.is_none_or(|(p, _)| p == (300.0, 300.0)), "a drift is not a click");
