@@ -14,6 +14,8 @@ use crate::error::{Error, Result};
 
 /// Open tasks the planner is told about.
 const SUMMARY_TASKS: i64 = 8;
+/// Queued tasks older than this are left out of the planner's task list.
+const SUMMARY_FRESH_S: f64 = 30.0 * 60.0;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS tasks (
@@ -278,6 +280,24 @@ impl TaskStore {
         Ok(rows)
     }
 
+    /// Unfinished tasks that are active or were touched after `since`, oldest first.
+    fn unfinished_since(&self, limit: i64, since: f64) -> Result<Vec<Task>> {
+        let db = self.db.lock().unwrap();
+        let mut st = db
+            .prepare(
+                "SELECT id, title, status FROM tasks WHERE status = 'active' OR (status != 'done' AND updated >= ?) \
+                 ORDER BY id DESC LIMIT ?",
+            )
+            .map_err(db_err)?;
+        let mut rows: Vec<Task> = st
+            .query_map(params![since, limit], |r| Ok(Task { id: r.get(0)?, title: r.get(1)?, status: r.get(2)? }))
+            .map_err(db_err)?
+            .collect::<Result<_, _>>()
+            .map_err(db_err)?;
+        rows.reverse();
+        Ok(rows)
+    }
+
     /// The `kind` rows of a task's history, oldest first (the last `limit`).
     pub fn history(&self, task_id: i64, kind: &str, limit: i64) -> Result<Vec<String>> {
         let db = self.db.lock().unwrap();
@@ -384,9 +404,15 @@ impl TaskStore {
     }
 
     pub fn summary(&self) -> Result<String> {
-        // The newest few only: a store that lives across restarts keeps old paused tasks.
-        let lines: Vec<String> =
-            self.unfinished(SUMMARY_TASKS)?.into_iter().map(|t| format!("#{} [{}] {}", t.id, t.status, t.title)).collect();
+        // The newest few only, and only the active task or ones queued
+        // recently: a store that lives across restarts keeps old queued
+        // requests, and listing them makes the model work on them.
+        let since = now() - SUMMARY_FRESH_S;
+        let lines: Vec<String> = self
+            .unfinished_since(SUMMARY_TASKS, since)?
+            .into_iter()
+            .map(|t| format!("#{} [{}] {}", t.id, t.status, t.title))
+            .collect();
         Ok(if lines.is_empty() { "none".into() } else { lines.join("\n") })
     }
 }
@@ -426,6 +452,19 @@ pub fn create_private_dir(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_summary_leaves_out_requests_queued_long_ago() {
+        let s = TaskStore::memory();
+        let old = s.add_queued("show me a dry run").unwrap();
+        s.db.lock().unwrap().execute("UPDATE tasks SET updated = ? WHERE id = ?", params![now() - 7200.0, old.id]).unwrap();
+        let fresh = s.add_queued("open lichess").unwrap();
+        let active = s.add("win a game of chess", true).unwrap();
+        let summary = s.summary().unwrap();
+        assert!(!summary.contains("dry run"), "{summary}");
+        assert!(summary.contains(&format!("#{} [queued] open lichess", fresh.id)), "{summary}");
+        assert!(summary.contains(&format!("#{} [active]", active.id)), "{summary}");
+    }
 
     #[test]
     fn history_lines_never_keep_typed_text() {

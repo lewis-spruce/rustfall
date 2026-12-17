@@ -388,6 +388,8 @@ pub struct MacAccessibility {
     pub mode: Mode,
     probe: MacProbe,
     poster: Box<dyn Poster>,
+    /// Apps already asked to build their full accessibility tree.
+    woken: std::collections::HashSet<i32>,
 }
 
 impl MacAccessibility {
@@ -397,7 +399,7 @@ impl MacAccessibility {
     }
 
     pub fn with_poster(mode: Mode, poster: Box<dyn Poster>) -> Self {
-        MacAccessibility { mode, probe: MacProbe, poster }
+        MacAccessibility { mode, probe: MacProbe, poster, woken: Default::default() }
     }
 
     fn check_alive(&self, t: TargetBinding) -> Result<(), String> {
@@ -502,6 +504,12 @@ impl Accessibility for MacAccessibility {
             return Ok(Vec::new());
         }
         let app = AxNode::application(pid);
+        // Chromium and Electron apps (Chrome, Slack, Teams, VS Code) list only
+        // their window frame until asked for the whole tree; the page or the
+        // app's own controls then follow within a frame or two. Others ignore it.
+        if self.woken.insert(pid) {
+            app.set("AXManualAccessibility", CFBoolean::new(true));
+        }
         let (raw, handles) = read_tree(&app.all_windows(), MAX_NODES);
         let display = crate::sys::containing(region[0] + region[2] / 2.0, region[1] + region[3] / 2.0)
             .unwrap_or_else(crate::sys::main_display);

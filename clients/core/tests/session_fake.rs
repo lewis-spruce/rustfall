@@ -773,6 +773,40 @@ fn a_whole_screen_session_sends_the_frontmost_apps_table_without_password_values
 }
 
 #[test]
+fn a_whole_screen_element_line_acts_on_the_frontmost_app_while_it_is_in_front() {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h) = fakes::backends(None);
+    *h.front.borrow_mut() = Some(Frontmost { binding: FRONT, name: "Notes".into(), bundle: None });
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "rustfall/0.2"}));
+    let mut cfg = ClientConfig::new("rustfall-test/0.1");
+    cfg.mode = Mode::Background;
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    brain.expect("session.create");
+    h.tree.borrow_mut().push(node("button", "Send", [10, 100, 50, 20]));
+    assert!(c.capture_once().unwrap());
+    drain(&mut brain);
+    let el = json!({"table": "t1", "n": 1});
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c1", "line": "press #1", "frame_seq": 1, "mode": "background", "element": el}]),
+    );
+    assert_eq!(r[0]["observed"]["via"], json!("ax-press"), "{r:?}");
+    assert_eq!(h.acted.borrow().len(), 1);
+    // Another app came forward: the table no longer describes what is in front.
+    h.front.borrow_mut().as_mut().unwrap().binding = TargetBinding { pid: 78, start_time: 9 };
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c2", "line": "press #1", "frame_seq": 1, "mode": "background", "element": el}]),
+    );
+    assert_eq!(r[0]["error"], json!("stale_target"));
+    assert_eq!(h.acted.borrow().len(), 1);
+}
+
+#[test]
 fn a_backend_that_cannot_name_the_frontmost_app_sends_no_tables() {
     let (mut c, mut brain, h, create) = front_session(None);
     assert_eq!(create["capabilities"], json!(["ax.query"]));

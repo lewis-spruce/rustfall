@@ -119,7 +119,8 @@ pub struct Client<T: Transport> {
     last_sent: Option<Instant>,
     frames: VecDeque<(u32, Mapping)>,
     guard: FrameGuard,
-    tables: VecDeque<(String, Vec<Row>)>,
+    /// Tables sent, newest last: id, the app instance read, rows.
+    tables: VecDeque<(String, TargetBinding, Vec<Row>)>,
     /// The last table sent: its elements, frame size and app.
     last_table: Option<(Vec<AxElement>, [u32; 2], Option<String>)>,
     table_serial: u32,
@@ -407,7 +408,7 @@ impl<T: Transport> Client<T> {
             None => (None, None),
         };
         if self.last_table.as_ref() == Some(&(elements.clone(), size, app.clone()))
-            && let Some((table, held)) = self.tables.back_mut()
+            && let Some((table, _, held)) = self.tables.back_mut()
         {
             // Same table: keep the fresher handles under the same id.
             *held = rows;
@@ -428,7 +429,7 @@ impl<T: Transport> Client<T> {
         }
         self.table_serial += 1;
         let table = format!("t{}", self.table_serial);
-        self.tables.push_back((table.clone(), rows));
+        self.tables.push_back((table.clone(), target, rows));
         while self.tables.len() > KEEP_TABLES {
             self.tables.pop_front();
         }
@@ -690,7 +691,7 @@ impl<T: Transport> Client<T> {
         match line {
             Line::PressElement { .. } | Line::TypeElement { .. } | Line::FocusElement { .. } => {
                 let r = c.element.as_ref()?;
-                let (_, table) = self.tables.iter().find(|(t, _)| *t == r.table)?;
+                let (_, _, table) = self.tables.iter().find(|(t, _, _)| *t == r.table)?;
                 let (el, _) = table.iter().find(|(e, _)| e.n == Some(r.n))?;
                 let m = self.mapping_for(c).or_else(|| self.frames.back().map(|(_, m)| *m))?;
                 let (x, y) = m.clamp(el.x + el.w / 2, el.y + el.h / 2);
@@ -836,12 +837,12 @@ impl<T: Transport> Client<T> {
     /// still be there with the same role, name and frame. Returns the element
     /// as it is now and the handle listed with it.
     fn find_element(&mut self, c: &WireCommand, n: u32) -> Result<(AxElement, Option<ElementHandle>), String> {
-        let target = self.binding().ok_or("no_target_app")?;
+        let target = self.element_target(c)?;
         let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
         if n != r.n {
             return Err("bad_command: element id differs from the table reference".into());
         }
-        let (_, table) = self.tables.iter().find(|(t, _)| *t == r.table).ok_or("stale_target")?;
+        let (_, _, table) = self.tables.iter().find(|(t, _, _)| *t == r.table).ok_or("stale_target")?;
         let (el, handle) = table.iter().find(|(e, _)| e.n == Some(n)).cloned().ok_or("stale_target")?;
         let m = self.frames.back().map(|(_, m)| *m).ok_or("no_frame_mapping")?;
         let tree = self.b.ax.tree(target, m.region, m.frame)?;
@@ -859,8 +860,27 @@ impl<T: Transport> Client<T> {
         Ok((current, handle))
     }
 
+    /// The app an element line acts on: the bound target, or in a
+    /// whole-screen session the frontmost app its table was read from, which
+    /// must still be in front.
+    fn element_target(&mut self, c: &WireCommand) -> Result<TargetBinding, String> {
+        if let Some(target) = self.binding() {
+            return Ok(target);
+        }
+        if !self.front_tables {
+            return Err("no_target_app".into());
+        }
+        let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
+        let (_, owner, _) = self.tables.iter().find(|(t, _, _)| *t == r.table).ok_or("stale_target")?;
+        let owner = *owner;
+        match self.b.ax.frontmost() {
+            Some(front) if front.binding == owner => Ok(owner),
+            _ => Err("stale_target".into()),
+        }
+    }
+
     fn run_element(&mut self, c: &WireCommand, line: &Line, cancel: &Cancel) -> Result<Value, String> {
-        let target = self.binding().ok_or("no_target_app")?;
+        let target = self.element_target(c)?;
         let (n, action) = match line {
             Line::PressElement { n } => (*n, AxAction::Press),
             Line::FocusElement { n } => (*n, AxAction::Focus),

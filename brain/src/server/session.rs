@@ -1123,9 +1123,10 @@ impl Session {
         };
         if (target_app.is_some() || self.screen_tables()) && !self.is_local() {
             b.elements = Some(self.elements.clone());
-            // A whole-screen table serves the safety gate only: the model never
-            // sees it and cannot name its elements (the client acts on no app there).
-            b.element_commands = target_app.is_some();
+            // The model sees the table and can name its elements: the client
+            // acts on the bound target, or on the frontmost app the table was
+            // read from while it is still in front.
+            b.element_commands = true;
         }
         b.hooks = Some(Arc::new(WireHooks { s: self.clone() }));
         if !client_state.is_empty() {
