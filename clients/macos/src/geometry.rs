@@ -177,6 +177,16 @@ pub struct WindowRow {
     pub owner_name: Option<String>,
 }
 
+/// The app whose normal window is frontmost at `p`, never `own` (AX.swift `pidAt`).
+pub fn pid_at(rows: &[WindowRow], p: (f64, f64), own: i32) -> Option<i32> {
+    rows.iter()
+        .find(|w| {
+            let [x, y, ww, hh] = w.bounds;
+            w.layer == 0 && w.pid != own && p.0 >= x && p.0 < x + ww && p.1 >= y && p.1 < y + hh
+        })
+        .map(|w| w.pid)
+}
+
 /// The windows a HID click can land on, front to back. Rows with alpha 0 are
 /// dropped. rustfall's own windows are dropped only when they ignore mouse
 /// events (`own_click_through`, by window number); the parts of those that
@@ -253,6 +263,30 @@ pub fn off_target_message(app: &str, blocker: Option<&StackedWindow>) -> (String
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pid_at_takes_the_front_normal_window_never_our_own() {
+        let row = |pid: i32, layer: i64, bounds: [f64; 4]| WindowRow {
+            number: 0,
+            pid,
+            layer,
+            bounds,
+            on_screen: true,
+            alpha: 1.0,
+            owner_name: None,
+        };
+        let rows = [
+            row(9, 25, [0.0, 0.0, 100.0, 20.0]), // menu bar layer
+            row(1, 0, [0.0, 0.0, 50.0, 50.0]),   // rustfall
+            row(2, 0, [0.0, 0.0, 80.0, 80.0]),
+            row(3, 0, [0.0, 0.0, 200.0, 200.0]),
+        ];
+        assert_eq!(pid_at(&rows, (10.0, 10.0), 1), Some(2));
+        assert_eq!(pid_at(&rows, (10.0, 10.0), 2), Some(1));
+        assert_eq!(pid_at(&rows, (100.0, 100.0), 1), Some(3));
+        assert_eq!(pid_at(&rows, (80.0, 5.0), 1), Some(3));
+        assert_eq!(pid_at(&rows, (300.0, 5.0), 1), None);
+    }
+
     use super::*;
     use crate::events::{HeldState, to_os};
     use rustfall_client_core::lines::parse;

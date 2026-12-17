@@ -1,5 +1,5 @@
-//! The app: status item and popover, windows, the overlay, push to talk, the
-//! brain and the session. One `App` lives on the main thread; AppKit
+//! The app: status item and composer, windows, the overlay, push to talk,
+//! the brain and the session. One `App` lives on the main thread; AppKit
 //! callbacks and the 60 Hz timer reach it through [`with`].
 
 use std::cell::RefCell;
@@ -14,20 +14,19 @@ use std::time::{Duration, Instant};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject, ProtocolObject};
-use objc2::{MainThreadOnly, define_class, msg_send, sel};
+use objc2::{MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSBezierPath, NSColor, NSEvent,
-    NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSPasteboard, NSPasteboardTypeString, NSPopover, NSPopoverBehavior,
-    NSStatusBar, NSStatusItem, NSViewController, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
+    NSEventMask, NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuItem, NSPasteboard, NSPasteboardTypeString,
+    NSStatusBar, NSStatusItem, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSBundle, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString, NSTimer, NSURL,
-    ns_string,
+    MainThreadMarker, NSBundle, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSTimer, NSURL, ns_string,
 };
 use objc2_web_kit::WKWebView;
 use serde_json::{Value, json};
 
-use rustfall_client_core::protocol::Mode;
+use rustfall_client_core::protocol::{MemoryClear, MemorySet, MemoryState, Mode};
 use rustfall_client_core::transport::WsTransport;
 use rustfall_client_core::ui::{GuideKind, UiEvent};
 use rustfall_macos::audio::MicStreamer;
@@ -39,10 +38,14 @@ use rustfall_macos::session::{self, SessionEvent, SessionHandle, SessionOptions}
 use rustfall_macos::speech::{self, SpeechEngine, SpeechSettings};
 use rustfall_macos::takeover::PointerTolerance;
 
+use super::composer::Composer;
+use super::dock;
 use super::hotkey::{self, Hotkey};
 use super::overlay::{self, Overlay};
 use super::web;
-use crate::model::buddy::{Buddy, Mark, Out, State};
+use crate::model::buddy::{Buddy, Mark, Out, State, dock_arrow_out};
+use crate::model::composer::{self, Activity, Cmd, PillControl};
+use crate::model::flow::{Flow, TaskState};
 use crate::model::history::{self, History};
 use crate::model::settings::{self, Settings, Store};
 use crate::model::{TALK_SHORTCUT, VERSION, disclosure};
@@ -87,15 +90,23 @@ pub struct App {
     buddy: overlay::Shared,
     overlay: Overlay,
     status_item: Option<Retained<NSStatusItem>>,
+    delegate: Option<Retained<Delegate>>,
     icons: Vec<Retained<NSImage>>,
-    popover: Retained<NSPopover>,
-    popover_web: Option<Retained<WKWebView>>,
+    composer: Option<Composer>,
     windows: HashMap<String, (Retained<NSWindow>, Retained<WKWebView>)>,
     rendered: HashMap<String, String>,
     status: Status,
     brain_note: Option<String>,
     session: Option<SessionHandle>,
     pending: Vec<String>,
+    /// Text added to a running task, the queue and how runs ended.
+    flow: Flow,
+    /// What rustfall remembers, as the brain last said.
+    memory: Option<MemoryState>,
+    /// `--shot`: the buddy's clock, held still for the frame.
+    shot_clock: Option<f64>,
+    /// The Dock tile shows the icon without its arrow: the arrow is out.
+    arrow_out: bool,
     brain: Arc<Mutex<BrainProcess>>,
     brain_tx: Sender<BrainMsg>,
     brain_rx: Receiver<BrainMsg>,
@@ -147,6 +158,17 @@ define_class!(
             with(|a| a.launched(self));
         }
 
+        /// A click on the Dock icon: show the composer, like the menu-bar item.
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn should_reopen(&self, _app: &NSApplication, _visible: Bool) -> Bool {
+            with(|a| {
+                if a.buddy.borrow().launch.is_none() {
+                    a.toggle_composer();
+                }
+            });
+            Bool::NO
+        }
+
         #[unsafe(method(applicationWillTerminate:))]
         fn will_terminate(&self, _n: &NSNotification) {
             with(|a| a.shutdown());
@@ -154,9 +176,43 @@ define_class!(
     }
 
     impl Delegate {
-        #[unsafe(method(togglePopover:))]
-        fn toggle_popover(&self, _sender: Option<&AnyObject>) {
-            with(|a| a.toggle_popover());
+        /// Primary click: summon or hide the composer. Secondary (or
+        /// Control) click: the menu.
+        #[unsafe(method(statusClicked:))]
+        fn status_clicked(&self, _sender: Option<&AnyObject>) {
+            let mtm = self.mtm();
+            let secondary = NSApplication::sharedApplication(mtm).currentEvent().is_some_and(|e| {
+                e.r#type() == NSEventType::RightMouseUp || e.modifierFlags().contains(NSEventModifierFlags::Control)
+            });
+            if !secondary {
+                with(|a| a.toggle_composer());
+                return;
+            }
+            let button = with(|a| a.status_item.as_ref().and_then(|i| i.button(mtm))).flatten();
+            if let Some(b) = button {
+                let at = NSPoint::new(0.0, b.bounds().size.height + 5.0);
+                pop_menu(self, at, &b);
+            }
+        }
+
+        #[unsafe(method(menuHistory:))]
+        fn menu_history(&self, _sender: Option<&AnyObject>) {
+            with(|a| a.show("history"));
+        }
+
+        #[unsafe(method(menuSettings:))]
+        fn menu_settings(&self, _sender: Option<&AnyObject>) {
+            with(|a| a.show("settings"));
+        }
+
+        #[unsafe(method(menuStop:))]
+        fn menu_stop(&self, _sender: Option<&AnyObject>) {
+            with(|a| a.stop());
+        }
+
+        #[unsafe(method(menuQuit:))]
+        fn menu_quit(&self, _sender: Option<&AnyObject>) {
+            with(|a| a.quit = true);
         }
     }
 );
@@ -173,12 +229,12 @@ pub fn install(app: App) {
     APP.with(|a| *a.borrow_mut() = Some(app));
 }
 
-/// Start the menu-bar app and run until quit.
+/// Start the app (Dock icon and menu-bar item) and run until quit.
 pub fn run(launch: Launch) {
     let mtm = MainThreadMarker::new().expect("the app runs on the main thread");
     let _ = rustfall_macos::keyboard_layout::warm_up();
     let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
     install(App::new(mtm, launch));
     let delegate = Delegate::new(mtm);
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -200,7 +256,6 @@ impl App {
         let mut brain = BrainProcess::new();
         brain.bundle_path = NSBundle::mainBundle().bundlePath().to_string();
         let (brain_tx, brain_rx) = channel();
-        let popover = NSPopover::new(mtm);
         App {
             mtm,
             launch,
@@ -212,15 +267,19 @@ impl App {
             overlay: Overlay::new(buddy.clone()),
             buddy,
             status_item: None,
+            delegate: None,
             icons: Vec::new(),
-            popover,
-            popover_web: None,
+            composer: None,
             windows: HashMap::new(),
             rendered: HashMap::new(),
             status: Status::Off,
             brain_note: None,
             session: None,
             pending: Vec::new(),
+            flow: Flow::new(),
+            memory: None,
+            shot_clock: None,
+            arrow_out: false,
             brain: Arc::new(Mutex::new(brain)),
             brain_tx,
             brain_rx,
@@ -254,18 +313,14 @@ impl App {
             // SAFETY: the delegate lives for the whole run.
             unsafe {
                 b.setTarget(Some(delegate));
-                b.setAction(Some(sel!(togglePopover:)));
+                b.setAction(Some(sel!(statusClicked:)));
             }
-            b.setToolTip(Some(&NSString::from_str(&format!("rustfall: hold {TALK_SHORTCUT} to talk"))));
+            b.sendActionOn(NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp);
+            b.setToolTip(Some(&NSString::from_str(&format!("rustfall: click to ask, hold {TALK_SHORTCUT} to talk"))));
         }
         self.status_item = Some(item);
-        self.popover.setBehavior(NSPopoverBehavior::Transient);
-        let web = web::make(mtm, "popover", (360.0, 560.0), on_action);
-        let vc = NSViewController::new(mtm);
-        vc.setView(&web);
-        self.popover.setContentViewController(Some(&vc));
-        self.popover.setContentSize(NSSize::new(360.0, 560.0));
-        self.popover_web = Some(web);
+        self.delegate = Some(delegate.retain());
+        self.composer = Some(Composer::new(mtm, on_action));
         self.overlay.show(mtm);
         self.overlay.set_visible_to_capture(self.settings.let_model_see_rustfall);
         self.speech = speech::make(&self.speech_settings());
@@ -327,25 +382,76 @@ impl App {
 
     // ------------------------------------------------------------ windows
 
-    fn toggle_popover(&mut self) {
-        let Some(b) = self.status_item.as_ref().and_then(|i| i.button(self.mtm)) else {
-            return;
-        };
-        if self.popover.isShown() {
-            self.popover.close();
+    fn toggle_composer(&mut self) {
+        if !self.settings.onboarded {
+            self.show("onboarding");
+        } else if self.composer.as_ref().is_some_and(Composer::is_shown) {
+            self.hide_composer();
         } else {
-            self.dirty = true;
-            self.popover.showRelativeToRect_ofView_preferredEdge(b.bounds(), &b, NSRectEdge::MinY);
+            self.summon();
+        }
+    }
+
+    /// Show the composer (one retained panel, so never a second one). With
+    /// the cursor on, the Ember arrow leaves the Dock icon and flies up to
+    /// open it.
+    fn summon(&mut self) {
+        let mtm = self.mtm;
+        let Some(c) = &mut self.composer else { return };
+        if self.buddy.borrow().visible && !self.launch.demo {
+            if self.buddy.borrow().launch.is_none() && !c.is_shown() {
+                let (from, size) = dock::home(mtm);
+                let to = c.landing(mtm);
+                self.buddy.borrow_mut().launch(from, to, (size, 22.0), true);
+            }
+        } else {
+            c.show(mtm);
+        }
+        self.dirty = true;
+    }
+
+    /// The Dock tile shows its arrow again the moment the arrow is back, from
+    /// state every tick, so no way of closing the composer or ending a flight
+    /// can leave the tile stuck empty.
+    fn sync_dock_icon(&mut self) {
+        if self.launch.demo || self.shot_clock.is_some() {
+            return;
+        }
+        let shown = self.composer.as_ref().is_some_and(Composer::is_shown);
+        let out = {
+            let b = self.buddy.borrow();
+            dock_arrow_out(b.visible, b.launch.as_ref(), shown)
+        };
+        if out != self.arrow_out {
+            self.arrow_out = out;
+            dock::set_arrow_out(self.mtm, out);
+        }
+    }
+
+    /// Hide, keeping the draft. A held or clicked mic ends first. The
+    /// composer folds into the arrow, which flies back into the Dock icon.
+    fn hide_composer(&mut self) {
+        self.stop_listening();
+        let mtm = self.mtm;
+        let Some(c) = &mut self.composer else { return };
+        if !c.is_shown() {
+            return;
+        }
+        if self.buddy.borrow().visible && !self.launch.demo {
+            let from = c.landing(mtm);
+            c.close_animated();
+            let (to, size) = dock::home(mtm);
+            self.buddy.borrow_mut().launch(from, to, (22.0, size), false);
+        } else {
+            c.hide();
         }
     }
 
     fn show(&mut self, name: &str) {
-        self.popover.close();
         let app = NSApplication::sharedApplication(self.mtm);
         if let Some((w, _)) = self.windows.get(name) {
             w.makeKeyAndOrderFront(None);
-            #[allow(deprecated)]
-            app.activateIgnoringOtherApps(true);
+            app.activate();
             return;
         }
         let (size, title) = match name {
@@ -359,8 +465,7 @@ impl App {
         w.setContentView(Some(&web));
         w.center();
         w.makeKeyAndOrderFront(None);
-        #[allow(deprecated)]
-        app.activateIgnoringOtherApps(true);
+        app.activate();
         self.rendered.remove(name);
         self.dirty = true;
         self.windows.insert(name.into(), (w, web));
@@ -376,7 +481,8 @@ impl App {
     // ------------------------------------------------------------ session
 
     fn recipients(&self) -> Vec<String> {
-        disclosure::recipients(&self.settings.provider, None, self.keychain.has("OPENAI_API_KEY"))
+        let s = &self.settings;
+        disclosure::recipients(&s.provider, &s.decider, None, self.keychain.has("OPENAI_API_KEY"))
     }
 
     fn accepted(&self) -> bool {
@@ -421,6 +527,7 @@ impl App {
         }
         self.brain_note = Some("Starting the brain".into());
         let spec = brain_launch::spec(&self.settings.provider, &self.settings.model);
+        let decider = brain_launch::decider_spec(&self.settings.decider, &self.settings.provider, &self.settings.model);
         let accounts = brain_launch::brain_key_accounts(&self.settings.provider, &self.settings.live_provider);
         let brain = self.brain.clone();
         let tx = self.brain_tx.clone();
@@ -430,7 +537,7 @@ impl App {
             let keys =
                 if service { KeychainStore::new("io.github.lewis-spruce.rustfall.demo") } else { KeychainStore::default() };
             let outcome = match brain.lock() {
-                Ok(mut b) => b.ensure(&url, &spec, || keys.keys(&accounts)),
+                Ok(mut b) => b.ensure(&url, &spec, decider.as_deref(), || keys.keys(&accounts)),
                 Err(_) => Outcome::Failed("The brain process is unavailable.".into()),
             };
             let _ = tx.send(BrainMsg::Ensured(attempt, outcome));
@@ -438,6 +545,9 @@ impl App {
     }
 
     fn fail(&mut self, why: String) {
+        if self.buddy.borrow().state == State::Thinking {
+            self.buddy.borrow_mut().set(State::Idle, Some(String::new())); // no answer is coming
+        }
         self.brain_note = Some(why.clone());
         self.status = Status::Unreachable(why.clone());
         self.pending.clear();
@@ -461,6 +571,9 @@ impl App {
             tolerance: PointerTolerance::parse(&s.pointer_tolerance).unwrap_or_default(),
             listen: true,
             speak_live: true,
+            // With the cursor shown, act as a person would so it can be followed.
+            pace: s.show_buddy.then_some(rustfall_client_core::Pace::HUMAN),
+            show_work: s.show_work,
             ..Default::default()
         };
         self.overlay.set_visible_to_capture(s.let_model_see_rustfall);
@@ -473,7 +586,7 @@ impl App {
         ));
     }
 
-    /// A key or the model changed: restart the brain we started.
+    /// A key, the model or the decision model changed: restart the brain we started.
     fn brain_settings_changed(&mut self) {
         let had = self.session.is_some();
         self.close_session();
@@ -494,6 +607,16 @@ impl App {
         if t.is_empty() {
             return;
         }
+        // Text typed during a run goes into it (the brain steers it in or
+        // queues it): the run is not starting over, so nothing resets.
+        let running = self.flow.running()
+            || matches!(self.buddy.borrow().state, State::Thinking | State::Working | State::Waiting | State::Paused);
+        self.flow.asked(t);
+        if !running {
+            // Spin at once: the brain's own label comes a round trip later.
+            self.buddy.borrow_mut().set(State::Thinking, None);
+        }
+        self.dirty = true;
         match &self.session {
             Some(s) if self.status == Status::Connected => s.send_text(t),
             _ => {
@@ -508,6 +631,10 @@ impl App {
 
     pub fn stop(&mut self) {
         self.pending.clear();
+        if self.session.is_none() || self.status != Status::Connected {
+            // Nothing reached the brain, so no Stopped comes back to end the spinner.
+            self.buddy.borrow_mut().set(State::Idle, Some(String::new()));
+        }
         if let Some(s) = &self.session {
             s.stop();
         }
@@ -606,6 +733,7 @@ impl App {
         let t = Instant::now();
         let now = self.ticks as f64 / 60.0;
         let _ = t;
+        self.flow.tick(now);
         // Brain.
         while let Ok(m) = self.brain_rx.try_recv() {
             match m {
@@ -634,8 +762,10 @@ impl App {
         }
         // Overlay.
         let pointer = overlay::pointer(self.mtm);
+        let home = self.composer.as_ref().and_then(|c| c.home(self.mtm));
         let outs = {
             let mut b = self.buddy.borrow_mut();
+            b.set_home(home);
             b.mic_level = f64::from_bits(self.level.load(Ordering::Relaxed));
             b.advance(pointer, now)
         };
@@ -647,9 +777,33 @@ impl App {
                     }
                 }
                 Out::Stop => self.stop(),
+                Out::Landed { opening: true } => {
+                    if let Some(c) = &mut self.composer {
+                        c.open_animated(self.mtm);
+                    }
+                }
+                Out::Landed { opening: false } => {}
             }
         }
+        self.sync_dock_icon();
         self.overlay.refresh(pointer);
+        if let Some(c) = &mut self.composer {
+            c.step();
+            if self.ticks % 15 == 0 {
+                let me = std::process::id() as i32;
+                if let Some(front) = NSWorkspace::sharedWorkspace().frontmostApplication().filter(|a| a.processIdentifier() != me)
+                {
+                    c.last_other = Some(front);
+                }
+            }
+        }
+        // The composer's level meter, apart from its text (15 Hz).
+        if self.listening
+            && self.ticks % 4 == 0
+            && let Some(c) = self.composer.as_ref().filter(|c| c.is_shown())
+        {
+            c.eval(&format!("window.ff && ff.level({:.3})", f64::from_bits(self.level.load(Ordering::Relaxed))));
+        }
         // Status icon and web views (4 Hz, or at once after a change).
         if self.dirty || self.ticks % 15 == 0 {
             self.dirty = false;
@@ -671,6 +825,7 @@ impl App {
                     for t in self.pending.drain(..) {
                         s.send_text(&t);
                     }
+                    s.memory_get(); // Settings > Memory shows what the brain holds
                 }
             }
             SessionEvent::Say(s) => {
@@ -689,14 +844,31 @@ impl App {
                 self.history.task(&id, &t.state, &t.title, mode, history::now());
                 self.save_history();
                 self.demo_progress(&id, &t.state);
+                if let Some(state) = TaskState::parse(&t.state) {
+                    self.flow.task(&id, state, t.outcome.as_deref());
+                }
             }
+            SessionEvent::Show(UiEvent::TaskInput(i)) => self.flow.input(&i.action, i.position),
+            SessionEvent::Show(UiEvent::Error(e)) => self.flow.error(&e.message),
+            SessionEvent::Show(UiEvent::Memory(m)) => self.memory = Some(m),
             SessionEvent::Show(UiEvent::Command { cmd_id, line, at }) => {
                 self.history.command(&cmd_id, &line);
                 self.started.insert(cmd_id, Instant::now());
-                if let Some(p) = at {
-                    self.buddy.borrow_mut().fly(p); // show where it acts
+                // Every action shows: where it lands, what it does.
+                let doing = history::doing(&line);
+                let mut b = self.buddy.borrow_mut();
+                if let Some(text) = doing.filter(|_| b.confirm.is_none()) {
+                    b.set(State::Working, Some(text));
+                    // Only a real point on screen takes it out of its slot: a key
+                    // or typing goes to the focused field's middle when that is
+                    // known, and otherwise the cursor stays exactly where it is.
+                    match at {
+                        Some(p) => b.fly(p),
+                        None => b.touch(),
+                    }
                 }
             }
+            SessionEvent::Show(UiEvent::Typing) => self.buddy.borrow_mut().typed(),
             SessionEvent::Show(UiEvent::Guide(m)) => {
                 let mut b = self.buddy.borrow_mut();
                 if m.kind == GuideKind::Clear {
@@ -734,6 +906,7 @@ impl App {
             }
             SessionEvent::Paused => self.buddy.borrow_mut().set(State::Paused, None),
             SessionEvent::Stopped { .. } => {
+                self.flow.stopped();
                 self.buddy.borrow_mut().set(State::Idle, Some(String::new()));
                 self.history.stop_active(history::now());
                 self.save_history();
@@ -746,6 +919,10 @@ impl App {
             SessionEvent::Error(e) => self.fail(e),
             SessionEvent::Ended => {
                 self.session = None;
+                self.flow.stopped();
+                if matches!(self.buddy.borrow().state, State::Thinking | State::Working) {
+                    self.buddy.borrow_mut().set(State::Idle, Some(String::new()));
+                }
                 if self.status == Status::Connected || self.status == Status::Connecting {
                     self.status = Status::Off;
                 }
@@ -818,7 +995,11 @@ impl App {
             "current": self.history.current().map(task),
             "tasks": self.history.tasks.iter().map(task).collect::<Vec<_>>(),
             "providers": brain_launch::PROVIDERS.iter().map(|p| json!({
-                "name": p.name, "account": p.key_account, "model": p.default_model, "hint": p.key_hint,
+                "name": p.name, "account": p.key_account, "model": p.default_model(), "models": p.models, "hint": p.key_hint,
+            })).collect::<Vec<_>>(),
+            "deciders": brain_launch::DECIDERS.iter().map(|(id, title, note)| json!({
+                "id": id, "title": title, "note": note,
+                "off": brain_launch::decider_unavailable(id, &s.provider, self.keychain.has("OPENAI_API_KEY")),
             })).collect::<Vec<_>>(),
             "keys": brain_launch::key_accounts().iter().map(|a| json!({"account": a, "saved": self.keychain.has(a)})).collect::<Vec<_>>(),
             "keyFailed": self.key_failed,
@@ -834,6 +1015,7 @@ impl App {
                 },
             },
             "demo": demo,
+            "memory": self.memory,
             "spec": brain_launch::spec(&s.provider, &s.model),
             "tolerances": PointerTolerance::ALL.iter().map(|t| json!({"id": t.as_str(), "title": t.title(), "note": t.note()})).collect::<Vec<_>>(),
             "talk": TALK_SHORTCUT,
@@ -843,13 +1025,8 @@ impl App {
 
     fn render_all(&mut self) {
         let json = self.state_json().to_string();
-        let mut views: Vec<(String, Retained<WKWebView>)> =
-            self.windows.iter().map(|(k, (_, w))| (k.clone(), w.clone())).collect();
-        if self.popover.isShown()
-            && let Some(w) = &self.popover_web
-        {
-            views.push(("popover".into(), w.clone()));
-        }
+        let views: Vec<(String, Retained<WKWebView>)> = self.windows.iter().map(|(k, (_, w))| (k.clone(), w.clone())).collect();
+        self.render_composer(None);
         for (name, w) in views {
             if self.rendered.get(&name) != Some(&json) {
                 web::render(&w, &json);
@@ -861,18 +1038,17 @@ impl App {
     /// An action from a web view (a JSON object with an `action`).
     pub fn action(&mut self, view: &str, msg: &Value) {
         self.dirty = true;
+        if view == "composer" {
+            // The composer may only do what its allowlist names.
+            if let Some(cmd) = composer::parse(msg) {
+                self.composer_action(cmd);
+            }
+            return;
+        }
         let str_ = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         match msg.get("action").and_then(Value::as_str).unwrap_or("") {
             "ready" => {
                 self.rendered.remove(view);
-            }
-            "size" => {
-                if view == "popover"
-                    && let Some(h) = msg.get("h").and_then(Value::as_f64)
-                {
-                    self.popover.setContentSize(NSSize::new(360.0, h.clamp(200.0, 760.0)));
-                    self.shot_size(h);
-                }
             }
             "ask" => self.ask(&str_("text")),
             "stop" => self.stop(),
@@ -891,7 +1067,7 @@ impl App {
             "provider" => {
                 let p = brain_launch::provider(&str_("name"));
                 self.settings.provider = p.name.into();
-                self.settings.model = p.default_model.into();
+                self.settings.model = p.default_model().into();
                 self.save();
                 self.brain_settings_changed();
             }
@@ -919,8 +1095,30 @@ impl App {
                     self.connect();
                 }
             }
+            "memoryGet" => {
+                if let Some(s) = &self.session {
+                    s.memory_get();
+                }
+            }
+            "memorySet" => {
+                let preferences = msg.get("preferences").and_then(|v| serde_json::from_value(v.clone()).ok());
+                let app_notes = msg.get("app_notes").and_then(|v| serde_json::from_value(v.clone()).ok());
+                if let Some(s) = &self.session
+                    && (preferences.is_some() || app_notes.is_some())
+                {
+                    s.memory_set(MemorySet { preferences, app_notes });
+                }
+            }
+            "memoryClear" => {
+                if let Some(s) = &self.session {
+                    s.memory_clear(MemoryClear { scope: Some("all".into()), app: None });
+                }
+            }
             "demo" => self.run_demo(msg.get("instant").and_then(Value::as_bool) == Some(true)),
             "finish" => {
+                // Only the first finish reveals the composer (a second click
+                // arrives after the window is gone).
+                let first = self.windows.contains_key("onboarding");
                 self.settings.onboarded = true;
                 self.save();
                 self.close("onboarding");
@@ -931,6 +1129,9 @@ impl App {
                 self.buddy.borrow_mut().set(State::Idle, Some(String::new()));
                 if !self.launch.demo {
                     self.connect();
+                }
+                if first {
+                    self.summon(); // empty: nothing is sent for the user
                 }
             }
             "replay" => {
@@ -944,6 +1145,116 @@ impl App {
                 pb.setString_forType(&NSString::from_str(&str_("text")), unsafe { NSPasteboardTypeString });
             }
             _ => {}
+        }
+    }
+
+    fn composer_action(&mut self, cmd: Cmd) {
+        match cmd {
+            Cmd::Ready => {
+                if let Some(c) = &mut self.composer {
+                    c.rendered.clear();
+                }
+            }
+            Cmd::Ask(text) => {
+                self.ask(&text);
+                // The agent acts in the user's app: hand its keyboard back.
+                if let Some(c) = &self.composer {
+                    c.yield_focus();
+                }
+            }
+            Cmd::Talk => {
+                if self.listening {
+                    self.stop_listening()
+                } else {
+                    self.start_listening()
+                }
+            }
+            Cmd::Stop => self.stop(),
+            Cmd::Continue => {
+                // A run that ran out of time picks up where it was.
+                if let Some(id) = self.flow.clear_ending().and_then(|e| e.task)
+                    && let Some(s) = &self.session
+                {
+                    s.activate_task(&id);
+                    self.buddy.borrow_mut().set(State::Thinking, None);
+                }
+            }
+            Cmd::Retry => {
+                self.flow.clear_ending();
+                if let Some(text) = self.flow.last_request().map(String::from) {
+                    self.ask(&text);
+                }
+            }
+            Cmd::Hide => self.hide_composer(),
+            Cmd::Pill(w) => {
+                if let Some(c) = &mut self.composer {
+                    c.set_pill_width(w);
+                }
+            }
+        }
+    }
+
+    /// What the composer shows besides the draft.
+    fn activity(&self) -> Activity {
+        let b = self.buddy.borrow();
+        let error = match (&self.status, b.state) {
+            (_, State::Error) => Some(b.label.clone()),
+            (Status::Unreachable(why), _) => Some(why.clone()),
+            _ => None,
+        };
+        Activity {
+            listening: self.listening,
+            queued: !self.pending.is_empty(),
+            connecting: self.status == Status::Connecting,
+            working: (b.state == State::Working).then(|| b.label.clone()),
+            phase: matches!(b.state, State::Thinking | State::Paused).then(|| b.state.word().to_string()),
+            dry_run: self.mode() == Mode::DryRun,
+            approval: b.confirm.as_ref().map(|c| c.summary.clone()),
+            error,
+            feedback: self.flow.feedback(),
+            ending: self.flow.ending().cloned(),
+            waiting: self.flow.queued(),
+        }
+    }
+
+    /// Minimal state for the composer: no settings, keys or history.
+    fn composer_state(&self) -> Value {
+        let a = self.activity();
+        let pill = a.pill().map(|p| {
+            let act = match p.control {
+                PillControl::Act(x) => Some(json!({"id": x.id(), "label": x.label()})),
+                _ => None,
+            };
+            json!({"text": p.text, "notice": p.notice, "calm": p.calm, "end": p.control == PillControl::End, "act": act})
+        });
+        json!({
+            "listening": a.listening,
+            "busy": a.busy(),
+            "queued": a.waiting,
+            "reply": a.ending.as_ref().is_some_and(|e| e.wants_reply()),
+            "pill": pill,
+            "micOff": matches!(permissions::microphone(), MicStatus::Denied | MicStatus::Restricted),
+            "glass": self.composer.as_ref().is_some_and(Composer::glass),
+            // The overlay draws the cursor in the slot unless the buddy is off.
+            "cursor": self.buddy.borrow().visible,
+            "talk": TALK_SHORTCUT,
+        })
+    }
+
+    /// Patch the composer when its state changed; size it for the pill.
+    fn render_composer(&mut self, extra: Option<(&str, Value)>) {
+        let mut v = self.composer_state();
+        let pill = !v["pill"].is_null();
+        if let Some((k, x)) = extra {
+            v[k] = x;
+        }
+        let json = v.to_string();
+        if let Some(c) = &mut self.composer {
+            c.set_pill(self.mtm, pill);
+            if c.rendered != json {
+                web::render(&c.web, &json);
+                c.rendered = json;
+            }
         }
     }
 
@@ -965,12 +1276,12 @@ impl App {
         self.save();
         match key {
             // A mode switch is a new session.
-            "mode" | "drive_consent" | "confirm_risky" | "pointer_tolerance" | "brain_url" => {
+            "mode" | "drive_consent" | "confirm_risky" | "pointer_tolerance" | "brain_url" | "show_work" => {
                 if self.session.is_some() {
                     self.close_session();
                 }
             }
-            "model" => self.brain_settings_changed(),
+            "model" | "decider" => self.brain_settings_changed(),
             "show_buddy" => self.buddy.borrow_mut().visible = self.settings.show_buddy,
             "let_model_see_rustfall" => self.overlay.set_visible_to_capture(self.settings.let_model_see_rustfall),
             "voice_on" | "voice_rate" => self.speech = speech::make(&self.speech_settings()),
@@ -984,6 +1295,39 @@ fn on_action(view: &str, json: &str) {
     if let Ok(v) = serde_json::from_str::<Value>(json) {
         with(|a| a.action(view, &v));
     }
+}
+
+/// History, Settings, Stop (while working) and Quit, at `at` in `view`.
+/// Opened outside `with`: its items reach the app themselves.
+fn pop_menu(target: &Delegate, at: NSPoint, view: &objc2_app_kit::NSView) {
+    let mtm = target.mtm();
+    let busy = with(|a| a.activity().busy()).unwrap_or(false);
+    let menu = NSMenu::new(mtm);
+    menu.setAutoenablesItems(false);
+    for (title, action, on) in [
+        ("History", sel!(menuHistory:), true),
+        ("Settings…", sel!(menuSettings:), true),
+        ("Stop", sel!(menuStop:), busy),
+        ("Quit rustfall", sel!(menuQuit:), true),
+    ] {
+        if title == "Quit rustfall" || title == "Stop" {
+            menu.addItem(&NSMenuItem::separatorItem(mtm));
+        }
+        // SAFETY: the delegate implements each selector and outlives the menu.
+        let item = unsafe {
+            let i = NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(title),
+                Some(action),
+                ns_string!(""),
+            );
+            i.setTarget(Some(target));
+            i
+        };
+        item.setEnabled(on);
+        menu.addItem(&item);
+    }
+    menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(view));
 }
 
 /// Ask macOS first (an app appears under a privacy setting only after it
@@ -1070,18 +1414,17 @@ fn install_menu(mtm: MainThreadMarker) {
     NSApplication::sharedApplication(mtm).setMainMenu(Some(&main));
 }
 
-/// Menu-bar icon: the Drop outline as a template image, plus a canopy dot
-/// while a task runs.
+/// Menu-bar icon: the Ember arrow outline as a template image, plus a canopy
+/// dot while a task runs.
 fn status_icon(running: bool) -> Retained<NSImage> {
     let block = RcBlock::new(move |_r: NSRect| -> Bool {
-        let k = 14.0 / 28.0;
-        let pt = |x: f64, y: f64| NSPoint::new(2.0 + x * k, 2.0 + y * k);
+        let k = 14.0 / 30.0;
+        let pt = |x: f64, y: f64| NSPoint::new(3.0 + x * k, 2.0 + y * k);
         let p = NSBezierPath::bezierPath();
         p.moveToPoint(pt(3.0, 3.0));
-        p.lineToPoint(pt(18.43, 7.34));
-        let a0 = (7.34f64 - 16.0).atan2(18.43 - 16.0).to_degrees();
-        let a1 = (18.43f64 - 16.0).atan2(7.34 - 16.0).to_degrees();
-        p.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise(pt(16.0, 16.0), 9.0 * k, a0, a1, false);
+        for (x, y) in [(20.8, 15.9), (14.0, 16.6), (18.5, 25.1), (14.6, 27.0), (10.1, 18.4), (5.0, 23.4)] {
+            p.lineToPoint(pt(x, y));
+        }
         p.closePath();
         p.setLineWidth(1.4);
         NSColor::blackColor().setStroke();
@@ -1147,6 +1490,19 @@ impl App {
             task("6", "Find the Kitehouse invoice in Mail", "done", 14400.0, 22.0, vec![]),
             task("5", "Book Thursday 3 pm with Sam", "stopped", 90000.0, 9.0, vec![]),
         ];
+        self.memory = Some(MemoryState {
+            preferences: vec![
+                "Use British English".into(),
+                "Keep replies short".into(),
+                "Never send an email without asking".into(),
+            ],
+            app_notes: [
+                ("Mail".to_string(), vec!["Sign emails with Best, Sam".to_string()]),
+                ("Finder".to_string(), vec!["Projects live in ~/Work".to_string(), "Shared files go in Shared".to_string()]),
+            ]
+            .into(),
+            limits: Some(json!({"preferences_chars": 2000, "apps": 10, "app_lines": 5, "app_line_chars": 200})),
+        });
         self.status = Status::Connected;
         self.settings.mode = "background".into();
         self.settings.provider = "OpenAI".into();
@@ -1156,17 +1512,8 @@ impl App {
 
     /// Show one window for a screenshot; returns its window number.
     pub fn shot_window(&mut self, name: &str) -> isize {
-        let mtm = self.mtm;
-        if name == "popover" {
-            let w = make_window(mtm, (360.0, 560.0), "rustfall");
-            w.setStyleMask(NSWindowStyleMask::Borderless);
-            let web = web::make(mtm, "popover", (360.0, 560.0), on_action);
-            w.setContentView(Some(&web));
-            w.center();
-            w.orderFrontRegardless();
-            let n = w.windowNumber();
-            self.windows.insert("popover".into(), (w, web));
-            return n;
+        if let Some(variant) = name.strip_prefix("composer") {
+            return self.shot_composer(variant);
         }
         let view = name.split('-').next().unwrap_or(name).to_string();
         self.show(&view);
@@ -1176,27 +1523,153 @@ impl App {
         w.windowNumber()
     }
 
-    pub fn shot_tick(&mut self, page: Option<usize>) {
+    /// The composer, with the cursor and the overlay: idle ("", the cursor in
+    /// its slot), "-draft", "-thinking", "-pop-NN" and "-return-NN" (percent
+    /// through the flight out of the slot or back), "-working" (out at its
+    /// target), "-listening", and the coworker lines "-adding", "-queued",
+    /// "-stuck", "-timeout", "-declined" and "-error".
+    fn shot_composer(&mut self, variant: &str) -> isize {
+        let mtm = self.mtm;
+        self.listening = variant == "-listening"; // the look only: no microphone
+        let c = Composer::new(mtm, on_action);
+        c.set_visible_to_capture(true); // shot only: let screencapture see it
+        self.composer = Some(c);
+        let c = self.composer.as_mut().expect("just made");
+        c.show_for_shot(mtm);
+        let home = c.home(mtm);
+        let f = c.frame();
+        self.overlay.show(mtm);
+        self.overlay.set_visible_to_capture(true);
+        // The cursor: docked, then the variant's moment.
+        let pointer = (0.0, 0.0);
+        let step = |v: &str| v.rsplit('-').next().and_then(|p| p.parse::<f64>().ok());
+        let tall = matches!(variant, "-working" | "-adding" | "-queued")
+            || variant.starts_with("-pop-")
+            || variant.starts_with("-return-");
+        {
+            let mut b = self.buddy.borrow_mut();
+            b.visible = true;
+            b.set(State::Idle, Some(String::new())); // sample() leaves it working
+            b.set_home(home);
+            b.advance(pointer, 2.0);
+            let h = home.expect("the composer is up");
+            let target = (h.mid_x + 70.0, h.bottom + 190.0);
+            let fly_out = |b: &mut Buddy| {
+                b.set_label("Working", Some("Pressing Search"));
+                b.fly(target);
+            };
+            match variant {
+                "-thinking" => {
+                    b.set(State::Thinking, None);
+                    self.shot_clock = Some(2.0 + 0.3);
+                }
+                "-working" | "-adding" | "-queued" => {
+                    fly_out(&mut b);
+                    b.advance(pointer, 2.7); // landed: the click's ripple has faded by 3.4
+                    self.shot_clock = Some(3.4);
+                }
+                v if v.starts_with("-pop-") => {
+                    b.set(State::Thinking, None);
+                    b.advance(pointer, 2.0);
+                    fly_out(&mut b);
+                    let d = b.hop.map_or(0.4, |h| h.flight.duration);
+                    self.shot_clock = Some(2.0 + d * step(v).unwrap_or(50.0) / 100.0);
+                }
+                v if v.starts_with("-return-") => {
+                    fly_out(&mut b);
+                    b.advance(pointer, 2.7);
+                    b.set(State::Done, None);
+                    b.advance(pointer, 3.8); // the end gap passed: the flight home begins
+                    let d = b.hop.map_or(0.45, |h| h.flight.duration);
+                    self.shot_clock = Some(3.8 + d * step(v).unwrap_or(50.0) / 100.0);
+                }
+                _ => self.shot_clock = Some(2.6),
+            }
+        }
+        // The coworker lines.
+        let ended = |flow: &mut Flow, outcome: &str| {
+            flow.task("1", TaskState::Active, None);
+            flow.task("1", TaskState::Stopped, Some(outcome));
+        };
+        match variant {
+            "-adding" => {
+                self.flow.task("1", TaskState::Active, None);
+                self.flow.input("steered", None);
+            }
+            "-queued" => {
+                self.flow.task("1", TaskState::Active, None);
+                self.flow.task("2", TaskState::Queued, None);
+                self.flow.task("3", TaskState::Queued, None);
+                self.flow.input("queued", Some(2));
+            }
+            "-stuck" => ended(&mut self.flow, "stuck"),
+            "-timeout" => ended(&mut self.flow, "timeout"),
+            "-declined" => ended(&mut self.flow, "declined"),
+            "-error" => {
+                self.flow.task("1", TaskState::Active, None);
+                self.flow.error("The model did not answer in time");
+                self.flow.task("1", TaskState::Stopped, Some("error"));
+            }
+            _ => {}
+        }
+        self.render_composer(None);
+        // Busy content behind the glass: dark on the left, light on the right.
+        let size = (f.size.width + 80.0, if tall { 330.0 } else { 150.0 });
+        let stage = make_window(mtm, size, "Stage");
+        stage.setStyleMask(NSWindowStyleMask::Borderless);
+        stage.setLevel(objc2_app_kit::NSFloatingWindowLevel);
+        let web = web::html(mtm, size, SHOT_BACKDROP);
+        stage.setContentView(Some(&web));
+        stage.setFrameOrigin(NSPoint::new(f.origin.x - 40.0, f.origin.y + f.size.height + 16.0 - size.1));
+        stage.orderFrontRegardless();
+        let n = stage.windowNumber();
+        self.windows.insert("stage".into(), (stage, web));
+        n
+    }
+
+    pub fn shot_tick(&mut self, page: Option<usize>, name: &str) {
         let mut v = self.state_json();
         v["shotPage"] = json!(page);
+        match name {
+            "settings-models" => v["shotPane"] = json!("Models"),
+            "settings-memory" => v["shotPane"] = json!("Memory"),
+            _ => {}
+        }
+        if let Some(t) = self.shot_clock {
+            self.buddy.borrow_mut().advance((0.0, 0.0), t);
+            self.overlay.refresh((0.0, 0.0));
+        }
         let json = v.to_string();
         for (_, w) in self.windows.values() {
             web::render(w, &json);
         }
-    }
-
-    /// Where the popover web view reports its height in a shot.
-    pub fn shot_size(&self, h: f64) {
-        if let Some((w, _)) = self.windows.get("popover") {
-            w.setContentSize(NSSize::new(360.0, h));
+        if self.composer.is_some() {
+            let draft = (name == "composer-draft").then(|| ("shotDraft", json!("Rename the Q4 deck and move it to Shared")));
+            self.render_composer(draft);
+            if self.listening
+                && let Some(c) = &self.composer
+            {
+                self.ticks += 1;
+                let level = 0.3 + 0.15 * (self.ticks as f64 * 0.35).sin();
+                c.eval(&format!("window.ff && ff.level({level:.3})"));
+            }
         }
     }
 }
 
+/// What the composer shots sit on: text, photos and colour, dark and light.
+const SHOT_BACKDROP: &str = r#"<!DOCTYPE html><html><body style="margin:0;height:100vh;display:flex;font:13px -apple-system,system-ui;overflow:hidden">
+<div style="flex:1;background:linear-gradient(135deg,#0d1b2a,#1b263b 40%,#3a0ca3);color:#e8ecf4;padding:10px 14px;line-height:18px">
+Quarterly review<br>Revenue up 12% on last year<br><b style="color:#ff9f1c">Action items</b><br>Ship the onboarding update<br>Draft the release notes<br>Book the offsite venue</div>
+<div style="flex:1;background:repeating-linear-gradient(90deg,#fff 0 22px,#f1f3f7 22px 44px);color:#1c1f26;padding:10px 14px;line-height:18px">
+<b>Inbox</b> · 24 unread<br>Invoice 1043 is ready<br><span style="background:#ffd166;padding:0 3px">Design sync</span> moved to 3 pm<br>Re: logo sizes for print<br><span style="color:#2a9d8f">Delivered</span> · Parcel 88-221</div>
+</body></html>"#;
+
 impl App {
     /// The overlay over a plain backdrop, in the Waiting state with a
     /// confirmation (the Ember cursor, its badge and the confirm pill).
-    pub fn shot_overlay(&mut self) -> isize {
+    /// `launch`: percent through a Dock launch to draw instead (0-100).
+    pub fn shot_overlay(&mut self, thinking: bool, launch: Option<(f64, bool)>) -> isize {
         let mtm = self.mtm;
         let w = make_window(mtm, (600.0, 360.0), "Overlay");
         w.setStyleMask(NSWindowStyleMask::Borderless);
@@ -1211,7 +1684,28 @@ impl App {
         {
             let mut b = self.buddy.borrow_mut();
             b.tip = target;
-            b.request_confirm("demo", "Press Search", 30.0);
+            if let Some((pc, opening)) = launch {
+                use crate::model::buddy::{FOLD_SECONDS, Launch};
+                b.visible = false; // only the launch
+                let (dock, composer) = ((f.origin.x + 300.0, top + 280.0), (f.origin.x + 470.0, top + 60.0));
+                // The Dock end is where the real icon's tip would be (the stage's own square).
+                let side = 96.0;
+                let (tip, height) =
+                    crate::model::dock_geom::tip_and_height([dock.0 - side / 2.0, dock.1 - side / 2.0, side, side]);
+                if opening {
+                    b.launch(tip, composer, (height, 22.0), true);
+                    b.time = Launch::SECONDS * pc / 100.0;
+                } else {
+                    b.launch(composer, tip, (22.0, height), false);
+                    b.time = FOLD_SECONDS + Launch::SECONDS * pc / 100.0;
+                }
+            } else if thinking {
+                b.time = 0.3; // part way round the spinner
+                b.set(State::Thinking, None);
+                b.touch(); // stay on the stage, not by the real pointer
+            } else {
+                b.request_confirm("demo", "Press Search", 30.0);
+            }
         }
         self.overlay.refresh((0.0, 0.0));
         let n = w.windowNumber();

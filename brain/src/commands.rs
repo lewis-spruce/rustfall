@@ -10,7 +10,7 @@
 //! inspect X Y W H     say "short spoken reply"                done "summary"
 //! task add "..." | task activate ID | task done ID | note "..."
 //! point "Click the Apply button"   (hand one mouse step to the pointer lane)
-//! open "Safari" | open "Downloads"  (the client resolves the name)
+//! open "Safari" | open "Downloads" | open "lichess.org"  (the client resolves the name)
 //! press #N | click #N  type #N "text"  focus #N   (element N of the AX table)
 //! point X Y ["label"] | point #N ["label"]        (Guide: show, never act)
 //! circle X Y R    arrow X1 Y1 X2 Y2    highlight X Y W H    clear   (ink)
@@ -740,7 +740,7 @@ pub fn parse_line(line: &str, opts: LineOpts) -> Option<Parsed> {
             return cx.bad(format!("point needs one short instruction (1-{MAX_POINT_CHARS} printable chars)"));
         }
         if verb == "open" && !(!text.trim().is_empty() && char_len(&text) <= MAX_OPEN_CHARS && is_printable(&text)) {
-            return cx.bad(format!("open needs an app or folder name (1-{MAX_OPEN_CHARS} printable chars)"));
+            return cx.bad(format!("open needs an app, folder or web address (1-{MAX_OPEN_CHARS} printable chars)"));
         }
         return cx.ok(&verb, Args::Text { text });
     }
@@ -987,14 +987,16 @@ impl<'a> LineParser<'a> {
         while let Some(pos) = self.buffer.find('\n') {
             let line = self.buffer[..pos].to_string();
             self.buffer.drain(..=pos);
-            out.extend(self.line(&line));
+            for part in unglue(&line) {
+                out.extend(self.line(part));
+            }
         }
         out
     }
 
     pub fn flush(&mut self) -> Vec<Parsed> {
         let line = std::mem::take(&mut self.buffer);
-        if line.trim().is_empty() { Vec::new() } else { self.line(&line) }
+        if line.trim().is_empty() { Vec::new() } else { unglue(&line).into_iter().flat_map(|p| self.line(p)).collect() }
     }
 
     fn line(&mut self, line: &str) -> Vec<Parsed> {
@@ -1034,6 +1036,109 @@ impl<'a> LineParser<'a> {
             }
         }
     }
+}
+
+/// Split lines a model glued together without a newline: after a closing
+/// quote (`open "Slack"say "Hi"` -> `open "Slack"`, `say "Hi"`, or the rest
+/// would become part of the quoted text), after a number (`wait 7000press
+/// return`) and after a key name (`press returntype "x"`).
+pub fn unglue(line: &str) -> Vec<&str> {
+    unglue_quotes(line).into_iter().flat_map(unglue_bare).collect()
+}
+
+/// Lines whose arguments are numbers and key names only, so a verb right
+/// behind a digit or a key name cannot be part of them.
+const BARE_ARG_VERBS: &[&str] =
+    &["move", "click", "double", "drag", "scroll", "wait", "press", "hold", "release", "inspect", "focus"];
+/// Key names a model glues the next verb to (`press returnwait 500`).
+const GLUE_KEYS: &[&str] = &[
+    "return",
+    "enter",
+    "tab",
+    "escape",
+    "space",
+    "delete",
+    "backspace",
+    "up",
+    "down",
+    "left",
+    "right",
+    "pageup",
+    "pagedown",
+    "home",
+    "end",
+];
+
+/// `wait 7000press return` -> `wait 7000`, `press return`; `press returntype
+/// "x"` -> `press return`, `type "x"`. Only on lines of bare arguments, and
+/// only where a whole verb follows.
+fn unglue_bare(line: &str) -> Vec<&str> {
+    let first = line.trim_start().split([' ', '"']).next().unwrap_or("");
+    if !BARE_ARG_VERBS.contains(&first) {
+        return vec![line];
+    }
+    // The arguments are bare up to the first quote; what follows belongs to the glued verb.
+    let bare_end = line.find('"').unwrap_or(line.len());
+    let lower = line.to_ascii_lowercase();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (i, _) in line.char_indices().skip(1).take_while(|(i, _)| *i < bare_end) {
+        if i <= start {
+            continue;
+        }
+        let rest = &line[i..];
+        let Some(verb) = VERBS.iter().filter(|v| rest.starts_with(**v)).max_by_key(|v| v.len()) else { continue };
+        let after = &rest[verb.len()..];
+        if !(after.is_empty() || after.starts_with(' ') || after.starts_with('"')) {
+            continue;
+        }
+        let before = &lower[start..i];
+        let digit = before.ends_with(|c: char| c.is_ascii_digit());
+        let key = GLUE_KEYS.iter().any(|k| {
+            before.ends_with(k)
+                && before[..before.len() - k.len()].ends_with([' ', '+'])
+                && before.trim_start().starts_with("press ")
+        });
+        if digit || key {
+            parts.push(&line[start..i]);
+            start = i;
+        }
+    }
+    parts.push(&line[start..]);
+    parts
+}
+
+fn unglue_quotes(line: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut quotes = 0;
+    let mut escaped = false;
+    for (i, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' => escaped = true,
+            '"' => {
+                quotes += 1;
+                let rest = &line[i + 1..];
+                let verb = rest.split([' ', '"']).next().unwrap_or("");
+                let after = rest.get(verb.len()..).unwrap_or("");
+                if quotes % 2 == 0
+                    && VERBS.contains(&verb)
+                    && (after.is_empty() || after.starts_with(' ') || after.starts_with('"'))
+                {
+                    parts.push(&line[start..=i]);
+                    start = i + 1;
+                    quotes = 0;
+                }
+            }
+            _ => {}
+        }
+    }
+    parts.push(&line[start..]);
+    parts
 }
 
 pub fn parse_all(

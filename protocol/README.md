@@ -65,6 +65,12 @@ on one side and not here fails the tests.
 - Accessibility reads only the bound target. Secure text fields and everything
   under them are never read or listed. Another app's name never goes to the
   brain (`client.state.frontmost_app` is the target's name or null).
+- Exception, whole-screen mode: a client that advertises `ax.elements.frontmost`
+  sends element tables (`ax.elements` with `app`) for the frontmost app, so the
+  safety gate knows the field or button under a click. Secure fields are listed
+  without a value (subrole `AXSecureTextField`), nothing below them. The brain
+  uses these tables only for safety checks, never shows them to the model, and
+  ignores one whose `app` is not the frontmost app or that is older than the frame.
 - Esc twice stops everything (`computer.input.nack` with scope `escape`).
 - A client without UI denies every `confirm.request`.
 - The brain listens on loopback only unless the user opts into a remote brain,

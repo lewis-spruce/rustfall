@@ -33,6 +33,8 @@ pub fn config(provider: &str, decider: &str, stt: &str) -> Config {
     cfg.provider = provider.into();
     cfg.decider = decider.into();
     cfg.stt = stt.into();
+    // No data dir: tasks and memory stay in memory, nothing is written anywhere.
+    cfg.data_dir = String::new();
     cfg
 }
 

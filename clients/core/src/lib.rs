@@ -18,6 +18,7 @@ pub mod runner;
 pub mod safety;
 pub mod session;
 pub mod transport;
+pub mod typing;
 pub mod ui;
 
-pub use session::{Client, ClientConfig};
+pub use session::{Client, ClientConfig, Pace};

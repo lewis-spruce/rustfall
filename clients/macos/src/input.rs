@@ -2,6 +2,8 @@
 //! (background and drive paths, held-input tracking and release).
 //!
 //! - Background: the bound target only, and the user's pointer never moves.
+//!   With no target (not Private mode): the app under the events' point, else
+//!   the last app posted to, else the frontmost app; never rustfall itself.
 //!   Accessibility first (a left click presses or focuses the element under
 //!   the point, typed text is inserted into the focused field, Return and
 //!   Escape confirm or cancel), else events posted to the target's pid.
@@ -26,9 +28,9 @@ use rustfall_client_core::privacy::{ProcessProbe, TargetBinding};
 use rustfall_client_core::protocol::Mode;
 use rustfall_client_core::safety::Cancel;
 
-use crate::ax::{AxNode, ax_click, ax_confirm, ax_insert};
+use crate::ax::{AxNode, ax_click, ax_confirm};
 use crate::events::{self, HeldState, Kind, OsEvent};
-use crate::geometry::{click_stack, off_target, off_target_message};
+use crate::geometry::{click_stack, off_target, off_target_message, pid_at};
 use crate::own_windows;
 use crate::poster::{CgPoster, PostTarget, Poster};
 use crate::process::MacProbe;
@@ -68,6 +70,62 @@ pub fn ax_shortcut(evs: &[OsEvent]) -> Option<AxShortcut> {
     }
 }
 
+/// What input needs to know about the desktop to borrow the keyboard: which
+/// window is in front, and how to bring one forward. [`RealDesktop`] asks the
+/// system; tests give a fake.
+pub trait Desktop {
+    /// The process whose normal window is in front.
+    fn front_pid(&self) -> Option<i32>;
+    /// Ask for `pid`'s app to come to the front (it may take a moment).
+    fn bring_forward(&mut self, pid: i32);
+    /// Does this process drop events posted to it while it is in the back?
+    fn ignores_background_input(&self, pid: i32) -> bool;
+}
+
+pub struct RealDesktop;
+
+impl Desktop for RealDesktop {
+    fn front_pid(&self) -> Option<i32> {
+        let own = std::process::id() as i32;
+        sys::window_rows(true).iter().find(|w| w.layer == 0 && w.pid != own).map(|w| w.pid)
+    }
+
+    fn bring_forward(&mut self, pid: i32) {
+        // AXFrontmost works from a background process; activateWithOptions
+        // is refused there since macOS 14.
+        let app = AxNode::application(pid);
+        if !app.set("AXFrontmost", objc2_core_foundation::CFBoolean::new(true)) {
+            sys::activate(pid);
+        }
+    }
+
+    fn ignores_background_input(&self, pid: i32) -> bool {
+        ignores_background_pointer(pid)
+    }
+}
+
+/// How an app that drops events sent to its process gets them instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Borrow {
+    /// Real pointer events, the user's pointer put back after.
+    Pointer,
+    /// Real key events, once the app is in front.
+    Keyboard,
+}
+
+/// Which borrowing `evs` need for an app that ignores background input, if
+/// any. Pointer events win: they bring the app forward as well, and the keys
+/// of the same line follow it. Pure.
+pub fn borrow_for(evs: &[OsEvent], ignores_background: bool) -> Option<Borrow> {
+    if !ignores_background {
+        return None;
+    }
+    if evs.iter().any(|e| e.point().is_some()) {
+        return Some(Borrow::Pointer);
+    }
+    evs.iter().any(|e| matches!(e.kind, Kind::KeyDown | Kind::KeyUp | Kind::Unicode)).then_some(Borrow::Keyboard)
+}
+
 pub struct MacInput {
     pub mode: Mode,
     /// Private mode: refuse drive-mode clicks off the target's windows.
@@ -82,6 +140,9 @@ pub struct MacInput {
     last_target: Option<PostTarget>,
     poster: Box<dyn Poster>,
     probe: MacProbe,
+    /// The app the opener just brought forward: keys with no target go there.
+    pub front: sys::FrontHint,
+    desktop: Box<dyn Desktop>,
 }
 
 impl MacInput {
@@ -102,7 +163,15 @@ impl MacInput {
             last_target: None,
             poster,
             probe: MacProbe,
+            front: Default::default(),
+            desktop: Box::new(RealDesktop),
         }
+    }
+
+    /// The same, with `desktop` answering what is in front (tests).
+    pub fn with_desktop(mut self, desktop: Box<dyn Desktop>) -> Self {
+        self.desktop = desktop;
+        self
     }
 
     fn post_all(&mut self, evs: &[OsEvent], to: PostTarget, cancel: &Cancel) -> Result<(), String> {
@@ -128,14 +197,36 @@ impl MacInput {
         Ok(())
     }
 
-    fn background(&mut self, evs: &[OsEvent], t: TargetBinding, cancel: &Cancel) -> Result<&'static str, String> {
-        let pid = t.pid as i32;
+    /// Executor.swift `targetPID(at:)` with no target app.
+    fn untargeted_pid(&self, evs: &[OsEvent]) -> Option<i32> {
+        let own = std::process::id() as i32;
+        if let Some(p) = evs.iter().find_map(OsEvent::point)
+            && let Some(pid) = pid_at(&sys::window_rows(true), p, own)
+        {
+            return Some(pid);
+        }
+        // An app the opener just brought forward beats the last one typed to.
+        if let Some((pid, at)) = self.front.get()
+            && at.elapsed() < sys::HINT_TTL
+            && pid != own
+        {
+            return Some(pid);
+        }
+        if let Some(PostTarget::Process(pid)) = self.last_target {
+            return Some(pid);
+        }
+        sys::frontmost_app().map(|a| a.pid).filter(|pid| *pid != own)
+    }
+
+    fn background(&mut self, evs: &[OsEvent], pid: i32, cancel: &Cancel) -> Result<&'static str, String> {
         if self.prefer_ax {
             cancel.check()?;
             let app = AxNode::application(pid);
             let via = match ax_shortcut(evs) {
                 Some(AxShortcut::Click((x, y))) => app.element_or_deepest(x, y).and_then(|hit| ax_click(&hit)),
-                Some(AxShortcut::Type(text)) => app.focused().filter(|f| f.pid() == pid).and_then(|f| ax_insert(&f, &text)),
+                // Typed text is never set as a value: it goes in as key events,
+                // a character at a time (see `typing`), as a person types it.
+                Some(AxShortcut::Type(_)) => None,
                 Some(AxShortcut::Key(k)) => ax_confirm(&app, &k),
                 None => None,
             };
@@ -143,8 +234,98 @@ impl MacInput {
                 return Ok(via);
             }
         }
+        match borrow_for(evs, self.desktop.ignores_background_input(pid)) {
+            Some(Borrow::Pointer) => return self.borrow_pointer(evs, pid, cancel),
+            Some(Borrow::Keyboard) => return self.borrow_keyboard(evs, pid, cancel),
+            None => {}
+        }
         self.post_all(evs, PostTarget::Process(pid), cancel)?;
         Ok(if evs.is_empty() { "noop" } else { "pid-events" })
+    }
+
+    /// For an app that drops pointer events sent to its process: post them
+    /// as real input, then put the user's pointer back where it was.
+    /// Real input lands on whatever window is on top, so the target is
+    /// brought to the front first, and nothing is posted if it is still not
+    /// in front and under the point.
+    fn borrow_pointer(&mut self, evs: &[OsEvent], pid: i32, cancel: &Cancel) -> Result<&'static str, String> {
+        let own = std::process::id() as i32;
+        let on_top = |p| pid_at(&sys::window_rows(true), p, own) == Some(pid);
+        let p = evs.iter().find_map(OsEvent::point).expect("checked by the caller");
+        // A click on a window of an app in the back only brings it forward
+        // (the browser swallows that first click), so it must be in front.
+        // The window list, not NSWorkspace: that one goes stale off the main run loop.
+        let in_front = || sys::window_rows(true).iter().find(|w| w.layer == 0 && w.pid != own).is_some_and(|w| w.pid == pid);
+        if !in_front() || !on_top(p) {
+            // AXFrontmost works from a background process; activateWithOptions
+            // is refused there since macOS 14.
+            let app = AxNode::application(pid);
+            if !app.set("AXFrontmost", objc2_core_foundation::CFBoolean::new(true)) {
+                sys::activate(pid);
+            }
+            cancel.sleep(Duration::from_millis(250))?;
+            if !in_front() || !on_top(p) {
+                return Err("target_covered".into());
+            }
+        }
+        let home = sys::pointer();
+        let posted = self.post_all(evs, PostTarget::System, cancel);
+        let back = OsEvent {
+            kind: Kind::MouseMove,
+            x: Some(home.0),
+            y: Some(home.1),
+            click_state: 0,
+            key: None,
+            flags: 0,
+            text: None,
+            dx: 0,
+            dy: 0,
+            ms: 0,
+            ..evs[0].clone()
+        };
+        let _ = self.poster.post(&back, PostTarget::System);
+        posted.map(|()| "hid-borrowed")
+    }
+
+    /// For an app that drops key events sent to its process while it is not in
+    /// front (Firefox and its kin): post them as real input, to the app in
+    /// front, so it is brought to the front and verified first, and checked
+    /// again before every key goes down. The stop check runs before every
+    /// event, so Esc or the user's own input cuts a word short; the pointer is
+    /// never touched.
+    fn borrow_keyboard(&mut self, evs: &[OsEvent], pid: i32, cancel: &Cancel) -> Result<&'static str, String> {
+        if self.desktop.front_pid() != Some(pid) {
+            self.desktop.bring_forward(pid);
+            cancel.sleep(Duration::from_millis(250))?;
+            if self.desktop.front_pid() != Some(pid) {
+                return Err("target_covered".into());
+            }
+        }
+        if self.last_target != Some(PostTarget::System) && !self.held.is_empty() {
+            self.release_all();
+            return Err("target_changed".into());
+        }
+        self.last_target = Some(PostTarget::System);
+        for e in evs {
+            cancel.check()?;
+            if e.kind == Kind::Sleep {
+                cancel.sleep(Duration::from_millis(e.ms))?;
+                continue;
+            }
+            // Real keys land on whatever is in front now: never on another app.
+            if matches!(e.kind, Kind::KeyDown | Kind::Unicode) && self.desktop.front_pid() != Some(pid) {
+                self.release_all();
+                return Err("target_covered".into());
+            }
+            if let Err(err) = self.poster.post(e, PostTarget::System) {
+                self.release_all();
+                return Err(err);
+            }
+            self.held.record(e);
+        }
+        // The word goes on: the next characters, and the keys after it, go to this app.
+        self.front.set(Some((pid, std::time::Instant::now())));
+        Ok(if evs.is_empty() { "noop" } else { "hid-keys-borrowed" })
     }
 
     fn drive(&mut self, evs: &[OsEvent], target: Option<TargetBinding>, cancel: &Cancel) -> Result<&'static str, String> {
@@ -171,6 +352,23 @@ impl MacInput {
     }
 }
 
+/// Gecko browsers (Firefox, Zen, LibreWolf, Floorp, Waterfox, Tor) ignore
+/// mouse events posted to their process: tested on Zen, clicks did nothing
+/// while keys worked, frontmost or not.
+/// They also drop key events posted to their process while they are not in
+/// front, so keys are borrowed the same way ([`Borrow::Keyboard`]).
+const BACKGROUND_POINTER_IGNORED: &[&str] =
+    &["org.mozilla.", "app.zen-browser.", "io.gitlab.librewolf", "one.ablaze.floorp", "net.waterfox.", "org.torproject."];
+
+/// Is this bundle id a Gecko browser? Pure.
+pub fn is_gecko_bundle(id: &str) -> bool {
+    BACKGROUND_POINTER_IGNORED.iter().any(|p| id.starts_with(p))
+}
+
+fn ignores_background_pointer(pid: i32) -> bool {
+    sys::running_apps().into_iter().find(|a| a.pid == pid).and_then(|a| a.bundle_id).is_some_and(|id| is_gecko_bundle(&id))
+}
+
 impl Input for MacInput {
     fn name(&self) -> &'static str {
         match self.mode {
@@ -191,11 +389,12 @@ impl Input for MacInput {
         match mode {
             Mode::DryRun | Mode::Guide => Err("dry-run and guide never post".into()),
             Mode::Background => {
-                let t = target.ok_or("no_target_app")?;
-                if self.probe.start_time(t.pid) != Some(t.start_time) {
-                    return Err("no_target_app".into());
-                }
-                self.background(&evs, t, cancel)
+                let pid = match target {
+                    Some(t) if self.probe.start_time(t.pid) != Some(t.start_time) => return Err("no_target_app".into()),
+                    Some(t) => t.pid as i32,
+                    None => self.untargeted_pid(&evs).ok_or("no_target_app")?,
+                };
+                self.background(&evs, pid, cancel)
             }
             Mode::Drive => self.drive(&evs, target, cancel),
         }
@@ -248,6 +447,123 @@ mod tests {
         assert_eq!(ax_shortcut(&[]), None);
     }
 
+    struct FakeDesktop {
+        front: std::rc::Rc<std::cell::Cell<Option<i32>>>,
+        /// Comes forward when asked.
+        obeys: bool,
+        gecko: bool,
+        asked: std::rc::Rc<std::cell::Cell<u32>>,
+        /// After this many looks, someone else takes the front.
+        steal_after: std::rc::Rc<std::cell::Cell<Option<u32>>>,
+        looks: std::cell::Cell<u32>,
+    }
+
+    impl Desktop for FakeDesktop {
+        fn front_pid(&self) -> Option<i32> {
+            let n = self.looks.get() + 1;
+            self.looks.set(n);
+            if self.steal_after.get().is_some_and(|k| n > k) {
+                self.front.set(Some(999));
+            }
+            self.front.get()
+        }
+        fn bring_forward(&mut self, pid: i32) {
+            self.asked.set(self.asked.get() + 1);
+            if self.obeys {
+                self.front.set(Some(pid));
+            }
+        }
+        fn ignores_background_input(&self, _pid: i32) -> bool {
+            self.gecko
+        }
+    }
+
+    use std::cell::Cell;
+    type Shared<T> = Rc<Cell<T>>;
+
+    type GeckoRig = (MacInput, RecordingPoster, Shared<Option<i32>>, Shared<u32>, Shared<Option<u32>>);
+
+    fn gecko_input(front: Option<i32>, obeys: bool, gecko: bool) -> GeckoRig {
+        let rec = RecordingPoster::default();
+        let (front, asked, steal) = (Rc::new(Cell::new(front)), Rc::new(Cell::new(0)), Rc::new(Cell::new(None)));
+        let desk = FakeDesktop {
+            front: front.clone(),
+            obeys,
+            gecko,
+            asked: asked.clone(),
+            steal_after: steal.clone(),
+            looks: Default::default(),
+        };
+        let input = MacInput::with_poster(Mode::Background, false, "", Box::new(rec.clone())).with_desktop(Box::new(desk));
+        (input, rec, front, asked, steal)
+    }
+
+    #[test]
+    fn gecko_bundles_and_the_borrow_choice_are_pure() {
+        for id in ["org.mozilla.firefox", "app.zen-browser.zen", "io.gitlab.librewolf-community.librewolf"] {
+            assert!(is_gecko_bundle(id), "{id}");
+        }
+        for id in ["com.apple.Safari", "com.google.Chrome", "com.apple.TextEdit"] {
+            assert!(!is_gecko_bundle(id), "{id}");
+        }
+        assert_eq!(borrow_for(&os("type \"hi\""), true), Some(Borrow::Keyboard));
+        assert_eq!(borrow_for(&os("press cmd+t"), true), Some(Borrow::Keyboard));
+        assert_eq!(borrow_for(&os("click 10 10"), true), Some(Borrow::Pointer));
+        assert_eq!(borrow_for(&os("type \"hi\""), false), None);
+        assert_eq!(borrow_for(&[], true), None);
+        assert_eq!(borrow_for(&os("wait 100"), true), None);
+    }
+
+    #[test]
+    fn firefox_keys_come_forward_then_are_posted_as_real_input() {
+        let (mut input, rec, front, asked, _) = gecko_input(Some(5), true, true);
+        let via = input.background(&os("type \"hi\""), 42, &Cancel::never());
+        assert_eq!(via, Ok("hid-keys-borrowed"));
+        assert_eq!(asked.get(), 1, "brought forward once");
+        assert_eq!(input.front.get().map(|(p, _)| p), Some(42), "later keys with no target follow it");
+        assert_eq!(front.get(), Some(42));
+        let log = rec.log.borrow();
+        assert!(!log.is_empty() && log.iter().all(|(_, t)| *t == PostTarget::System), "{log:?}");
+    }
+
+    #[test]
+    fn firefox_keys_are_not_posted_when_it_will_not_come_forward() {
+        let (mut input, rec, _, asked, _) = gecko_input(Some(5), false, true);
+        assert_eq!(input.background(&os("press cmd+t"), 42, &Cancel::never()), Err("target_covered".into()));
+        assert_eq!(asked.get(), 1);
+        assert!(rec.log.borrow().is_empty(), "nothing typed into the app that is in front");
+    }
+
+    #[test]
+    fn firefox_keys_stop_when_another_app_takes_the_front_mid_word() {
+        let (mut input, rec, _, _, steal) = gecko_input(Some(42), true, true);
+        steal.set(Some(3)); // the first looks pass, then another app is in front
+        let word: Vec<OsEvent> = (0..8).flat_map(|_| os("type \"a\"")).collect();
+        let r = input.background(&word, 42, &Cancel::never());
+        assert_eq!(r, Err("target_covered".into()));
+        let n = rec.log.borrow().iter().filter(|(e, _)| e.kind == Kind::Unicode || e.kind == Kind::KeyDown).count();
+        assert!((1..8).contains(&n), "typing stopped part way: {n}");
+    }
+
+    #[test]
+    fn firefox_keys_check_the_kill_switch_between_events() {
+        let (mut input, rec, ..) = gecko_input(Some(42), true, true);
+        let safety = rustfall_client_core::safety::Safety::new(true);
+        let cancel = safety.begin();
+        safety.stop();
+        assert!(input.background(&os("type \"abc\""), 42, &cancel).is_err());
+        assert!(rec.log.borrow().is_empty());
+    }
+
+    #[test]
+    fn other_apps_keep_getting_pid_events() {
+        let (mut input, rec, front, asked, _) = gecko_input(Some(5), true, false);
+        assert_eq!(input.background(&os("type \"hi\""), 42, &Cancel::never()), Ok("pid-events"));
+        assert_eq!(asked.get(), 0);
+        assert_eq!(front.get(), Some(5), "the user's front app is left alone");
+        assert!(rec.log.borrow().iter().all(|(_, t)| *t == PostTarget::Process(42)));
+    }
+
     /// No event is posted for a dry run or a target that is gone; the input
     /// backend names itself by mode.
     #[test]
@@ -259,7 +575,6 @@ mod tests {
         let never = Cancel::never();
         assert!(bg.post(&ev, Mode::DryRun, None, &never).is_err());
         assert!(bg.post(&ev, Mode::Guide, None, &never).is_err());
-        assert_eq!(bg.post(&ev, Mode::Background, None, &never).unwrap_err(), "no_target_app");
         let gone = TargetBinding { pid: u32::MAX / 2, start_time: 1 };
         assert_eq!(bg.post(&ev, Mode::Background, Some(gone), &never).unwrap_err(), "no_target_app");
         let mut drive = MacInput::with_poster(Mode::Drive, true, "FixtureApp", Box::new(rec.clone()));

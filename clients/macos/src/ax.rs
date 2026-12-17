@@ -15,7 +15,7 @@ use std::ptr::NonNull;
 use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
 use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CGPoint, CGSize};
 
-use rustfall_client_core::backend::{Accessibility, AxAction, ElementHandle};
+use rustfall_client_core::backend::{Accessibility, AxAction, ElementHandle, Frontmost};
 use rustfall_client_core::privacy::{ProcessProbe, TargetBinding};
 use rustfall_client_core::protocol::{AxElement, Mode};
 use rustfall_client_core::safety::Cancel;
@@ -439,7 +439,55 @@ fn attach(raw: &AxRaw, node: &mut rustfall_client_core::privacy::AxNode, handles
     }
 }
 
+/// Seconds one app may take to say where its focus is: the overlay asks
+/// before each key command, so a hung app must not hold the command up.
+const FOCUS_TIMEOUT_S: f32 = 0.1;
+
 impl Accessibility for MacAccessibility {
+    fn focused(&mut self, target: Option<TargetBinding>) -> Option<[f64; 4]> {
+        // Never ask our own process: an accessibility read of rustfall's own
+        // web views off the main thread crashes WebKit. Without a target, ask
+        // the app in front directly (not the system-wide element, which would
+        // route into us whenever the composer has the keyboard).
+        let me = std::process::id() as i32;
+        let pid = match target {
+            Some(t) => t.pid as i32,
+            None => crate::sys::frontmost_app()?.pid,
+        };
+        if pid == me {
+            return None;
+        }
+        // SAFETY: creates a reference to an accessibility element.
+        let root = unsafe { AXUIElement::new_application(pid) };
+        // SAFETY: plain setter on a valid element.
+        unsafe { root.set_messaging_timeout(FOCUS_TIMEOUT_S) };
+        let el = AxNode(root).focused()?;
+        if el.pid() == me {
+            return None;
+        }
+        // SAFETY: as above, on the element the app returned.
+        unsafe { el.0.set_messaging_timeout(FOCUS_TIMEOUT_S) };
+        let f = el.frame()?;
+        (f[2] > 0.0 && f[3] > 0.0).then_some(f)
+    }
+
+    fn reads_frontmost(&self) -> bool {
+        true
+    }
+
+    /// The app in front, pinned by pid and start time like a Private target.
+    fn frontmost(&mut self) -> Option<Frontmost> {
+        let app = crate::sys::frontmost_app()?;
+        // rustfall itself in front (the composer has the keyboard): no table,
+        // and never an accessibility read of our own process.
+        if app.pid == std::process::id() as i32 {
+            return None;
+        }
+        let binding = binding_of(app.pid)?;
+        let name = app.name.clone().or(app.executable.clone()).or(app.bundle_id.clone())?;
+        Some(Frontmost { binding, name, bundle: app.bundle_id })
+    }
+
     fn tree(
         &mut self,
         target: TargetBinding,
@@ -448,6 +496,11 @@ impl Accessibility for MacAccessibility {
     ) -> Result<Vec<rustfall_client_core::privacy::AxNode>, String> {
         self.check_alive(target)?;
         let pid = target.pid as i32;
+        // Never read our own process (off the main thread that crashes WebKit):
+        // rustfall lists nothing of itself.
+        if pid == std::process::id() as i32 {
+            return Ok(Vec::new());
+        }
         let app = AxNode::application(pid);
         let (raw, handles) = read_tree(&app.all_windows(), MAX_NODES);
         let display = crate::sys::containing(region[0] + region[2] / 2.0, region[1] + region[3] / 2.0)
@@ -479,6 +532,9 @@ impl Accessibility for MacAccessibility {
     ) -> Result<&'static str, String> {
         self.check_alive(target)?;
         let pid = target.pid as i32;
+        if pid == std::process::id() as i32 {
+            return Err("stale_target".into());
+        }
         let MacElement { node, listed } = handle.get::<MacElement>().cloned().ok_or("stale_target")?;
         if node.pid() != pid || listed.pid != pid {
             return Err("off_target_element".into());

@@ -1,4 +1,4 @@
-//! Tasks and their steps, for the popover and History. Kept in
+//! Tasks and their steps, for History. Kept in
 //! Application Support as JSON (last 200 tasks).
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -29,7 +29,7 @@ pub struct Step {
 pub struct TaskRecord {
     pub id: String,
     pub title: String,
-    /// active | queued | done | stopped
+    /// active | queued | paused | done | stopped | declined
     pub state: String,
     /// Unix seconds.
     pub started: f64,
@@ -85,6 +85,29 @@ pub fn words(line: &str) -> String {
     }
 }
 
+/// What a line is doing now, for the cursor's pill ("press cmd+l" ->
+/// "Pressing cmd+l"). None for lines that do nothing on screen.
+pub fn doing(line: &str) -> Option<String> {
+    let short = |s: &str| {
+        let s: String = s.chars().take(22).collect();
+        if s.chars().count() < 22 { s } else { format!("{s}…") }
+    };
+    Some(match lines::parse(line).ok()? {
+        Line::Type { text } | Line::TypeElement { text, .. } => format!("Typing {}", short(&text)),
+        Line::Click { .. } => "Clicking".into(),
+        Line::Double { .. } => "Double-clicking".into(),
+        Line::Press { keys } => format!("Pressing {}", keys.join("+")),
+        Line::Hold { key } => format!("Holding {key}"),
+        Line::Scroll { .. } => "Scrolling".into(),
+        Line::Drag { .. } => "Dragging".into(),
+        Line::Move { .. } => "Moving".into(),
+        Line::PressElement { .. } => "Pressing".into(),
+        Line::FocusElement { .. } => "Focusing".into(),
+        Line::Open { name } => format!("Opening {}", short(&name)),
+        _ => return None,
+    })
+}
+
 /// "8.4 s", "14 s", "3 min", "2 h".
 pub fn format_duration(s: f64) -> String {
     if s < 10.0 {
@@ -111,7 +134,7 @@ impl History {
 
     /// `task.updated`.
     pub fn task(&mut self, id: &str, state: &str, title: &str, mode: &str, at: f64) {
-        let ended = matches!(state, "done" | "stopped");
+        let ended = matches!(state, "done" | "stopped" | "declined");
         if let Some(t) = self.tasks.iter_mut().find(|t| t.id == id) {
             t.state = state.into();
             t.title = title.into();
@@ -173,6 +196,11 @@ mod tests {
         assert_eq!(words("press cmd+a"), "Pressed cmd+a");
         assert_eq!(words("say \"hello\""), "Said \"hello\"");
         assert_eq!(words("done \"Check the results\""), "Check the results");
+        assert_eq!(doing("press cmd+l").as_deref(), Some("Pressing cmd+l"));
+        assert_eq!(doing("open \"Zen\"").as_deref(), Some("Opening Zen"));
+        assert_eq!(doing("type \"https://lichess.org/analysis\"").as_deref(), Some("Typing https://lichess.org/an…"));
+        assert_eq!(doing("say \"hi\""), None);
+        assert_eq!(doing("wait 500"), None);
         assert_eq!(format_duration(8.42), "8.4 s");
         assert_eq!(format_duration(600.0), "10 min");
     }

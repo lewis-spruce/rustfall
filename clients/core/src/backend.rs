@@ -83,7 +83,24 @@ pub enum AxAction {
     Insert(String),
 }
 
+/// The app in front, as the OS names it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frontmost {
+    pub binding: TargetBinding,
+    pub name: String,
+    pub bundle: Option<String>,
+}
+
 pub trait Accessibility {
+    /// Whether [`Accessibility::frontmost`] works here: a whole-screen session
+    /// then advertises `ax.elements.frontmost` and sends the frontmost app's tables.
+    fn reads_frontmost(&self) -> bool {
+        false
+    }
+    /// The app in front now (whole-screen sessions only).
+    fn frontmost(&mut self) -> Option<Frontmost> {
+        None
+    }
     /// The bound target's accessibility tree, rects in pixels of the frame
     /// that shows `region` at `frame` size, each node with its handle. Reads
     /// only that process. Windows: UI Automation. Linux: AT-SPI.
@@ -101,13 +118,20 @@ pub trait Accessibility {
         action: &AxAction,
         cancel: &Cancel,
     ) -> Result<&'static str, String>;
+    /// The focused element's frame in global points, `[x, y, w, h]`: the
+    /// bound target's, or with none the frontmost app's. Only for the UI to
+    /// show where keys land; never sent to the brain. Must answer fast.
+    fn focused(&mut self, _target: Option<TargetBinding>) -> Option<[f64; 4]> {
+        None
+    }
 }
 
 pub trait Input {
     /// `input_backend` in session.create.
     fn name(&self) -> &'static str;
-    /// Post events. Background mode delivers to `target` only (no pointer
-    /// takeover); drive mode posts system input. Checks `cancel` before every
+    /// Post events. Background mode delivers to `target` only, or with no
+    /// target to the app under the events' point (never rustfall's own), and
+    /// never moves the pointer; drive mode posts system input. Checks `cancel` before every
     /// event and sleeps through `cancel.sleep`, so the user can cut a command
     /// short; then returns Err and leaves what it holds for `release_all`.
     /// Returns `observed.via`.
@@ -129,6 +153,7 @@ pub trait Input {
 pub enum OpenKind {
     App,
     Folder,
+    Web,
 }
 
 impl OpenKind {
@@ -136,6 +161,7 @@ impl OpenKind {
         match self {
             OpenKind::App => "app",
             OpenKind::Folder => "folder",
+            OpenKind::Web => "web",
         }
     }
 }
@@ -150,16 +176,16 @@ pub enum OpenHow {
     Foreground,
 }
 
-/// `open "name"`: an app or a folder by name. Posts no input.
+/// `open "name"`: an app, a folder or a web address. Posts no input.
 pub trait Opener {
     /// Resolve `name` and, unless `how` is `Resolve`, open it. With a
-    /// `target`, only that app may be opened and no folder: Err
+    /// `target`, only that app may be opened, no folder or web address: Err
     /// `off_target_app`, checked before anything opens. Err `open_not_found`
     /// when nothing matches. The result names the kind, never another app.
     fn open(&mut self, name: &str, target: Option<TargetBinding>, how: OpenHow) -> Result<OpenKind, String>;
 }
 
-/// A client that cannot open apps or folders.
+/// A client that cannot open anything.
 pub struct NoOpener;
 
 impl Opener for NoOpener {

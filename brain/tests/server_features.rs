@@ -273,7 +273,16 @@ fn again_repeats_the_last_scroll_and_click_uses_the_pointer() {
         let c = ws.command().await;
         assert_eq!(c["line"], "open \"Nonexistent\"");
         ws.ack(&c, false, Some("open_not_found")).await;
-        assert!(ws.until("error", json!({"code": "instant"})).await["message"].as_str().unwrap().contains("no app or folder"));
+        assert!(
+            ws.until("error", json!({"code": "instant"})).await["message"]
+                .as_str()
+                .unwrap()
+                .contains("no app, folder or web address")
+        );
+        assert!(s.wait_idle(1.0).await);
+        let last = s.tasks.list(None).unwrap().last().unwrap().id;
+        let notes = s.tasks.notes(Some(last), 10).unwrap();
+        assert!(notes.iter().any(|n| n.contains("did not run: no app, folder or web address")), "{notes:?}");
     });
 }
 
@@ -308,6 +317,125 @@ fn unmatched_text_still_goes_to_the_model() {
             assert!(s.wait_idle(3.0).await);
         }
         assert_eq!(*built.lock().unwrap(), ["openai:gpt-6-luna", "openai:gpt-6-luna"]);
+    });
+}
+
+// -------------------------------------------------------- showing its work
+async fn site_client(mode: &str, show_work: Option<bool>) -> (Client, Arc<Session>) {
+    let f = Factories {
+        provider: Arc::new(|_: &str, _: &rustfall_brain::config::Config| {
+            Err(rustfall_brain::error::Error::value("a model was built"))
+        }),
+        ..Factories::default()
+    };
+    let mut create = json!({
+        "mode": mode, "modes": ["dry-run", "background", "drive"], "drive_consent": true,
+        "displays": [{"id": 7, "width_pt": 64, "height_pt": 48, "scale": 2, "origin": [100, 50]}],
+    });
+    if let Some(on) = show_work {
+        create["show_work"] = json!(on);
+    }
+    client(config("openai:gpt-6-luna", "openai:gpt-6-luna", "fake:search"), f, create).await
+}
+
+#[test]
+fn a_site_opens_as_a_person_does_it_when_the_user_wants_to_watch() {
+    run(async {
+        for mode in ["background", "drive"] {
+            let (mut ws, s) = site_client(mode, Some(true)).await;
+            ws.send("input.text.append", json!({"text": "open lichess.org"})).await;
+            // Each step goes through the gate and is sent only after the one before it was acknowledged.
+            for line in ["open \"default browser\"", "press cmd+t", "type \"lichess.org\"", "press return"] {
+                let c = ws.command().await;
+                assert_eq!((c["line"].as_str().unwrap(), c["mode"].as_str().unwrap()), (line, mode));
+                ws.ack(&c, true, None).await;
+            }
+            assert_eq!(ws.until("task.updated", json!({"state": "done"})).await["title"], "open lichess.org");
+            assert!(s.wait_idle(2.0).await);
+            let acted: Vec<String> = s.acted().into_iter().map(|(_, verb, _)| verb).collect();
+            assert_eq!(acted, ["open", "press", "type", "press"], "{mode}");
+        }
+    });
+}
+
+#[test]
+fn a_failed_step_stops_the_script_before_anything_is_typed() {
+    run(async {
+        let (mut ws, s) = site_client("background", Some(true)).await;
+        ws.send("input.text.append", json!({"text": "open lichess.org"})).await;
+        let c = ws.command().await;
+        assert_eq!(c["line"], "open \"default browser\"");
+        ws.ack(&c, false, Some("open_timeout")).await;
+        assert!(ws.until("error", json!({"code": "instant"})).await["message"].as_str().unwrap().contains("did not run"));
+        assert!(s.wait_idle(2.0).await);
+        assert_eq!(s.acted().iter().filter(|(_, v, _)| v == "type" || v == "press").count(), 0);
+    });
+}
+
+#[test]
+fn without_show_work_or_when_not_acting_a_site_is_one_open() {
+    run(async {
+        for (mode, show) in [("background", None), ("background", Some(false)), ("dry-run", Some(true)), ("drive", Some(false))] {
+            let (mut ws, s) = site_client(mode, show).await;
+            ws.send("input.text.append", json!({"text": "open lichess.org"})).await;
+            let c = ws.command().await;
+            assert_eq!(c["line"], "open \"lichess.org\"", "{mode} {show:?}");
+            ws.ack(&c, true, None).await;
+            assert!(s.wait_idle(2.0).await);
+            assert_eq!(s.acted().len(), 1, "{mode} {show:?}");
+        }
+        // An app is never typed into a tab, whatever the setting.
+        let (mut ws, s) = site_client("background", Some(true)).await;
+        ws.send("input.text.append", json!({"text": "open Safari"})).await;
+        let c = ws.command().await;
+        assert_eq!(c["line"], "open \"Safari\"");
+        ws.ack(&c, true, None).await;
+        assert!(s.wait_idle(2.0).await);
+    });
+}
+
+#[test]
+fn an_app_bound_session_never_types_a_site() {
+    run(async {
+        let f = Factories {
+            provider: Arc::new(|_: &str, _: &rustfall_brain::config::Config| {
+                Err(rustfall_brain::error::Error::value("no model"))
+            }),
+            ..Factories::default()
+        };
+        let create = json!({
+            "mode": "background", "modes": ["dry-run", "background"], "show_work": true, "target_app": "FixtureApp", "capture": "app",
+            "displays": [{"id": 7, "width_pt": 64, "height_pt": 48, "scale": 2, "origin": [100, 50]}],
+        });
+        let (mut ws, s) = client(config("openai:gpt-6-luna", "openai:gpt-6-luna", "fake:search"), f, create).await;
+        ws.send("input.text.append", json!({"text": "open lichess.org"})).await;
+        let c = ws.command().await;
+        assert_eq!(c["line"], "open \"lichess.org\"");
+        ws.ack(&c, false, Some("off_target_app")).await;
+        assert!(s.wait_idle(2.0).await);
+    });
+}
+
+#[test]
+fn an_instant_open_that_finds_nothing_goes_to_the_model() {
+    run(async {
+        let built = Arc::new(Mutex::new(vec![]));
+        let f = recording_provider(fake(&["open \"lichess.org\"\ndone \"ok\"\n"]), built.clone());
+        let create = json!({"mode": "dry-run", "modes": ["dry-run"]});
+        let (mut ws, s) = client(config("openai:gpt-6-luna", "fake", "fake:search"), f, create).await;
+        ws.send("input.text.append", json!({"text": "open lichess"})).await;
+        let c = ws.command().await;
+        assert_eq!(c["line"], "open \"lichess\"");
+        ws.ack(&c, false, Some("open_not_found")).await;
+        ws.until("computer.label.updated", json!({"label": "Thinking"})).await;
+        let c = ws.command().await;
+        assert_eq!(c["line"], "open \"lichess.org\"");
+        ws.ack(&c, true, None).await;
+        let c = ws.command().await;
+        assert_eq!(c["line"], "done \"ok\"");
+        ws.ack(&c, true, None).await;
+        assert!(s.wait_idle(3.0).await);
+        assert_eq!(*built.lock().unwrap(), ["openai:gpt-6-luna"]);
     });
 }
 

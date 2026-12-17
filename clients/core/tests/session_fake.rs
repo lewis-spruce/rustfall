@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use rustfall_client_core::backend::{Change, OpenHow};
+use rustfall_client_core::backend::{AxAction, Change, Frontmost, OpenHow};
 use rustfall_client_core::fakes::{self, Block, FakeHandles};
 use rustfall_client_core::lines::Button;
 use rustfall_client_core::media::{self, MediaKind};
@@ -209,7 +209,12 @@ fn private_background_session_acts_on_the_target_without_the_pointer() {
     assert_eq!(r[2]["error"], json!("element_disabled"));
     assert_eq!(r[3]["error"], json!("stale_target"));
     assert_eq!(r[4]["observed"]["via"], json!("pid-events"));
-    assert_eq!(h.acted.borrow().len(), 2);
+    // The press, then the field focused once and "Jev" put in a letter at a time.
+    let acted = h.acted.borrow().clone();
+    assert_eq!(acted.len(), 5, "{acted:?}");
+    let inserted: Vec<String> =
+        acted.iter().filter_map(|(_, a)| if let AxAction::Insert(t) = a { Some(t.clone()) } else { None }).collect();
+    assert_eq!(inserted, ["J", "e", "v"], "never one value set");
     assert!(h.posted.borrow().iter().all(|(m, _)| *m == Mode::Background));
 
     // The element moved: the old table no longer holds.
@@ -227,6 +232,33 @@ fn private_background_session_acts_on_the_target_without_the_pointer() {
     assert_eq!(res["app"], json!("FixtureApp"));
     assert_eq!(res["elements"].as_array().unwrap().len(), 2);
     assert!(h.ax_reads.borrow().iter().all(|b| *b == APP));
+}
+
+#[test]
+fn the_ui_hears_where_element_and_key_commands_act() {
+    let ui = RecUi::default();
+    let events = ui.events.clone();
+    let (mut c, mut brain, h, _) = session_with(Mode::DryRun, true, |_| {}, Some(ui));
+    h.tree.borrow_mut().push(button("Search", [600, 300, 80, 30], true));
+    *h.focus.borrow_mut() = Some([200.0, 100.0, 300.0, 20.0]);
+    assert!(c.capture_once().unwrap());
+    drain(&mut brain);
+    let el = json!({"table": "t1", "n": 1});
+    command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "c1", "line": "press #1", "frame_seq": 1, "mode": "dry-run", "element": el},
+            {"cmd_id": "c2", "line": "press cmd+l", "frame_seq": 1, "mode": "dry-run"},
+            {"cmd_id": "c3", "line": "wait 1", "frame_seq": 1, "mode": "dry-run"},
+        ]),
+    );
+    let at: Vec<_> =
+        events.borrow().iter().filter_map(|e| if let UiEvent::Command { at, .. } = e { Some(*at) } else { None }).collect();
+    assert_eq!(at.len(), 3);
+    assert!(at[0].is_some(), "an element line acts on its element");
+    assert_eq!(at[1], Some((350.0, 110.0)), "keys land in the focused field");
+    assert_eq!(at[2], None, "a wait acts nowhere");
 }
 
 #[test]
@@ -481,6 +513,28 @@ fn open_resolves_in_dry_run_and_stays_on_the_target() {
     assert_eq!(*h.opened.borrow(), [("FixtureApp".to_string(), OpenHow::Background)]);
 }
 
+#[test]
+fn background_without_a_target_opens_and_posts_to_the_app_under_the_point() {
+    let (mut c, mut brain, h) = session(Mode::Background, false);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "o1", "line": "open \"Safari\"", "mode": "background"},
+            {"cmd_id": "o2", "line": "open \"Downloads\"", "mode": "background"},
+            {"cmd_id": "o3", "line": "click 640 360", "frame_seq": 1, "mode": "background"},
+        ]),
+    );
+    assert_eq!(r[0]["observed"], json!({"via": "workspace", "open": "app"}));
+    assert_eq!(r[1]["observed"], json!({"via": "workspace", "open": "folder"}));
+    assert!(r[2]["error"].is_null(), "{}", r[2]);
+    assert!(h.posted.borrow().iter().all(|(m, _)| *m == Mode::Background));
+    assert!(!h.posted.borrow().is_empty());
+}
+
 // ------------------------------------------------------------ confirmations
 
 #[test]
@@ -523,6 +577,10 @@ fn session_create_names_the_capture_and_confirmations_off() {
     assert_eq!(create["capture"], json!("app"));
     assert!(create.get("confirmations").is_none());
     assert_eq!(create["capabilities"], json!(["ax.query", "ax.elements", "live", "voice.out"]));
+    // Showing its work is announced only when on.
+    assert!(create.get("show_work").is_none());
+    let (_c, _b, _h, create) = session_with(Mode::Background, false, |cfg| cfg.show_work = true, None);
+    assert_eq!(create["show_work"], json!(true));
 }
 
 // ------------------------------------------------------------ frames, queries, live
@@ -592,4 +650,227 @@ fn live_events_and_agent_voice_reach_the_ui() {
     assert!(e.iter().filter(|e| **e == UiEvent::VoiceFlush).count() >= 2, "barge-in and live off flush the voice");
     assert!(e.iter().any(|e| matches!(e, UiEvent::Transcript(t) if t.text == "Opening search")));
     assert!(e.iter().any(|e| matches!(e, UiEvent::Ink { ink, .. } if ink.shape == "rect")));
+}
+
+#[test]
+fn at_a_person_s_pace_it_reaches_the_point_then_types_a_letter_at_a_time() {
+    use rustfall_client_core::Pace;
+    let pace = Pace { travel: Duration::from_millis(60), per_char: Duration::from_millis(5), max_typing: Duration::from_secs(1) };
+    let (mut c, mut brain, h, _) = session_with(Mode::Background, true, |cfg| cfg.pace = Some(pace), None);
+    assert!(c.capture_once().unwrap());
+    drain(&mut brain);
+    let started = std::time::Instant::now();
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "c1", "line": "click 10 10", "frame_seq": 1, "mode": "background"},
+            {"cmd_id": "c2", "line": "type \"héy\"", "frame_seq": 1, "mode": "background"},
+        ]),
+    );
+    assert!(r.iter().all(|r| r["ok"] == json!(true)), "{r:?}");
+    assert!(started.elapsed() >= Duration::from_millis(60), "waited for the cursor to arrive");
+    let typed: Vec<String> = h
+        .posted
+        .borrow()
+        .iter()
+        .filter_map(|(_, e)| if let PlannedEvent::Unicode { text } = e { Some(text.clone()) } else { None })
+        .collect();
+    assert_eq!(typed, ["h", "é", "y"]);
+}
+
+#[test]
+fn steered_and_queued_input_and_memory_reach_the_ui() {
+    let ui = RecUi::default();
+    let events = ui.events.clone();
+    let (mut c, mut brain, _h, _) = session_with(Mode::DryRun, false, |_| {}, Some(ui));
+    c.send_text("also open the calendar").unwrap();
+    assert_eq!(brain.expect("input.text.append"), json!({"text": "also open the calendar"}));
+    brain.say("task.input", json!({"task_id": 3, "action": "queued", "text": "open the calendar", "position": 2}));
+    assert!(matches!(c.pump(T).unwrap(), Some(BrainEvent::TaskInput(i)) if i.position == Some(2)));
+    brain.say("task.input", json!({"task_id": 3, "action": "steered", "text": "use the blue one"}));
+    c.pump(T).unwrap();
+    brain.say("task.updated", json!({"task_id": 3, "state": "stopped", "title": "Tidy", "outcome": "timeout"}));
+    c.pump(T).unwrap();
+
+    c.memory_get().unwrap();
+    assert_eq!(brain.expect("memory.get"), json!({}));
+    c.memory_set(&MemorySet { preferences: Some(vec!["Use British English".into()]), app_notes: None }).unwrap();
+    assert_eq!(brain.expect("memory.set"), json!({"preferences": ["Use British English"]}));
+    c.memory_clear(&MemoryClear { scope: Some("app_notes".into()), app: Some("Mail".into()) }).unwrap();
+    assert_eq!(brain.expect("memory.clear"), json!({"scope": "app_notes", "app": "Mail"}));
+    c.activate_task("3").unwrap();
+    assert_eq!(brain.expect("task.activate"), json!({"task_id": "3"}));
+    brain.say("memory.state", json!({"preferences": ["Use British English"], "app_notes": {"mail": ["Sign off Best"]}}));
+    c.pump(T).unwrap();
+
+    let e = events.borrow();
+    assert!(e.iter().any(|e| matches!(e, UiEvent::TaskInput(i) if i.action == "queued" && i.position == Some(2))));
+    assert!(e.iter().any(|e| matches!(e, UiEvent::TaskInput(i) if i.action == "steered" && i.position.is_none())));
+    assert!(e.iter().any(|e| matches!(e, UiEvent::Task(t) if t.outcome.as_deref() == Some("timeout"))));
+    assert!(e.iter().any(|e| matches!(e, UiEvent::Memory(m) if m.app_notes["mail"] == ["Sign off Best"])));
+}
+
+// ------------------------------------------------------------ whole-screen tables
+
+const FRONT: TargetBinding = TargetBinding { pid: 77, start_time: 8 };
+
+fn front_session(front: Option<&str>) -> (Client<MemTransport>, Brain, FakeHandles, Value) {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h) = fakes::backends(None);
+    *h.front.borrow_mut() = front.map(|n| Frontmost { binding: FRONT, name: n.into(), bundle: Some("com.example.app".into()) });
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "rustfall/0.2"}));
+    let mut c = Client::new(ClientConfig::new("rustfall-test/0.1"), client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    let create = brain.expect("session.create");
+    (c, brain, h, create)
+}
+
+fn node(role: &str, title: &str, rect: [i64; 4]) -> AxNode {
+    AxNode { role: role.into(), title: Some(title.into()), enabled: true, owner: Some(FRONT), rect, ..Default::default() }
+}
+
+#[test]
+fn a_whole_screen_session_sends_the_frontmost_apps_table_without_password_values() {
+    let (mut c, mut brain, h, create) = front_session(Some("Notes"));
+    assert_eq!(create["capabilities"], json!(["ax.query", "ax.elements", "ax.elements.frontmost"]));
+    assert!(create.get("target_app").is_none_or(Value::is_null));
+    let mut pw = node("field", "Password", [10, 50, 200, 20]);
+    pw.secure = true;
+    pw.value = Some("hunter2".into());
+    pw.ax_role = Some("AXTextField".into());
+    pw.children.push(node("text", "under the password", [12, 52, 10, 10]));
+    let mut search = node("field", "Search", [10, 10, 200, 20]);
+    search.ax_role = Some("AXTextField".into());
+    let mut other = node("button", "Other app", [10, 90, 50, 20]);
+    other.owner = Some(TargetBinding { pid: 1, start_time: 1 });
+    h.tree.borrow_mut().extend([search, pw, node("button", "Send", [10, 100, 50, 20]), other]);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let table = brain.expect("ax.elements");
+    assert_eq!((table["app"].clone(), table["bundle"].clone()), (json!("Notes"), json!("com.example.app")));
+    let els = table["elements"].as_array().unwrap();
+    let titles: Vec<_> = els.iter().map(|e| e["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["Search", "Password", "Send"], "another process and what is under a password field are not listed");
+    assert_eq!(els[0]["ax_role"], json!("AXTextField"));
+    assert_eq!(els[1]["subrole"], json!("AXSecureTextField"));
+    assert!(els[1].get("value").is_none(), "{}", els[1]);
+    assert_eq!(*h.ax_reads.borrow(), vec![FRONT], "only the frontmost app is read");
+    // Same table again: unchanged. A different frontmost app is a new table.
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let again = brain.expect("ax.elements");
+    assert_eq!((again["unchanged"].clone(), again["app"].clone()), (json!(true), json!("Notes")));
+    h.front.borrow_mut().as_mut().unwrap().name = "Mail".into();
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let next = brain.expect("ax.elements");
+    assert_eq!((next["app"].clone(), next.get("unchanged").is_none()), (json!("Mail"), true));
+}
+
+#[test]
+fn a_backend_that_cannot_name_the_frontmost_app_sends_no_tables() {
+    let (mut c, mut brain, h, create) = front_session(None);
+    assert_eq!(create["capabilities"], json!(["ax.query"]));
+    h.tree.borrow_mut().push(node("button", "Send", [10, 100, 50, 20]));
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    assert!(brain.idle());
+    assert!(h.ax_reads.borrow().is_empty());
+}
+
+// ------------------------------------------------------------ typing like a person
+
+#[test]
+fn typing_is_a_character_at_a_time_with_no_pace_set_and_takes_human_time() {
+    let (mut c, mut brain, h, _) = session_with(Mode::Background, false, |_| {}, None);
+    c.capture_once().unwrap();
+    drain(&mut brain);
+    let started = Instant::now();
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c1", "line": "type \"lichess.org\"", "frame_seq": 1, "mode": "background"}]),
+    );
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    let typed: Vec<String> = h
+        .posted
+        .borrow()
+        .iter()
+        .filter_map(|(_, e)| if let PlannedEvent::Unicode { text } = e { Some(text.clone()) } else { None })
+        .collect();
+    assert_eq!(typed.concat(), "lichess.org");
+    assert_eq!(typed.len(), 11, "one post per character");
+    // 10 gaps of 18 to 45 ms, longer after the full stop: well over 180 ms, under the cap.
+    let took = started.elapsed();
+    assert!(took >= Duration::from_millis(180) && took < Duration::from_millis(2500), "{took:?}");
+}
+
+#[test]
+fn a_stop_between_two_characters_cuts_the_word_short() {
+    let (mut c, mut brain, h, _) = session_with(Mode::Background, false, |_| {}, None);
+    c.capture_once().unwrap();
+    drain(&mut brain);
+    let (inside_tx, inside) = channel();
+    // Block once the third character is out: Esc lands mid-word.
+    *h.block.borrow_mut() = Some(Block { after: 3, inside: inside_tx });
+    let safety = c.safety();
+    let tap = std::thread::spawn(move || {
+        inside.recv_timeout(Duration::from_secs(5)).expect("blocked mid-word");
+        let esc = |t| user(UserEventKind::KeyDown { escape: true }, t);
+        (safety.observe(esc(2.0)), safety.observe(esc(2.3)))
+    });
+    let started = Instant::now();
+    brain.say(
+        "computer.commands",
+        json!({"cmds": [{"cmd_id": "c1", "line": "type \"hello world\"", "frame_seq": 1, "mode": "background"}]}),
+    );
+    c.pump(T).unwrap();
+    assert_eq!(tap.join().unwrap(), (Decision::Ignore, Decision::KillAll));
+    assert!(started.elapsed() < Duration::from_secs(2), "stopped at once");
+    let typed: String = h
+        .posted
+        .borrow()
+        .iter()
+        .filter_map(|(_, e)| if let PlannedEvent::Unicode { text } = e { Some(text.clone()) } else { None })
+        .collect();
+    assert_eq!(typed, "hel", "nothing after the interruption");
+}
+
+#[test]
+fn dry_run_types_nothing() {
+    let (mut c, mut brain, h, _) = session_with(Mode::DryRun, false, |_| {}, None);
+    c.capture_once().unwrap();
+    drain(&mut brain);
+    let r =
+        command(&mut brain, &mut c, json!([{"cmd_id": "c1", "line": "type \"lichess.org\"", "frame_seq": 1, "mode": "dry-run"}]));
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    assert!(h.posted.borrow().is_empty() && h.acted.borrow().is_empty());
+}
+
+/// A key line planned on a frame the client no longer keeps still runs (it
+/// has no point to map); a pointer line on that frame is still refused.
+#[test]
+fn a_key_line_outlives_its_frame_a_pointer_line_does_not() {
+    let (mut c, mut brain, _h) = session(Mode::DryRun, false);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "k1", "line": "press return", "frame_seq": 99, "mode": "dry-run"},
+            {"cmd_id": "k2", "line": "type \"lichess.org\"", "frame_seq": 99, "mode": "dry-run"},
+            {"cmd_id": "k3", "line": "click 640 360", "frame_seq": 99, "mode": "dry-run"},
+        ]),
+    );
+    assert_eq!(r[0]["observed"]["via"], json!("dry-run"));
+    assert_eq!(r[1]["observed"]["via"], json!("dry-run"));
+    assert_eq!(r[2]["error"], json!("no_frame_mapping"));
 }

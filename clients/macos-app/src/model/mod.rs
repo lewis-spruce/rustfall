@@ -1,8 +1,12 @@
 //! Everything the app decides without AppKit: settings, history, the
-//! disclosure wording, the companion's motion and the Ember cursor maths.
+//! disclosure wording, the composer's placement and pill, the companion's
+//! motion and the Ember cursor maths.
 
 pub mod buddy;
+pub mod composer;
 pub mod disclosure;
+pub mod dock_geom;
+pub mod flow;
 pub mod history;
 pub mod settings;
 

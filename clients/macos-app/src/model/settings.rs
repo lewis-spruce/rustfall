@@ -15,12 +15,17 @@ pub struct Settings {
     pub brain_url: String,
     pub provider: String,
     pub model: String,
+    /// Decision ("system one") model: auto | openai | local | same.
+    pub decider: String,
     /// "Allow Drive mode".
     pub drive_consent: bool,
     pub confirm_risky: bool,
     /// Seconds a confirmation waits before it counts as no.
     pub countdown: u32,
     pub show_buddy: bool,
+    /// "Show its work": open a site the way a person would (a new tab, typed
+    /// in), not in one instant open. Background and Drive only.
+    pub show_work: bool,
     pub let_model_see_rustfall: bool,
     pub onboarded: bool,
     /// Companies accepted in the disclosure; None before the first acceptance.
@@ -41,10 +46,12 @@ impl Default for Settings {
             brain_url: DEFAULT_BRAIN_URL.into(),
             provider: "Demo".into(),
             model: "demo".into(),
+            decider: "auto".into(),
             drive_consent: false,
             confirm_risky: true,
             countdown: 3,
             show_buddy: true,
+            show_work: true,
             let_model_see_rustfall: false,
             onboarded: false,
             accepted_recipients: None,
@@ -132,7 +139,7 @@ mod tests {
         assert_eq!(store.load(), s);
         std::fs::write(dir.join("s.json"), r#"{"provider":"Gemini"}"#).unwrap();
         let old = store.load();
-        assert_eq!((old.provider.as_str(), old.countdown), ("Gemini", 3));
+        assert_eq!((old.provider.as_str(), old.countdown, old.decider.as_str()), ("Gemini", 3, "auto"));
         // A retired key (follow_cursor) is ignored, not an error.
         std::fs::write(dir.join("s.json"), r#"{"provider":"Gemini","follow_cursor":false}"#).unwrap();
         assert_eq!(store.load().provider, "Gemini");

@@ -128,7 +128,8 @@ pub fn cmd_serve(a: &ServeArgs, io: &mut Io) -> Result<i32, ConfigError> {
             provider: a.provider.clone().unwrap_or_else(|| "fake:demo".into()),
             decider: "fake".into(),
             stt: "fake:search".into(),
-            data_dir: a.data_dir.clone().unwrap_or(defaults.data_dir.clone()),
+            // Hermetic: no tasks.sqlite or memory.json unless a data dir is asked for.
+            data_dir: a.data_dir.clone().unwrap_or_default(),
             ..defaults
         };
         let rt = runtime().map_err(|e| ConfigError(e.to_string()))?;

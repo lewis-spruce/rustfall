@@ -26,6 +26,7 @@ use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
 use crate::safety::{self, Cancel, Decision, GUIDE_REFUSAL, Safety, UserEvent};
 use crate::transport::{Incoming, Transport};
+use crate::typing;
 use crate::ui::{GuideKind, GuideMark, NoUi, Ui, UiEvent};
 
 #[derive(Debug, Clone)]
@@ -38,6 +39,10 @@ pub struct ClientConfig {
     /// Ask before sending, deleting, paying or entering credentials. Off: the
     /// brain never asks (its deny rules still apply).
     pub confirmations: bool,
+    /// Tell the brain the user wants to watch the work: it scripts "open a
+    /// site" as the keys a person would press. Off by default; only a client
+    /// with macOS key bindings sets it.
+    pub show_work: bool,
     /// Stop a running command when the user touches the mouse or keyboard.
     /// None: by mode, on for drive and dry-run, off for background (the user
     /// keeps working while the agent acts inside another app) and guide
@@ -45,6 +50,31 @@ pub struct ClientConfig {
     pub interrupt_on_input: Option<bool>,
     /// An unchanged frame is still sent this often.
     pub heartbeat: Duration,
+    /// Act at a person's pace for a UI that shows it: wait for the cursor to
+    /// arrive before each command. None: no waiting. Typing is a character
+    /// at a time either way (`Pace::TYPING` when None).
+    pub pace: Option<Pace>,
+}
+
+/// How a person would do it: reach the target before acting on it, and
+/// type a letter at a time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pace {
+    /// Wait after announcing where a command acts, while the UI's cursor
+    /// travels there.
+    pub travel: Duration,
+    /// Between typed characters.
+    pub per_char: Duration,
+    /// Longer text types faster, to take at most this long.
+    pub max_typing: Duration,
+}
+
+impl Pace {
+    pub const HUMAN: Pace =
+        Pace { travel: Duration::from_millis(450), per_char: Duration::from_millis(28), max_typing: Duration::from_millis(2500) };
+    /// No waiting for a cursor, but typed text still goes a character at a
+    /// time: an app that is watched or not should see typing, not a paste.
+    pub const TYPING: Pace = Pace { travel: Duration::ZERO, ..Pace::HUMAN };
 }
 
 impl ClientConfig {
@@ -55,8 +85,10 @@ impl ClientConfig {
             scope: CaptureScope::FullScreen { display: 1 },
             drive_consent: false,
             confirmations: true,
+            show_work: false,
             interrupt_on_input: None,
             heartbeat: Duration::from_secs(1),
+            pace: None,
         }
     }
 
@@ -88,8 +120,11 @@ pub struct Client<T: Transport> {
     frames: VecDeque<(u32, Mapping)>,
     guard: FrameGuard,
     tables: VecDeque<(String, Vec<Row>)>,
-    last_table: Option<(Vec<AxElement>, [u32; 2])>,
+    /// The last table sent: its elements, frame size and app.
+    last_table: Option<(Vec<AxElement>, [u32; 2], Option<String>)>,
     table_serial: u32,
+    /// Whole-screen session that sends the frontmost app's tables (set by `start`).
+    front_tables: bool,
     /// Confirmations the UI will answer later, with their deadlines.
     confirms: Vec<(String, Instant)>,
     live: bool,
@@ -121,6 +156,7 @@ impl<T: Transport> Client<T> {
             tables: VecDeque::new(),
             last_table: None,
             table_serial: 0,
+            front_tables: false,
             confirms: Vec::new(),
             live: false,
             log: Vec::new(),
@@ -192,10 +228,14 @@ impl<T: Transport> Client<T> {
         let target_app = self.target_name();
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
         if target_app.is_some() {
-            capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
+            capabilities.push(CAPABILITIES[1].to_string()); // element tables of the bound target
+        } else if self.b.ax.reads_frontmost() {
+            // Whole screen: tables of the frontmost app, for the brain's safety checks.
+            capabilities.extend(CAPABILITIES[1..3].iter().map(|c| c.to_string()));
+            self.front_tables = true;
         }
         if self.ui.plays_voice() {
-            capabilities.extend(CAPABILITIES[2..].iter().map(|c| c.to_string()));
+            capabilities.extend(CAPABILITIES[3..].iter().map(|c| c.to_string()));
         }
         let input_backend = match self.cfg.mode {
             Mode::DryRun => "dry-run".into(),
@@ -213,6 +253,7 @@ impl<T: Transport> Client<T> {
             capabilities,
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
             confirmations: (!self.cfg.confirmations).then_some(false),
+            show_work: self.cfg.show_work.then_some(true),
         };
         self.send(ev::SESSION_CREATE, &create)?;
         let deadline = Instant::now() + timeout;
@@ -226,6 +267,26 @@ impl<T: Transport> Client<T> {
 
     pub fn send_text(&mut self, text: &str) -> Result<(), String> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
+    }
+
+    /// Resume or restart a task (`task.activate`): a paused task, or one that ran out of time.
+    pub fn activate_task(&mut self, task_id: &str) -> Result<(), String> {
+        self.send(ev::TASK_ACTIVATE, &json!({ "task_id": task_id }))
+    }
+
+    /// Ask for what rustfall remembers; the answer is a `memory.state`.
+    pub fn memory_get(&mut self) -> Result<(), String> {
+        self.send(ev::MEMORY_GET, &json!({}))
+    }
+
+    /// Replace the parts given; the answer is a `memory.state`.
+    pub fn memory_set(&mut self, set: &MemorySet) -> Result<(), String> {
+        self.send(ev::MEMORY_SET, set)
+    }
+
+    /// Forget some or all of it; the answer is a `memory.state`.
+    pub fn memory_clear(&mut self, clear: &MemoryClear) -> Result<(), String> {
+        self.send(ev::MEMORY_CLEAR, clear)
     }
 
     /// One chunk of microphone audio: PCM16 24 kHz mono, little endian.
@@ -306,16 +367,46 @@ impl<T: Transport> Client<T> {
             self.frames.pop_front();
         }
         if let Some(target) = self.binding() {
-            self.send_table(target, seq, plan.region, size)?;
+            self.send_table(target, None, seq, plan.region, size)?;
+        } else if self.front_tables {
+            self.send_front_table(seq, plan.region, size)?;
         }
         Ok(true)
     }
 
-    fn send_table(&mut self, target: TargetBinding, seq: u32, region: [f64; 4], size: [u32; 2]) -> Result<(), String> {
-        let tree = self.b.ax.tree(target, region, size)?;
-        let (rows, truncated) = privacy::element_rows(&tree, target, size);
+    /// The frontmost app's table for this frame (whole-screen sessions). An
+    /// app that cannot be read costs the table, never the frame: the brain
+    /// ignores a table older than the frame it plans on, and asks.
+    fn send_front_table(&mut self, seq: u32, region: [f64; 4], size: [u32; 2]) -> Result<(), String> {
+        let Some(front) = self.b.ax.frontmost() else { return Ok(()) };
+        self.send_table(front.binding, Some((front.name, front.bundle)), seq, region, size)
+    }
+
+    fn send_table(
+        &mut self,
+        target: TargetBinding,
+        app: Option<(String, Option<String>)>,
+        seq: u32,
+        region: [f64; 4],
+        size: [u32; 2],
+    ) -> Result<(), String> {
+        let tree = match self.b.ax.tree(target, region, size) {
+            Ok(tree) => tree,
+            // The frontmost app may refuse a read (no permission, a sandboxed app): no table, the frame stands.
+            Err(e) if app.is_some() => {
+                self.note(format!("no element table: {e}"));
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        };
+        let (rows, truncated) =
+            if app.is_some() { privacy::front_rows(&tree, target, size) } else { privacy::element_rows(&tree, target, size) };
         let elements: Vec<AxElement> = rows.iter().map(|(e, _)| e.clone()).collect();
-        if self.last_table.as_ref() == Some(&(elements.clone(), size))
+        let (app, bundle) = match app {
+            Some((name, bundle)) => (Some(name), bundle),
+            None => (None, None),
+        };
+        if self.last_table.as_ref() == Some(&(elements.clone(), size, app.clone()))
             && let Some((table, held)) = self.tables.back_mut()
         {
             // Same table: keep the fresher handles under the same id.
@@ -323,7 +414,16 @@ impl<T: Transport> Client<T> {
             let table = table.clone();
             return self.send(
                 ev::AX_ELEMENTS,
-                &AxElements { table, frame_seq: seq, frame: size, elements: None, truncated: None, unchanged: Some(true) },
+                &AxElements {
+                    table,
+                    frame_seq: seq,
+                    frame: size,
+                    app,
+                    bundle: None,
+                    elements: None,
+                    truncated: None,
+                    unchanged: Some(true),
+                },
             );
         }
         self.table_serial += 1;
@@ -332,13 +432,15 @@ impl<T: Transport> Client<T> {
         while self.tables.len() > KEEP_TABLES {
             self.tables.pop_front();
         }
-        self.last_table = Some((elements.clone(), size));
+        self.last_table = Some((elements.clone(), size, app.clone()));
         self.send(
             ev::AX_ELEMENTS,
             &AxElements {
                 table,
                 frame_seq: seq,
                 frame: size,
+                app,
+                bundle,
                 elements: Some(elements),
                 truncated: truncated.then_some(true),
                 unchanged: None,
@@ -416,6 +518,8 @@ impl<T: Transport> Client<T> {
             BrainEvent::ConfirmRequest(r) => self.confirm(r)?,
             BrainEvent::AxQuery(q) => self.answer_query(q)?,
             BrainEvent::TaskUpdated(t) => self.emit(UiEvent::Task(t.clone())),
+            BrainEvent::TaskInput(i) => self.emit(UiEvent::TaskInput(i.clone())),
+            BrainEvent::MemoryState(m) => self.emit(UiEvent::Memory(m.clone())),
             BrainEvent::Ink(i) => {
                 let mapping = self.frames.back().map(|(_, m)| *m);
                 self.emit(UiEvent::Ink { ink: i.clone(), mapping });
@@ -511,8 +615,14 @@ impl<T: Transport> Client<T> {
                 cut = Some(i);
                 break;
             }
-            self.announce(c);
-            let r = self.execute(c, &cancel);
+            let lands = self.announce(c);
+            let travel = self.cfg.pace.filter(|_| lands).map_or(Ok(()), |p| cancel.sleep(p.travel));
+            let r = match travel {
+                Ok(()) => self.execute(c, &cancel),
+                Err(error) => {
+                    CommandResult { cmd_id: c.cmd_id.clone(), ok: false, at: self.now(), error: Some(error), observed: None }
+                }
+            };
             if live && cancel.is_cancelled() || r.error.as_deref() == Some(safety::INTERRUPTED) {
                 cut = Some(i);
                 break;
@@ -562,20 +672,36 @@ impl<T: Transport> Client<T> {
         released
     }
 
-    /// Tell the UI which command runs next and, for a pointer command, where
-    /// (global points), so an overlay can show where it will act.
-    fn announce(&mut self, c: &WireCommand) {
-        let at = match lines::parse(&c.line) {
-            Ok(
-                Line::Click { x, y, .. }
-                | Line::Double { x, y }
-                | Line::Move { x, y }
-                | Line::Scroll { x, y, .. }
-                | Line::Drag { x1: x, y1: y, .. },
-            ) => self.mapping_for(c).and_then(|m| m.to_global(x, y).ok()),
-            _ => None,
-        };
+    /// Tell the UI which command runs next and where on screen it acts
+    /// (global points), so an overlay can show it: the point of a pointer
+    /// line, the element of an element line, the focused field for keys.
+    /// True when the UI was told a point.
+    fn announce(&mut self, c: &WireCommand) -> bool {
+        let line = lines::parse(&c.line).ok();
+        let at = line.as_ref().and_then(|l| self.where_acts(c, l));
         self.emit(UiEvent::Command { cmd_id: c.cmd_id.clone(), line: c.line.clone(), at });
+        at.is_some()
+    }
+
+    fn where_acts(&mut self, c: &WireCommand, line: &Line) -> Option<(f64, f64)> {
+        if let Some((x, y)) = line.point() {
+            return self.mapping_for(c)?.to_global(x, y).ok();
+        }
+        match line {
+            Line::PressElement { .. } | Line::TypeElement { .. } | Line::FocusElement { .. } => {
+                let r = c.element.as_ref()?;
+                let (_, table) = self.tables.iter().find(|(t, _)| *t == r.table)?;
+                let (el, _) = table.iter().find(|(e, _)| e.n == Some(r.n))?;
+                let m = self.mapping_for(c).or_else(|| self.frames.back().map(|(_, m)| *m))?;
+                let (x, y) = m.clamp(el.x + el.w / 2, el.y + el.h / 2);
+                m.to_global(x, y).ok()
+            }
+            Line::Type { .. } | Line::Press { .. } | Line::Hold { .. } => {
+                let [x, y, w, h] = self.b.ax.focused(self.binding())?;
+                Some((x + w / 2.0, y + h / 2.0))
+            }
+            _ => None,
+        }
     }
 
     fn execute(&mut self, c: &WireCommand, cancel: &Cancel) -> CommandResult {
@@ -610,7 +736,7 @@ impl<T: Transport> Client<T> {
             _ => {}
         }
         let target = self.binding();
-        safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent, target.is_some())?;
+        safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent)?;
         if line.is_show() {
             return self.run_show(c, &line);
         }
@@ -620,14 +746,52 @@ impl<T: Transport> Client<T> {
         if line.is_element() {
             return self.run_element(c, &line, cancel);
         }
-        let mapping = self.mapping_for(c).ok_or("no_frame_mapping")?;
+        // A pointer line needs the exact frame it was planned on (its pixels
+        // mean nothing on another). A key or typing line has no point: the
+        // newest mapping does, however many frames went by while it waited.
+        let mapping = match line.point() {
+            Some(_) => self.mapping_for(c),
+            None => self.mapping_for(c).or_else(|| self.frames.back().map(|(_, m)| *m)),
+        }
+        .ok_or("no_frame_mapping")?;
         if self.cfg.mode == Mode::DryRun {
             let events = plan::plan(&line, &mapping)?;
             let planned: Vec<String> = events.iter().map(ToString::to_string).collect();
             return Ok(json!({ "via": "dry-run", "planned": planned }));
         }
+        if let Line::Type { text } = &line {
+            let pace = self.cfg.pace.unwrap_or(Pace::TYPING);
+            return self.type_paced(text, &mapping, target, cancel, pace);
+        }
         let events = plan::plan_held(&line, &mapping, &self.b.input.held())?;
         let via = self.b.input.post(&events, self.cfg.mode, target, cancel)?;
+        Ok(json!({ "via": via }))
+    }
+
+    /// Type a character at a time, as a person would (see [`typing`]). The
+    /// stop check runs before every character, so Esc or the user's own
+    /// input cuts a word short, and the UI is told every few characters so
+    /// the cursor can tap along.
+    fn type_paced(
+        &mut self,
+        text: &str,
+        mapping: &Mapping,
+        target: Option<TargetBinding>,
+        cancel: &Cancel,
+        pace: Pace,
+    ) -> Result<Value, String> {
+        let mut via = "";
+        let mut typed = 0usize;
+        for (gap, chunk) in typing::schedule(text, pace.per_char, pace.max_typing) {
+            cancel.sleep(gap)?;
+            let events = plan::plan_held(&Line::Type { text: chunk.clone() }, mapping, &self.b.input.held())?;
+            via = self.b.input.post(&events, self.cfg.mode, target, cancel)?;
+            let before = typed;
+            typed += chunk.chars().count();
+            if typed / 3 > before / 3 {
+                self.emit(UiEvent::Typing);
+            }
+        }
         Ok(json!({ "via": via }))
     }
 
@@ -718,8 +882,37 @@ impl<T: Transport> Client<T> {
         }
         let handle = handle.ok_or("stale_target")?;
         cancel.check()?;
-        let via = self.b.ax.act(target, &current, &handle, &action, cancel)?;
+        let via = match &action {
+            AxAction::Insert(text) => self.insert_paced(target, &current, &handle, text, cancel)?,
+            _ => self.b.ax.act(target, &current, &handle, &action, cancel)?,
+        };
         Ok(json!({ "via": via, "element": read_back }))
+    }
+
+    /// `type #N "text"`: focus the field once, then put the text in a
+    /// character at a time on the same schedule as typed keys, so an app
+    /// that takes text by accessibility is not handed it in one go.
+    fn insert_paced(
+        &mut self,
+        target: TargetBinding,
+        element: &AxElement,
+        handle: &ElementHandle,
+        text: &str,
+        cancel: &Cancel,
+    ) -> Result<&'static str, String> {
+        let pace = self.cfg.pace.unwrap_or(Pace::TYPING);
+        let mut via = self.b.ax.act(target, element, handle, &AxAction::Focus, cancel)?;
+        let mut typed = 0usize;
+        for (gap, chunk) in typing::schedule(text, pace.per_char, pace.max_typing) {
+            cancel.sleep(gap)?;
+            let n = chunk.chars().count();
+            via = self.b.ax.act(target, element, handle, &AxAction::Insert(chunk), cancel)?;
+            if (typed + n) / 3 > typed / 3 {
+                self.emit(UiEvent::Typing);
+            }
+            typed += n;
+        }
+        Ok(via)
     }
 
     // ------------------------------------------------------------ user input

@@ -113,6 +113,9 @@ pub fn to_ax(a: &AxRaw, m: &ShotMapping, owner: &dyn Fn(i32) -> Option<TargetBin
         enabled: a.enabled,
         secure,
         owner: owner(a.pid),
+        // The brain's safety rules read the platform role and the secure marker.
+        ax_role: named.then(|| a.role.clone()).filter(|r| !r.is_empty()),
+        subrole: Some(a.subrole.clone()).filter(|s| !s.is_empty()),
         rect,
         children: if secure || is_text(&a.role) { Vec::new() } else { a.children.iter().map(|c| to_ax(c, m, owner)).collect() },
         // `MacAccessibility::tree` puts the AX handle on each node.

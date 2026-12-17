@@ -32,6 +32,7 @@ pub struct Harness {
     pub killswitch: Arc<KillSwitch>,
     pub fake: Option<Arc<FakeDecider>>,
     pub clock: SessionClock,
+    pub ring: Arc<FrameRing>,
 }
 
 impl Harness {
@@ -115,11 +116,11 @@ pub fn make(scripts: &[&str], mut o: Opts) -> Harness {
     let executor = Arc::new(Executor::new(Box::new(backend.clone()), clock, Some(ks.clone()), false));
     let mut gate = SafetyGate::new(Some(decider.clone()));
     (o.gate)(&mut gate);
-    let frames: Arc<dyn FrameSource> = ring;
+    let frames: Arc<dyn FrameSource> = ring.clone();
     let sink: Arc<dyn CommandSink> = executor.clone();
     let mut brain = Brain::new(Arc::new(provider), Some(decider), frames, sink, Arc::new(gate), clock, o.cfg).expect("brain");
     brain.killswitch = ks.clone();
     brain.print = Arc::new(|_m: &str| {});
     brain.pointer = o.pointer;
-    Harness { brain, calls, timing, backend, executor, killswitch: ks, fake: o.fake, clock }
+    Harness { brain, calls, timing, backend, executor, killswitch: ks, fake: o.fake, clock, ring }
 }

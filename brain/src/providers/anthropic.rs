@@ -38,7 +38,9 @@ pub fn build_payload(model: &str, messages: &[Message], images: &[Frame], max_to
     }
     let mut payload = json!({"model": model, "max_tokens": max_tokens, "messages": convo, "stream": true});
     if !system.is_empty() {
-        payload["system"] = Value::String(system);
+        // The system prompt is byte-stable for a session: mark it as a cache
+        // breakpoint so every later turn reads it from the prompt cache.
+        payload["system"] = json!([{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]);
     }
     payload
 }
@@ -106,8 +108,12 @@ impl Provider for AnthropicProvider {
                         }
                     }
                     Some("message_start") => {
-                        let n = ev.get("message").and_then(|m| m.get("usage")).and_then(|u| u.get("input_tokens")).and_then(Value::as_i64);
-                        timing.lock().unwrap().input_tokens = n;
+                        let usage = ev.get("message").and_then(|m| m.get("usage"));
+                        let n = |k: &str| usage.and_then(|u| u.get(k)).and_then(Value::as_i64);
+                        let mut t = timing.lock().unwrap();
+                        t.input_tokens = n("input_tokens");
+                        t.cache_read_tokens = n("cache_read_input_tokens");
+                        t.cache_write_tokens = n("cache_creation_input_tokens");
                     }
                     Some("message_delta") => {
                         let n = ev.get("usage").and_then(|u| u.get("output_tokens")).and_then(Value::as_i64);

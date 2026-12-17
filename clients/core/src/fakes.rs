@@ -10,7 +10,7 @@ use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 use crate::backend::{
-    Accessibility, AxAction, Backends, Capture, Change, ElementHandle, Frame, Input, OpenHow, OpenKind, Opener,
+    Accessibility, AxAction, Backends, Capture, Change, ElementHandle, Frame, Frontmost, Input, OpenHow, OpenKind, Opener,
 };
 use crate::lines::Button;
 use crate::plan::PlannedEvent;
@@ -85,6 +85,10 @@ pub struct FakeAccessibility {
     /// (name from the handle acted on, action).
     pub acted: Rc<RefCell<Vec<(String, AxAction)>>>,
     pub reads: Rc<RefCell<Vec<TargetBinding>>>,
+    /// The focused element's frame in global points, if any.
+    pub focus: Rc<RefCell<Option<[f64; 4]>>>,
+    /// The app in front. None: the backend cannot tell (no whole-screen tables).
+    pub front: Rc<RefCell<Option<Frontmost>>>,
 }
 
 fn with_handles(n: &AxNode) -> AxNode {
@@ -97,6 +101,12 @@ fn with_handles(n: &AxNode) -> AxNode {
 }
 
 impl Accessibility for FakeAccessibility {
+    fn reads_frontmost(&self) -> bool {
+        self.front.borrow().is_some()
+    }
+    fn frontmost(&mut self) -> Option<Frontmost> {
+        self.front.borrow().clone()
+    }
     fn tree(&mut self, target: TargetBinding, _region: [f64; 4], _frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
         self.reads.borrow_mut().push(target);
         Ok(self.tree.borrow().iter().map(with_handles).collect())
@@ -117,6 +127,9 @@ impl Accessibility for FakeAccessibility {
             AxAction::Focus => "ax-focus",
             AxAction::Insert(_) => "ax-insert",
         })
+    }
+    fn focused(&mut self, _target: Option<TargetBinding>) -> Option<[f64; 4]> {
+        *self.focus.borrow()
     }
 }
 
@@ -241,6 +254,8 @@ pub struct FakeHandles {
     pub tree: Rc<RefCell<Vec<AxNode>>>,
     pub acted: Rc<RefCell<Vec<(String, AxAction)>>>,
     pub ax_reads: Rc<RefCell<Vec<TargetBinding>>>,
+    pub focus: Rc<RefCell<Option<[f64; 4]>>>,
+    pub front: Rc<RefCell<Option<Frontmost>>>,
     pub posted: Rc<RefCell<Vec<(Mode, PlannedEvent)>>>,
     pub held: Rc<RefCell<Vec<String>>>,
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
@@ -268,6 +283,8 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         tree: ax.tree.clone(),
         acted: ax.acted.clone(),
         ax_reads: ax.reads.clone(),
+        focus: ax.focus.clone(),
+        front: ax.front.clone(),
         posted: input.posted.clone(),
         held: input.held.clone(),
         released: input.released.clone(),

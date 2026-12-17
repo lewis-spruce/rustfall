@@ -23,7 +23,7 @@
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out"],
+  "x-capabilities": ["ax.query", "ax.elements", "ax.elements.frontmost", "live", "voice.out"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "bad_command", "guide_mode", "off_target_app", "open_not_found", "open_failed", "open_timeout"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay", "workspace"],
   "$ref": "#/$defs/Envelope",
@@ -36,10 +36,10 @@
         "type": {"enum": [
           "session.create", "input.text.append", "input.audio.end", "computer.command.results", "computer.input.nack",
           "task.activate", "task.dismiss", "task.finish", "confirm.reply", "client.state", "media.frame.meta",
-          "live.start", "live.stop", "ax.result", "ax.elements",
+          "live.start", "live.stop", "ax.result", "ax.elements", "memory.get", "memory.set", "memory.clear",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
           "computer.safety.finished", "confirm.request", "ink.draw", "say", "task.updated", "clock.report", "error",
-          "live.state", "live.transcript", "live.activity", "ax.query"
+          "live.state", "live.transcript", "live.activity", "ax.query", "memory.state", "task.input"
         ]},
         "id": {"type": "string", "minLength": 1, "maxLength": 128},
         "session": {"type": ["string", "null"], "maxLength": 128},
@@ -57,7 +57,9 @@
         {"if": {"properties": {"type": {"const": "client.state"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/ClientState"}}}},
         {"if": {"properties": {"type": {"const": "media.frame.meta"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/FrameMeta"}}}},
         {"if": {"properties": {"type": {"const": "live.start"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/LiveStart"}}}},
-        {"if": {"properties": {"type": {"const": "live.stop"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/Empty"}}}},
+        {"if": {"properties": {"type": {"enum": ["live.stop", "memory.get"]}}}, "then": {"properties": {"data": {"$ref": "#/$defs/Empty"}}}},
+        {"if": {"properties": {"type": {"const": "memory.set"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/MemorySet"}}}},
+        {"if": {"properties": {"type": {"const": "memory.clear"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/MemoryClear"}}}},
         {"if": {"properties": {"type": {"const": "ax.result"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AXResult"}}}},
         {"if": {"properties": {"type": {"const": "ax.elements"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AXElements"}}}},
         {"if": {"properties": {"type": {"const": "session.created"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/SessionCreated"}}}},
@@ -73,7 +75,9 @@
         {"if": {"properties": {"type": {"const": "live.state"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveState"}}}},
         {"if": {"properties": {"type": {"const": "live.transcript"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveTranscript"}}}},
         {"if": {"properties": {"type": {"const": "live.activity"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveActivity"}}}},
-        {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}}
+        {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}},
+        {"if": {"properties": {"type": {"const": "memory.state"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/MemoryState"}}}},
+        {"if": {"properties": {"type": {"const": "task.input"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/TaskInput"}}}}
       ]
     },
     "BrainEnvelope": {
@@ -81,7 +85,7 @@
       "required": ["type", "id", "session", "ts", "data"]
     },
     "Empty": {
-      "x-events": ["input.audio.end", "live.stop"], "x-direction": "client-to-brain",
+      "x-events": ["input.audio.end", "live.stop", "memory.get"], "x-direction": "client-to-brain",
       "type": "object", "additionalProperties": false, "properties": {},
       "examples": [{}]
     },
@@ -91,7 +95,7 @@
 
     "SessionCreate": {
       "x-events": ["session.create"], "x-direction": "client-to-brain",
-      "description": "First event of every session. capture \"screen\" (the default) sends the full display; \"app\" (Private mode) only target_app's windows. Without capture, a client that names target_app is treated as \"app\" (older clients). confirmations false: the brain never asks for confirmation (deny rules still apply). Guide explains and points, never acts.",
+      "description": "First event of every session. capture \"screen\" (the default) sends the full display; \"app\" (Private mode) only target_app's windows. Without capture, a client that names target_app is treated as \"app\" (older clients). confirmations false: the brain never asks for confirmation (deny rules still apply). Guide explains and points, never acts. show_work true: the user wants to watch the work, so in background or drive mode an instant \"open <web address>\" is scripted as what a person does (the default browser to the front, cmd+t, type the address, Return) and the planner is told to visit sites that way; the client must be on macOS key bindings and act at a person's pace. Absent or false: instant open runs as one command.",
       "type": "object",
       "required": ["mode", "modes"],
       "additionalProperties": false,
@@ -105,7 +109,8 @@
         "capabilities": {"type": "array", "items": {"type": "string"}},
         "drive_consent": {"type": "boolean"},
         "capture": {"enum": ["screen", "app"]},
-        "confirmations": {"type": "boolean"}
+        "confirmations": {"type": "boolean"},
+        "show_work": {"type": "boolean"}
       },
       "examples": [{"client": "rustfall.app/0.2", "displays": [{"id": 1, "width_pt": 1512, "height_pt": 982, "scale": 2, "origin": [0, 0]}], "modes": ["dry-run"], "mode": "dry-run", "input_backend": "dry-run", "capabilities": ["ax.query", "ax.elements", "live", "voice.out"]}]
     },
@@ -125,9 +130,27 @@
     },
     "InputTextAppend": {
       "x-events": ["input.text.append"], "x-direction": "client-to-brain",
+      "description": "A task, or, while a task runs, more for it. While one runs the brain steers the running task with the text (task.input steered) unless it is a new task: text that starts with also, after that, afterwards or when you're done, or queue true, is queued and runs after the current one (task.input queued, task.updated state queued). queue false always steers. Idle: the text starts a task.",
       "type": "object", "required": ["text"], "additionalProperties": false,
-      "properties": {"text": {"type": "string"}},
-      "examples": [{"text": "show me a dry run"}]
+      "properties": {"text": {"type": "string"}, "queue": {"type": "boolean"}},
+      "examples": [{"text": "show me a dry run"}, {"text": "also open the calendar", "queue": true}]
+    },
+    "MemorySet": {
+      "x-events": ["memory.set"], "x-direction": "client-to-brain",
+      "description": "Replace what the user remembers. Each field given replaces that part; the brain answers with memory.state holding what was stored after limits (preferences 2000 characters in all; 10 apps, 5 lines of 200 characters each) and cleaning (code fences, role tags and chat-template tokens removed). App keys are case-insensitive and ignore .app. Only the user writes memory; the model cannot.",
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "preferences": {"type": "array", "items": {"type": "string"}, "maxItems": 100},
+        "app_notes": {"type": "object", "maxProperties": 50, "additionalProperties": {"type": "array", "items": {"type": "string"}, "maxItems": 50}}
+      },
+      "examples": [{"preferences": ["Use British English"], "app_notes": {"Mail": ["Sign emails with Best, Sam"]}}]
+    },
+    "MemoryClear": {
+      "x-events": ["memory.clear"], "x-direction": "client-to-brain",
+      "description": "Forget memory: scope all (the default), preferences or app_notes (one app's with app). The brain answers with memory.state.",
+      "type": "object", "additionalProperties": false,
+      "properties": {"scope": {"enum": ["all", "preferences", "app_notes"]}, "app": {"type": "string", "maxLength": 256}},
+      "examples": [{"scope": "app_notes", "app": "Mail"}]
     },
     "CommandResults": {
       "x-events": ["computer.command.results"], "x-direction": "client-to-brain",
@@ -171,7 +194,7 @@
     },
     "ClientState": {
       "x-events": ["client.state"], "x-direction": "client-to-brain",
-      "description": "Sent on change. With a target app, frontmost_app is the target's name or null: another app's name is never sent.",
+      "description": "Sent on change. With a target app, frontmost_app is the target's name or null: another app's name is never sent. A whole-screen client with ax.elements.frontmost sends the frontmost app's name.",
       "type": "object", "required": ["held", "pointer"], "additionalProperties": false,
       "properties": {
         "held": {"type": "array", "items": {"type": "string"}},
@@ -207,7 +230,7 @@
     },
     "AXElement": {
       "x-direction": "client-to-brain",
-      "description": "One element of the target app. Secure (password) fields and everything under them are never listed.",
+      "description": "One element of the target app (a whole-screen client: of the frontmost app). A secure (password) field never carries a value and nothing under it is listed; a whole-screen client lists the field itself with subrole AXSecureTextField, so the brain asks before typing into it.",
       "type": "object", "required": ["role", "x", "y", "w", "h"], "additionalProperties": false,
       "properties": {
         "n": {"type": "integer", "minimum": 1},
@@ -218,6 +241,8 @@
         "id": {"type": "string"},
         "value": {"type": "string"},
         "enabled": {"type": "boolean"},
+        "ax_role": {"type": "string", "maxLength": 64, "description": "The platform role (macOS: AXTextField) when role is the normalized one. The brain's safety rules read it."},
+        "subrole": {"type": "string", "maxLength": 64, "description": "The platform subrole; AXSecureTextField marks a password field."},
         "x": {"type": "integer"}, "y": {"type": "integer"}, "w": {"type": "integer"}, "h": {"type": "integer"}
       },
       "examples": [{"n": 2, "role": "field", "placeholder": "Search", "enabled": false, "x": 10, "y": 20, "w": 200, "h": 24}]
@@ -236,12 +261,14 @@
     },
     "AXElements": {
       "x-events": ["ax.elements"], "x-direction": "client-to-brain",
-      "description": "Only from a client bound to one target app (pid plus start time).",
+      "description": "From a client bound to one target app (pid plus start time), or, with the ax.elements.frontmost capability, from a whole-screen client: then the table is of the frontmost app and names it in app. The brain uses a whole-screen table only for safety checks, only while app is the frontmost app and the table is for the newest frame.",
       "type": "object", "required": ["table", "frame_seq", "frame"], "additionalProperties": false,
       "properties": {
         "table": {"type": "string"},
         "frame_seq": {"type": "integer", "minimum": 0, "maximum": 4294967295},
         "frame": {"$ref": "#/$defs/Size"},
+        "app": {"type": "string", "minLength": 1, "maxLength": 256, "description": "The app the table was read from. Required from a whole-screen client."},
+        "bundle": {"type": "string", "maxLength": 256},
         "elements": {"type": "array", "maxItems": 150, "items": {"$ref": "#/$defs/AXElement"}},
         "truncated": {"type": "boolean"},
         "unchanged": {"type": "boolean"}
@@ -340,11 +367,36 @@
       "type": "object", "required": ["task_id", "state", "title"], "additionalProperties": false,
       "properties": {
         "task_id": {"type": ["integer", "string"]},
-        "state": {"enum": ["active", "queued", "done", "stopped"]},
+        "state": {"enum": ["active", "queued", "paused", "done", "stopped", "declined"]},
         "title": {"type": "string"},
-        "notes": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}]}
+        "notes": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}]},
+        "outcome": {"type": "string", "description": "How the run ended: done, unverified, stuck, error, timeout, max_turns, stopped or declined."}
       },
-      "examples": [{"task_id": 1, "state": "active", "title": "show me a dry run", "notes": []}]
+      "description": "paused: it was running when rustfall quit; it never restarts on its own, task.activate resumes it. declined: the user said no to a confirmation, which ends the run.",
+      "examples": [{"task_id": 1, "state": "active", "title": "show me a dry run", "notes": []}, {"task_id": 2, "state": "stopped", "title": "tidy the desktop", "notes": ["I'm stuck and have stopped: my last steps changed nothing on the screen."], "outcome": "stuck"}]
+    },
+    "TaskInput": {
+      "x-events": ["task.input"], "x-direction": "brain-to-client",
+      "description": "What the brain did with text that arrived while a task was running: steered the running task, or queued a new one (position 1 runs next).",
+      "type": "object", "required": ["action", "text"], "additionalProperties": false,
+      "properties": {
+        "task_id": {"type": ["integer", "string", "null"]},
+        "action": {"enum": ["steered", "queued"]},
+        "text": {"type": "string"},
+        "position": {"type": "integer", "minimum": 1}
+      },
+      "examples": [{"task_id": 3, "action": "queued", "text": "open the calendar", "position": 1}]
+    },
+    "MemoryState": {
+      "x-events": ["memory.state"], "x-direction": "brain-to-client",
+      "description": "The user's memory, sent after memory.get, memory.set and memory.clear.",
+      "type": "object", "required": ["preferences", "app_notes"], "additionalProperties": false,
+      "properties": {
+        "preferences": {"type": "array", "items": {"type": "string"}},
+        "app_notes": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
+        "limits": {"type": "object"}
+      },
+      "examples": [{"preferences": ["Use British English"], "app_notes": {"mail": ["Sign emails with Best, Sam"]}, "limits": {"preferences_chars": 2000, "apps": 10, "app_lines": 5, "app_line_chars": 200}}]
     },
     "ClockReport": {
       "x-events": ["clock.report"], "x-direction": "brain-to-client",

@@ -23,11 +23,16 @@ pub struct Provider {
     pub vendor: &'static str,
     /// Keychain account = env var name.
     pub key_account: Option<&'static str>,
-    pub default_model: &'static str,
+    /// Model ids offered in Settings; the first is the default.
+    pub models: &'static [&'static str],
     pub key_hint: &'static str,
 }
 
 impl Provider {
+    pub fn default_model(&self) -> &'static str {
+        self.models[0]
+    }
+
     /// Replays a fixed script without looking at the screen: dry run only.
     pub fn scripted(&self) -> bool {
         self.vendor == "fake"
@@ -41,49 +46,49 @@ pub const PROVIDERS: [Provider; 7] = [
         name: "OpenRouter",
         vendor: "openrouter",
         key_account: Some("OPENROUTER_API_KEY"),
-        default_model: "google/gemini-3.1-flash-lite",
+        models: &["google/gemini-3.1-flash-lite", "anthropic/claude-haiku-5.5", "google/gemini-2.5-flash"],
         key_hint: "One key for many models: openrouter.ai/keys",
     },
     Provider {
         name: "OpenAI",
         vendor: "openai",
         key_account: Some("OPENAI_API_KEY"),
-        default_model: "gpt-6-luna",
+        models: &["gpt-6-luna", "gpt-6.1-terra", "gpt-4.1"],
         key_hint: "platform.openai.com/api-keys",
     },
     Provider {
         name: "Anthropic",
         vendor: "anthropic",
         key_account: Some("ANTHROPIC_API_KEY"),
-        default_model: "claude-haiku-5-5",
+        models: &["claude-haiku-5-5"],
         key_hint: "console.anthropic.com/settings/keys",
     },
     Provider {
         name: "Gemini",
         vendor: "gemini",
         key_account: Some("GEMINI_API_KEY"),
-        default_model: "gemini-3.1-flash-lite",
+        models: &["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-2.5-flash"],
         key_hint: "aistudio.google.com/apikey",
     },
     Provider {
         name: "Local",
         vendor: "ollama",
         key_account: None,
-        default_model: "qwen2.5vl:7b",
+        models: &["qwen2.5vl:7b", "llava"],
         key_hint: "Runs on this Mac with Ollama, no key needed",
     },
     Provider {
         name: CHATGPT_PROVIDER_NAME,
         vendor: "chatgpt",
         key_account: None,
-        default_model: "default",
+        models: &["default"],
         key_hint: "Uses your own Codex CLI (codex login), no API key",
     },
     Provider {
         name: "Demo",
         vendor: "fake",
         key_account: None,
-        default_model: "demo",
+        models: &["demo"],
         key_hint: "A scripted model for a first look: no key, no network",
     },
 ];
@@ -254,7 +259,35 @@ pub fn redact(text: &str, secrets: &[&str]) -> String {
 pub fn spec(provider_name: &str, model: &str) -> String {
     let p = provider(provider_name);
     let m = model.trim();
-    format!("{}:{}", p.vendor, if m.is_empty() { p.default_model } else { m })
+    format!("{}:{}", p.vendor, if m.is_empty() { p.default_model() } else { m })
+}
+
+/// Decision ("system one") models the app offers: setting id, title, note.
+pub const DECIDERS: [(&str, &str, &str); 4] = [
+    ("auto", "Automatic", "OpenAI gpt-6-luna when an OpenAI key is saved, else offline rules."),
+    ("openai", "OpenAI gpt-6-luna", "Fast risk checks and verification through OpenAI."),
+    ("local", "Offline (local rules)", "Heuristics on this Mac: no key, no network."),
+    ("same", "Same as main model", "The main model answers the checks: slower, no other company."),
+];
+
+/// Why a decision model cannot be picked now; None when it can.
+pub fn decider_unavailable(id: &str, provider_name: &str, openai_key: bool) -> Option<&'static str> {
+    match id {
+        "openai" if !openai_key => Some("Save an OpenAI key first."),
+        "same" if provider(provider_name).scripted() => Some("Not with the Demo model."),
+        _ => None,
+    }
+}
+
+/// The brain's `--decider` for a setting; None keeps the brain's default
+/// (OpenAI when its key is set, else `local`).
+pub fn decider_spec(id: &str, provider_name: &str, model: &str) -> Option<String> {
+    match id {
+        "openai" => Some("openai:gpt-6-luna".into()),
+        "local" => Some("local".into()),
+        "same" if !provider(provider_name).scripted() => Some(format!("structured:{}", spec(provider_name, model))),
+        _ => None,
+    }
 }
 
 struct UrlParts<'a> {
@@ -335,17 +368,21 @@ pub fn brain_next_to(bundle_path: &str) -> Option<String> {
 
 /// Pick the command: the native brain `brain.json` names, else the one next
 /// to the app bundle. Both run `rustfall serve --host H --port P --provider
-/// SPEC`. `exists` is injected for tests.
+/// SPEC [--decider SPEC]`. `exists` is injected for tests.
 pub fn command(
     install: Option<&Install>,
     bundle_path: &str,
     host: &str,
     port: u16,
     provider_spec: &str,
+    decider: Option<&str>,
     exists: &dyn Fn(&str) -> bool,
 ) -> Result<Command, String> {
-    let arguments: Vec<String> =
+    let mut arguments: Vec<String> =
         ["serve", "--host", host, "--port", &port.to_string(), "--provider", provider_spec].map(String::from).into();
+    if let Some(d) = decider {
+        arguments.extend(["--decider".into(), d.into()]);
+    }
     install
         .and_then(|i| i.brain.clone())
         .into_iter()
@@ -387,6 +424,39 @@ mod tests {
         assert_eq!(spec("openai", "gpt-6-luna"), "openai:gpt-6-luna");
         assert_eq!(key_accounts(), ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"]);
         assert_eq!(provider("Demo").key_account, None);
+    }
+
+    #[test]
+    fn model_lists_start_with_the_default_and_have_no_duplicates() {
+        for p in PROVIDERS {
+            assert!(!p.models.is_empty(), "{}", p.name);
+            let mut seen = p.models.to_vec();
+            seen.sort();
+            seen.dedup();
+            assert_eq!(seen.len(), p.models.len(), "{}", p.name);
+            assert_eq!(spec(p.name, ""), format!("{}:{}", p.vendor, p.models[0]));
+            for m in p.models {
+                assert_eq!(spec(p.name, m), format!("{}:{m}", p.vendor));
+            }
+        }
+        assert_eq!(provider("OpenAI").default_model(), "gpt-6-luna");
+        // A custom id is passed through as typed.
+        assert_eq!(spec("OpenAI", " my-tuned-model "), "openai:my-tuned-model");
+    }
+
+    #[test]
+    fn decider_setting_becomes_the_brains_flag() {
+        assert_eq!(decider_spec("auto", "OpenAI", "gpt-6-luna"), None);
+        assert_eq!(decider_spec("bogus", "OpenAI", ""), None);
+        assert_eq!(decider_spec("openai", "Anthropic", "").as_deref(), Some("openai:gpt-6-luna"));
+        assert_eq!(decider_spec("local", "OpenAI", "").as_deref(), Some("local"));
+        assert_eq!(decider_spec("same", "Gemini", "").as_deref(), Some("structured:gemini:gemini-3.1-flash-lite"));
+        assert_eq!(decider_spec("same", "Local", "llava").as_deref(), Some("structured:ollama:llava"));
+        assert_eq!(decider_spec("same", "Demo", "demo"), None);
+        assert_eq!(decider_unavailable("openai", "OpenAI", false), Some("Save an OpenAI key first."));
+        assert_eq!(decider_unavailable("openai", "OpenAI", true), None);
+        assert!(decider_unavailable("same", "Demo", true).is_some());
+        assert!(DECIDERS.iter().all(|(id, ..)| decider_unavailable(id, "Anthropic", true).is_none()));
     }
 
     #[test]
@@ -480,7 +550,7 @@ mod tests {
     const APP: &str = "/src/rustfall/clients/macos-app/build/rustfall.app";
 
     fn cmd(install: Option<Install>, files: &[&str]) -> Result<Command, String> {
-        command(install.as_ref(), APP, "127.0.0.1", 8765, "fake:demo", &|p| files.contains(&p))
+        command(install.as_ref(), APP, "127.0.0.1", 8765, "fake:demo", None, &|p| files.contains(&p))
     }
 
     #[test]
@@ -491,6 +561,8 @@ mod tests {
         assert_eq!(c.arguments, ["serve", "--host", "127.0.0.1", "--port", "8765", "--provider", "fake:demo"]);
         // Named but missing, and nothing next to the app: not installed.
         assert_eq!(cmd(Some(native), &[]), Err(NOT_INSTALLED_MESSAGE.into()));
+        let with = command(None, APP, "h", 1, "openai:gpt-6-luna", Some("local"), &|_| true).unwrap();
+        assert_eq!(with.arguments[6..], ["openai:gpt-6-luna", "--decider", "local"]);
         // An older brain.json with Python fields still parses; they are ignored.
         let json: Install = serde_json::from_str(r#"{"python":"/p","root":"/r"}"#).unwrap();
         assert_eq!(json, Install::default());

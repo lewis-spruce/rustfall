@@ -7,7 +7,7 @@
 //! press KEY[+KEY]     hold KEY | release KEY | release all   wait MS
 //! hold mouse [left|right|middle]    release mouse
 //! press #N            type #N "text"                         focus #N
-//! open "Safari"       open "Downloads"                       (an app or a folder)
+//! open "Safari"       open "lichess.org"                     (an app, a folder or a web address)
 //! point X Y ["label"] point #N ["label"]                     (show, never act)
 //! circle X Y R        arrow X1 Y1 X2 Y2   highlight X Y W H  clear
 //!                                         (overlay ink; an `ink ` prefix is accepted)
@@ -315,7 +315,7 @@ pub fn parse(line: &str) -> Result<Line, String> {
                 return Err("text after the closing quote".into());
             }
             if name.trim().is_empty() || name.chars().count() > MAX_OPEN_CHARS || name.chars().any(char::is_control) {
-                return Err(format!("open needs an app or folder name (1-{MAX_OPEN_CHARS} printable chars)"));
+                return Err(format!("open needs an app, folder or web address (1-{MAX_OPEN_CHARS} printable chars)"));
             }
             return Ok(Line::Open { name });
         }
