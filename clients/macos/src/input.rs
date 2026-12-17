@@ -404,8 +404,29 @@ pub fn is_gecko_bundle(id: &str) -> bool {
     BACKGROUND_POINTER_IGNORED.iter().any(|p| id.starts_with(p))
 }
 
+/// Chromium browsers, which drop mouse events posted to their process too.
+const CHROMIUM_BROWSERS: &[&str] = &[
+    "com.google.Chrome",
+    "com.brave.Browser",
+    "com.microsoft.edgemac",
+    "company.thebrowser.",
+    "com.vivaldi.Vivaldi",
+    "com.operasoftware.",
+    "org.chromium.Chromium",
+];
+
+/// Does this app drop mouse events posted to its process? Gecko and
+/// Chromium browsers, and Electron apps (Slack, Discord, VS Code, Notion…),
+/// which are Chromium inside: a click sent to Slack's process did nothing.
 pub fn ignores_background_pointer(pid: i32) -> bool {
-    sys::running_apps().into_iter().find(|a| a.pid == pid).and_then(|a| a.bundle_id).is_some_and(|id| is_gecko_bundle(&id))
+    let Some(app) = sys::running_apps().into_iter().find(|a| a.pid == pid) else { return false };
+    app.bundle_id.as_deref().is_some_and(|id| is_gecko_bundle(id) || CHROMIUM_BROWSERS.iter().any(|p| id.starts_with(p)))
+        || app.bundle_path.as_deref().is_some_and(is_electron_bundle)
+}
+
+/// Is the app at `path` built on Electron?
+pub fn is_electron_bundle(path: &str) -> bool {
+    std::path::Path::new(path).join("Contents/Frameworks/Electron Framework.framework").exists()
 }
 
 impl Input for MacInput {
