@@ -260,7 +260,7 @@ impl OverlayView {
                     c.stroke();
                 }
             }
-            // Waiting on the model by the pointer: a turning arc round the cursor.
+            // A task is running: a turning arc round the cursor, moving with it.
             if b.thinking() && !docked && hop.is_none() {
                 let ring_at = (tip.0 + 9.0, tip.1 + 11.0); // round the arrow's body
                 let spin = if still { 0.0 } else { (b.time * 400.0) % 360.0 };
