@@ -44,10 +44,11 @@
       "name": "lichess-win-vs-computer",
       "start_url": "about:blank",
       "task": "open lichess, start a game against the computer at the easiest level, and play until you win",
-      "check": "const t = document.body.innerText; const white = !!document.querySelector('.cg-wrap.orientation-white'); const won = new RegExp((white ? 'White' : 'Black') + ' is victorious').test(t); const over = /victorious|draw|stalemate/i.test(t); return { pass: location.hostname === 'lichess.org' && won, detail: location.href + (over ? ' game over: ' + ((t.match(/[^\\n]*(victorious|Draw|Stalemate)[^\\n]*/i) || [''])[0]) : ' game not over') }",
+      "check": "const t = document.body.innerText; const inGame = /^\\/(game\\/)?[A-Za-z0-9]{8}/.test(location.pathname) && !!document.querySelector('cg-board'); const white = !!document.querySelector('.cg-wrap.orientation-white'); const won = inGame && new RegExp((white ? 'White' : 'Black') + ' is victorious').test(t); const result = inGame ? ((t.match(/[^\\n]*(victorious|Draw|Stalemate)[^\\n]*/i) || ['game not over'])[0]) : 'not in a game'; return { pass: location.hostname === 'lichess.org' && won, detail: location.href + ' ' + result }",
       "timeout_s": 1500,
       "online": true,
-      "stretch": true
+      "stretch": true,
+      "notes": "A game takes more turns than the brain's default max_turns (40): set RUSTFALL_MAX_TURNS=200 in the environment, which the spawned brain inherits."
     }
   ]
 }

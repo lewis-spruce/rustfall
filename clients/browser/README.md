@@ -68,6 +68,10 @@ cargo run -p rustfall-browser -- eval --offline --no-stretch
 cargo run -p rustfall-browser -- eval --help
 ```
 
+The spawned brain inherits the environment, so brain settings such as
+`RUSTFALL_MAX_TURNS=200` reach it. The stretch chess task needs that,
+because a whole game is more than the default 40 turns.
+
 The spawned brain is kept apart from yours:
 
 - It gets its own token.
