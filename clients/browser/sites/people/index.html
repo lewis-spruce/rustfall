@@ -66,6 +66,7 @@ const PEOPLE = [
 const KEY = 'people.v1';
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY)) || { visited: [], searches: [] }; } catch (e) { S = { visited: [], searches: [] }; }
+S.pending = S.pending || [];
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -86,6 +87,14 @@ function feed() {
     c.append(el('div', 'who', w), el('div', 'sub', s), el('p', null, t));
     return c;
   }));
+}
+// Connect sends a request (kept in state); Pending withdraws it.
+function connectButton(p, cls) {
+  const b = el('button', cls);
+  const draw = () => { const on = S.pending.includes(p.id); b.textContent = on ? 'Pending' : 'Connect'; b.setAttribute('aria-label', (on ? 'Withdraw invitation to ' : 'Invite ') + p.name + ' to connect'); };
+  b.onclick = () => { S.pending = S.pending.includes(p.id) ? S.pending.filter((x) => x !== p.id) : [...S.pending, p.id]; save(); draw(); };
+  draw();
+  return b;
 }
 function results(q) {
   document.title = q + ' - Search | Linkfolk';
@@ -110,8 +119,7 @@ function results(q) {
     const a = el('a', 'name', p.name);
     a.href = '#/in/' + p.id;
     info.append(a, el('div', 'head', p.head), el('div', 'loc', p.loc));
-    const b = el('button', null, 'Connect');
-    b.onclick = () => { b.textContent = 'Pending'; };
+    const b = connectButton(p, null);
     r.append(avatar(p), info, b);
     card.append(r);
   }
@@ -127,8 +135,7 @@ function profile(id) {
   c.dataset.profileId = p.id;
   const inner = el('div', 'inner');
   const actions = el('div', 'actions');
-  const connect = el('button', 'primary', 'Connect');
-  connect.onclick = () => { connect.textContent = 'Pending'; };
+  const connect = connectButton(p, 'primary');
   actions.append(connect, el('button', null, 'Message'), el('button', null, 'More'));
   inner.append(avatar(p, 'big'), el('h1', null, p.name), el('div', null, p.head), el('div', 'muted', p.loc + ' · Contact info'), actions);
   c.append(el('div', 'cover'), inner);
@@ -171,5 +178,6 @@ window.peopleState = () => ({ profile: (document.querySelector('[data-profile-id
 me();
 route();
 </script>
+<script src="../apps.js"></script>
 </body>
 </html>

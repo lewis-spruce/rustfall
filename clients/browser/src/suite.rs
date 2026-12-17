@@ -15,6 +15,12 @@
 //! function body when it contains `return`. It may be async. A boolean
 //! decides; an object `{ "pass": bool, "detail": "..." }` also explains.
 //! The model's own "done" never counts.
+//!
+//! A question's task may judge the answer instead, or as well:
+//! `answer_check` is a JavaScript regular expression (case-insensitive)
+//! matched against what the brain said and its done summaries, and
+//! `answer_reject`, when given, must not match (a hedge naming the wrong
+//! candidates as well). A task needs a `check`, an `answer_check`, or both.
 
 use std::path::{Path, PathBuf};
 
@@ -38,8 +44,17 @@ pub struct Task {
     /// The request sent to the brain, as a user would type it.
     pub task: String,
     pub start_url: String,
+    /// JavaScript judging the page; empty for an answer-only task.
+    #[serde(default)]
     pub check: String,
-    /// JavaScript run once the start page has loaded, before the session.
+    /// A regular expression the brain's answer must match.
+    #[serde(default)]
+    pub answer_check: Option<String>,
+    /// A regular expression the brain's answer must not match.
+    #[serde(default)]
+    pub answer_reject: Option<String>,
+    /// JavaScript run once the start page has loaded, before the session;
+    /// the page is then reloaded, so state it stores is what the site loads.
     #[serde(default)]
     pub setup: Option<String>,
     #[serde(default = "default_timeout")]
@@ -59,6 +74,27 @@ pub fn default_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("suites/default.json")
 }
 
+/// A shipped suite by name (`default`, `hard`), or a path.
+pub fn named_path(name: &str) -> PathBuf {
+    let shipped = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("suites").join(format!("{name}.json"));
+    if !name.contains(['/', '.']) && shipped.is_file() { shipped } else { PathBuf::from(name) }
+}
+
+/// JavaScript that matches the answer against the task's answer regexes:
+/// `{ pass, detail }`. A regex that does not compile fails the task.
+pub fn answer_expression(answer: &str, check: &str, reject: Option<&str>) -> String {
+    let q = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into());
+    format!(
+        "(() => {{ const a = {}; let ok, bad; try {{ ok = new RegExp({}, 'i').test(a); bad = {} !== null && new RegExp({}, 'i').test(a); }} \
+         catch (e) {{ return {{ pass: false, detail: 'bad answer regex: ' + e.message }}; }} \
+         return {{ pass: ok && !bad, detail: bad ? 'the answer also matches the reject pattern' : ok ? 'answer matches' : 'answer does not match' }}; }})()",
+        q(answer),
+        q(check),
+        reject.map_or("null".into(), q),
+        q(reject.unwrap_or("")),
+    )
+}
+
 pub fn load(path: &Path) -> Result<Suite, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read suite {}: {e}", path.display()))?;
     let suite: Suite = serde_json::from_str(&text).map_err(|e| format!("bad suite {}: {e}", path.display()))?;
@@ -73,6 +109,9 @@ pub fn load(path: &Path) -> Result<Suite, String> {
         .find(|t| t.name.is_empty() || !t.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
     {
         return Err(format!("task name {:?} must be letters, digits, - and _", t.name));
+    }
+    if let Some(t) = suite.tasks.iter().find(|t| t.check.trim().is_empty() && t.answer_check.is_none()) {
+        return Err(format!("task {} needs a check or an answer_check", t.name));
     }
     Ok(suite)
 }
@@ -147,9 +186,44 @@ mod tests {
             }
         }
         assert!(suite.tasks.iter().any(|t| t.stretch));
+        assert_eq!(named_path("default"), default_path());
         assert_eq!(
             Task { start_url: "/chat/".into(), ..suite.tasks[0].clone() }.url("http://127.0.0.1:9"),
             "http://127.0.0.1:9/chat/"
         );
+    }
+
+    #[test]
+    fn the_hard_suite_loads_with_answer_checks_and_real_sites() {
+        let suite = load(&named_path("hard")).unwrap();
+        assert!(suite.tasks.len() >= 10);
+        for t in &suite.tasks {
+            if t.start_url.starts_with('/') {
+                assert!(crate::sites::resolve(&crate::sites::default_root(), &t.start_url).is_some(), "{}", t.name);
+            }
+        }
+        assert!(suite.tasks.iter().any(|t| t.answer_check.is_some() && t.check.is_empty()));
+        assert!(suite.tasks.iter().any(|t| t.answer_check.is_some() && !t.check.is_empty() && t.online));
+        assert!(suite.tasks.iter().any(|t| t.setup.is_some()));
+    }
+
+    #[test]
+    fn a_task_needs_a_check_or_an_answer_check() {
+        let dir = std::env::temp_dir().join(format!("rf-suite-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("s.json");
+        std::fs::write(&f, r#"{"tasks": [{"name": "q", "task": "t", "start_url": "/", "answer_check": "x"}]}"#).unwrap();
+        assert!(load(&f).is_ok());
+        std::fs::write(&f, r#"{"tasks": [{"name": "q", "task": "t", "start_url": "/"}]}"#).unwrap();
+        assert!(load(&f).unwrap_err().contains("needs a check"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn answer_expressions_quote_what_they_match() {
+        let js = answer_expression("it's \"1,410 m\"", "1,?410", Some("km"));
+        assert!(js.contains(r#"const a = "it's \"1,410 m\"""#), "{js}");
+        assert!(js.contains(r#"new RegExp("1,?410", 'i')"#) && js.contains(r#""km" !== null"#), "{js}");
+        assert!(answer_expression("a", "b", None).contains("null !== null"));
     }
 }
