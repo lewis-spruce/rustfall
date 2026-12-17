@@ -43,11 +43,11 @@ body.composer{background:transparent;height:100vh;overflow:hidden}
 .ic:hover{background:var(--sunken)}.ic:focus-visible{outline:2px solid rgba(255,98,51,.6);outline-offset:-2px}
 
 .listening .ic.mic{background:var(--canopy);color:#fff}.ic.mic.off{color:var(--ink3)}
-.spin{width:18px;height:18px;flex:none;margin:0 9px 0 6px;border-radius:50%;border:2.2px solid var(--canopySoft);border-top-color:var(--canopy);border-right-color:var(--canopy);animation:spin .9s linear infinite}
-.spin[hidden]{display:none}
+.spin{width:20px;height:20px;border-radius:50%;border:2.2px solid var(--canopySoft);border-top-color:var(--canopy);border-right-color:var(--canopy);animation:spin .9s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spin{animation-duration:2.4s}}
-.ic.halt{background:var(--ink);color:var(--surface);position:relative}.ic.halt i{width:10px;height:10px;border-radius:2px;background:currentColor}
+.ic.halt{background:transparent;color:var(--surface);position:relative}.ic.halt i{display:none;width:10px;height:10px;border-radius:2px;background:currentColor}
+.ic.halt:hover,.ic.halt:focus-visible,.glass .ic.halt:hover{background:var(--ink)}.ic.halt:hover i,.ic.halt:focus-visible i{display:block}.ic.halt:hover .spin,.ic.halt:focus-visible .spin{display:none}
 .ic[hidden]{display:none}
 .pill{margin-top:6px;max-width:100%;height:28px;display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:14px;background:var(--surface);border:.5px solid var(--hairS);font-size:12.5px;font-weight:500;color:var(--ink)}
 .pill[hidden]{display:none}.pill #pt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -100,18 +100,18 @@ const ago=t=>{const s=Date.now()/1000-t;return s<3600?Math.max(1,Math.round(s/60
 let S=null, ui={page:0,pane:"General",sel:null,keyAcct:null};
 function modeSeg(){return `<div class="seg">${MODES.map(([id,t])=>{const dis=id=="drive"&&!S.settings.drive_consent;return `<button class="${S.settings.mode==id?"on":""}" ${dis?"disabled title='Turn on Allow Drive mode in Settings first'":""} data-set="mode" data-v='"${id}"'>${t}</button>`}).join("")}</div>`}
 function modeNote(){return S.scripted&&S.settings.mode!="guide"?"The Demo model always runs as a dry run: it plans and clicks nothing.":(MODES.find(m=>m[0]==S.settings.mode)||MODES[0])[2]}
-const STOPSQ=`<i></i>`;
+const STOPSQ=`<span class="spin" aria-hidden="true"></span><i></i>`;
 function composerBuild(){document.getElementById("root").innerHTML=`<div class="cmp"><div class="shell" id="shell">
 <div class="slot" id="slot" aria-hidden="true"><span class="ember">__EMBER__</span></div><div class="ed"><textarea id="ask" rows="1" wrap="off" maxlength="4000" placeholder="Ask rustfall to do something" spellcheck="false" aria-label="Ask rustfall"></textarea><div class="lv" aria-hidden="true">${Array.from({length:28},(_,i)=>`<i style="--k:${(.35+.65*Math.abs(Math.sin(i*1.7+.4))*(1-Math.abs(i-13.5)/22)).toFixed(2)};--d:${(i%7)*.15}s"></i>`).join("")}</div></div>
-<span class="spin" id="spin" role="progressbar" aria-label="Working on it" hidden></span><button class="ic mic" id="mic" data-a="talk" aria-label="Talk">${MIC}</button>
-<button class="ic halt" id="halt" data-a="stop" title="Stop task" aria-label="Stop task" hidden>${STOPSQ}<b class="qb" id="qb" hidden></b></button></div>
+<button class="ic mic" id="mic" data-a="talk" aria-label="Talk">${MIC}</button>
+<button class="ic halt" id="halt" data-a="stop" title="Working… click to stop" aria-label="Working. Stop task" hidden>${STOPSQ}<b class="qb" id="qb" hidden></b></button></div>
 <div class="pill" id="pill" role="status" aria-live="polite" hidden><span class="dot"></span><span id="pt"></span><button id="pend" data-a="talk" aria-label="End voice" hidden>End</button><button id="pact" data-a="pillAct" hidden></button></div></div>`;
 const ta=document.getElementById("ask");
 document.getElementById("shell").addEventListener("mousedown",e=>{if(!e.target.closest("button,textarea")){e.preventDefault();ta.focus()}});
 ta.addEventListener("keydown",e=>{if(e.key!="Enter"||e.shiftKey)return;e.preventDefault();if(e.isComposing||e.keyCode==229||!ta.value.trim())return;post({action:"ask",text:ta.value,composing:false});ta.value="";ta.blur()})}
 function composerPatch(){const c=S,root=document.getElementById("root"),cmp=root.querySelector(".cmp");cmp.classList.toggle("listening",!!c.listening);cmp.classList.toggle("glass",!!c.glass);document.getElementById("slot").classList.toggle("static",!c.cursor);
 const mic=document.getElementById("mic");mic.classList.toggle("off",!!c.micOff);mic.title=c.listening?"End voice":c.micOff?"Microphone not allowed: see Settings > Privacy":`Talk (or hold ${c.talk})`;mic.setAttribute("aria-label",c.listening?"End voice":"Talk");
-document.getElementById("halt").hidden=!c.busy;document.getElementById("spin").hidden=!c.busy;const qb=document.getElementById("qb");qb.hidden=!(c.queued>0);qb.textContent=c.queued||"";document.getElementById("halt").title=c.queued>0?`Stop task (${c.queued} queued)`:"Stop task";
+document.getElementById("halt").hidden=!c.busy;const qb=document.getElementById("qb");qb.hidden=!(c.queued>0);qb.textContent=c.queued||"";document.getElementById("halt").title=c.queued>0?`Stop task (${c.queued} queued)`:"Stop task";
 const ph=c.reply?"Tell me how to go on":c.busy?"Add to this task":"Ask rustfall to do something";const ask=document.getElementById("ask");if(ask.placeholder!=ph)ask.placeholder=ph;
 const pill=document.getElementById("pill"),p=c.pill;pill.hidden=!p;if(p){const t=document.getElementById("pt");if(t.textContent!=p.text){t.textContent=p.text;pill.title=p.text}
 pill.classList.toggle("notice",!!p.notice);pill.classList.toggle("calm",!!p.calm);pill.classList.toggle("listen",!!p.end);document.getElementById("pend").hidden=!p.end;
