@@ -12,6 +12,9 @@ logged-in accounts. Every task gets a fresh browser with an empty profile.
 - **Backends** (`src/backends.rs`): the client's OS seams on one page, over the
   Chrome DevTools Protocol.
   - Capture: `Page.captureScreenshot` as one 1280x800 display at scale 1.
+    Chromium writes JPEGs with one scan per colour component. The ChatGPT-plan
+    model reads y about twice too large on those, so each frame is re-encoded
+    as one interleaved scan, the way the Mac client and the brain write JPEGs.
   - Accessibility: visible controls, headings and images read by injected JS
     (`src/ax.js`), with macOS roles (`AXButton`, `AXTextField`, ...).
     `press`, `focus` and `type #N` reach the element that was listed.
