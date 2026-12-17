@@ -477,16 +477,16 @@ impl Accessibility for MacAccessibility {
 
     /// The app in front, pinned by pid and start time like a Private target.
     fn frontmost(&mut self) -> Option<Frontmost> {
+        // The app with the top normal window: what the user sees. Not
+        // NSWorkspace's frontmost app: off the main run loop (the app's
+        // session thread) it goes stale and named an app on another display,
+        // whose table then had no element in the frame. Not rustfall itself
+        // either (the composer has the keyboard): never an accessibility
+        // read of our own process.
         let own = std::process::id() as i32;
-        let mut app = crate::sys::frontmost_app()?;
-        // rustfall itself in front (the composer has the keyboard): the app
-        // the user sees is the one with the top normal window, so its table
-        // is read. Never an accessibility read of our own process.
-        if app.pid == own {
-            let rows = crate::sys::window_rows(true);
-            let top = rows.iter().find(|w| w.layer == 0 && w.pid != own && w.alpha > 0.0)?.pid;
-            app = crate::sys::running_apps().into_iter().find(|a| a.pid == top)?;
-        }
+        let rows = crate::sys::window_rows(true);
+        let top = rows.iter().find(|w| w.layer == 0 && w.pid != own && w.alpha > 0.0)?.pid;
+        let app = crate::sys::running_apps().into_iter().find(|a| a.pid == top)?;
         let binding = binding_of(app.pid)?;
         let name = app.name.clone().or(app.executable.clone()).or(app.bundle_id.clone())?;
         Some(Frontmost { binding, name, bundle: app.bundle_id })

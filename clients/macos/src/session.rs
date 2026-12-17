@@ -425,6 +425,15 @@ where
     if opts.mode == Mode::Drive && taps.is_none() {
         return Err("Drive requires Input Monitoring".into());
     }
+    // What clicking and reading other apps needs: said once, so a run that
+    // cannot click is explained in the log rather than looking like a miss.
+    let p = crate::permissions::status();
+    if opts.mode != Mode::DryRun && !(p.accessibility && p.post_events) {
+        emit(SessionEvent::Note(format!(
+            "permissions: accessibility={} post_events={}: without both, clicks and keys may not reach other apps",
+            p.accessibility, p.post_events
+        )));
+    }
     if opts.listen && taps.is_none() {
         emit(SessionEvent::Note("Input Monitoring is not granted: Esc-to-stop and takeover detection are off".into()));
     }
