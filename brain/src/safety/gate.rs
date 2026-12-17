@@ -792,7 +792,11 @@ impl SafetyGate {
         let t0 = Instant::now();
         let mut answers = None;
         let mut backend = String::new();
-        if let Some(d) = &self.decider {
+        // The offline `local` decider is the same keyword heuristic as the
+        // fallback below, but it would read the whole text, task included:
+        // with "reply to Tom" in the task every press scored top and asked.
+        // The fallback scores what it knows about the target instead.
+        if let Some(d) = self.decider.as_ref().filter(|d| d.name() != "local") {
             let input = DecideInput { text: text.clone(), images, state: None };
             match tokio::time::timeout(Duration::from_secs_f64(self.timeout_s.max(0.0)), d.decide(&question, input)).await {
                 Ok(Ok(a)) => {

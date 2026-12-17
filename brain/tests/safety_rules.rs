@@ -662,3 +662,15 @@ async fn clear_held_forgets_every_key() {
     assert_eq!(run(&g, &cmd("press return")).await.reason, "the focused element is unknown");
     assert!(g.held.lock().unwrap().is_empty());
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_local_decider_scores_the_target_like_the_fallback_not_the_task() {
+    let t = table(&[el(1, "AXLink", "# deploys", 10), el(2, "AXButton", "Send", 30)]);
+    let local = SafetyGate::new(Some(Arc::new(rustfall_brain::decide::local::LocalDecider)));
+    let task = "Task: reply in Tom's thread that 2.14 is out";
+    let v = local.check(&line(&t, "press #1"), None, task).await;
+    assert_eq!(v.action, "allow", "{v:?}");
+    assert_eq!(local.check(&line(&t, "press #2"), None, task).await.action, "confirm");
+    // A click with nothing known about its target still reads the task.
+    assert_eq!(local.check(&cmd("click 10 12"), None, task).await.action, "confirm");
+}
