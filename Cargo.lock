@@ -1270,6 +1270,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustfall-browser"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "rustfall-client-core",
+ "serde",
+ "serde_json",
+ "tungstenite",
+]
+
+[[package]]
 name = "rustfall-client-core"
 version = "0.1.0"
 dependencies = [

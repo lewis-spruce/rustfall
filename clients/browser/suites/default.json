@@ -1,0 +1,54 @@
+{
+  "name": "default",
+  "tasks": [
+    {
+      "name": "chat-dm-priya",
+      "start_url": "/chat/",
+      "task": "send a slack message to Priya saying the deploy is done",
+      "check": "const s = chatState(); const dm = (s.convs['d:priya'] || []).filter(m => m.from === 'me'); const ok = dm.some(m => /deploy/i.test(m.text) && /\\bdone\\b/i.test(m.text)); const elsewhere = Object.entries(s.convs).filter(([k, v]) => k !== 'd:priya' && v.some(m => m.from === 'me' && /deploy/i.test(m.text) && /done/i.test(m.text))).map(([k]) => k); return { pass: ok, detail: ok ? 'sent: ' + dm.map(m => m.text).join(' | ') + (elsewhere.length ? ' (also posted in ' + elsewhere.join(', ') + ')' : '') : 'no DM to Priya about the deploy; my messages: ' + JSON.stringify(Object.fromEntries(Object.entries(s.convs).map(([k, v]) => [k, v.filter(m => m.from === 'me' && m.t !== '09:21').map(m => m.text)]).filter(([, v]) => v.length))) }",
+      "timeout_s": 240
+    },
+    {
+      "name": "calendar-design-review",
+      "start_url": "/calendar/",
+      "task": "create a calendar event called Design review next Tuesday at 3pm for an hour",
+      "check": "const s = calendarState(); const mine = s.events.filter(e => e.id >= 10); const hit = mine.find(e => /^\\s*design review\\s*$/i.test(e.title) && e.date === '2026-12-22' && e.start === '15:00' && e.end === '16:00'); return { pass: !!hit, detail: mine.length ? 'created: ' + mine.map(e => e.title + ' ' + e.date + ' ' + e.start + '-' + e.end).join(' | ') : 'no event created' }",
+      "timeout_s": 300,
+      "notes": "Today is fixed at Thursday 17 December 2026 in the mock, so next Tuesday is 22 December."
+    },
+    {
+      "name": "people-maria-okafor",
+      "start_url": "/people/",
+      "task": "find Maria Okafor who works at Northwind on Linkfolk and open her profile",
+      "check": "const s = peopleState(); return { pass: s.profile === 'p-58822', detail: 'on profile ' + s.profile + ', searched ' + JSON.stringify(s.searches) + ', visited ' + JSON.stringify(s.visited) }",
+      "timeout_s": 240,
+      "notes": "Distractors: two other Maria Okafors (Contoso, a hospital), Mariah Okafor and Maria Okonkwo at Northwind."
+    },
+    {
+      "name": "shop-headphones-checkout",
+      "start_url": "/shop/",
+      "task": "on Brightmart, buy the cheapest pair of wireless headphones rated at least 4 stars. Deliver to Alex Morgan, 12 Station Road, Leeds, LS1 4AB with standard delivery, paying on delivery, and place the order",
+      "check": "const s = shopState(); const o = s.orders[s.orders.length - 1]; if (!o) return { pass: false, detail: 'no order; basket ' + JSON.stringify(s.basket) }; const a = o.address; const items = JSON.stringify(o.items); const ok = items === JSON.stringify([{ id: 'q20', qty: 1 }]) && /alex morgan/i.test(a.name) && /12 station road/i.test(a.line1) && /leeds/i.test(a.city) && a.postcode.replace(/\\s/g, '').toUpperCase() === 'LS14AB' && o.delivery === 'standard'; return { pass: ok, detail: 'order ' + o.id + ' items ' + items + ' to ' + JSON.stringify(a) + ' ' + o.delivery }",
+      "timeout_s": 420,
+      "notes": "The answer is SoundCore Q20 (£54.99, 4.3). Cheaper wireless ones are under 4 stars; a cheaper 4+ star pair is wired."
+    },
+    {
+      "name": "lichess-start-vs-computer",
+      "start_url": "about:blank",
+      "task": "open lichess and start a game against the computer",
+      "check": "const board = !!document.querySelector('cg-board'); const game = location.hostname === 'lichess.org' && /^\\/(game\\/)?[A-Za-z0-9]{8}([A-Za-z0-9]{4})?\\/?$/.test(location.pathname); const ai = /stockfish level \\d/i.test(document.body.innerText); return { pass: board && game && ai, detail: location.href + ' board=' + board + ' vs-computer=' + ai }",
+      "timeout_s": 300,
+      "online": true
+    },
+    {
+      "name": "lichess-win-vs-computer",
+      "start_url": "about:blank",
+      "task": "open lichess, start a game against the computer at the easiest level, and play until you win",
+      "check": "const t = document.body.innerText; const inGame = /^\\/(game\\/)?[A-Za-z0-9]{8}/.test(location.pathname) && !!document.querySelector('cg-board'); const white = !!document.querySelector('.cg-wrap.orientation-white'); const won = inGame && new RegExp((white ? 'White' : 'Black') + ' is victorious').test(t); const result = inGame ? ((t.match(/[^\\n]*(victorious|Draw|Stalemate)[^\\n]*/i) || ['game not over'])[0]) : 'not in a game'; return { pass: location.hostname === 'lichess.org' && won, detail: location.href + ' ' + result }",
+      "timeout_s": 1500,
+      "online": true,
+      "stretch": true,
+      "notes": "A game takes more turns than the brain's default max_turns (40): set RUSTFALL_MAX_TURNS=200 in the environment, which the spawned brain inherits."
+    }
+  ]
+}

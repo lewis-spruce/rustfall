@@ -1,0 +1,20 @@
+[package]
+name = "rustfall-browser"
+description = "Headless Chromium backends for the rustfall client, and an end-to-end eval harness on mock sites"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rustfall-browser"
+path = "src/main.rs"
+
+[dependencies]
+rustfall-client-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tungstenite.workspace = true
+# Re-encodes Chromium's screenshots as one interleaved JPEG scan (as the brain uses it).
+image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }

@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Calendar - Week of 13 December 2026</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 "Google Sans", -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #3c4043; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  .bar { height: 64px; display: flex; align-items: center; gap: 14px; padding: 0 16px; border-bottom: 1px solid #dadce0; }
+  .logo { font-size: 22px; color: #5f6368; display: flex; align-items: center; gap: 8px; margin-right: 30px; }
+  .logo span { background: #1a73e8; color: #fff; border-radius: 4px; padding: 0 6px; font-weight: 700; font-size: 16px; }
+  .btn { border: 1px solid #dadce0; background: #fff; border-radius: 4px; padding: 7px 16px; cursor: pointer; font: inherit; color: #3c4043; }
+  .icon { border: 0; background: none; font-size: 20px; width: 36px; height: 36px; border-radius: 50%; cursor: pointer; color: #5f6368; }
+  .icon:hover, .btn:hover { background: #f1f3f4; }
+  .month { font-size: 22px; color: #3c4043; }
+  .body { flex: 1; display: flex; min-height: 0; }
+  aside { width: 240px; padding: 16px; }
+  .create { display: flex; align-items: center; gap: 12px; border: 0; border-radius: 16px; padding: 14px 22px; box-shadow: 0 1px 3px rgba(60,64,67,.3), 0 4px 8px rgba(60,64,67,.15); background: #fff; font: 500 14px inherit; cursor: pointer; }
+  .create b { font-size: 28px; color: #1a73e8; line-height: 0; }
+  .mini { margin-top: 26px; font-size: 12px; }
+  .mini table { border-collapse: collapse; width: 100%; text-align: center; }
+  .mini td { width: 28px; height: 26px; }
+  .mini td.today { background: #1a73e8; color: #fff; border-radius: 50%; }
+  .week { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .days { display: grid; grid-template-columns: 60px repeat(7, 1fr); border-bottom: 1px solid #dadce0; }
+  .days div { text-align: center; padding: 6px 0; }
+  .days small { display: block; font-size: 11px; color: #70757a; letter-spacing: .5px; }
+  .days b { font-size: 24px; font-weight: 400; display: inline-block; width: 44px; height: 44px; line-height: 44px; border-radius: 50%; }
+  .days .today b { background: #1a73e8; color: #fff; }
+  .days .today small { color: #1a73e8; }
+  .grid { flex: 1; overflow-y: auto; position: relative; }
+  .cols { display: grid; grid-template-columns: 60px repeat(7, 1fr); position: relative; }
+  .hours div { height: 40px; font-size: 10px; color: #70757a; text-align: right; padding-right: 8px; transform: translateY(-6px); }
+  .col { border-left: 1px solid #dadce0; position: relative; }
+  .slot { height: 40px; border-bottom: 1px solid #ececec; cursor: pointer; }
+  .ev { position: absolute; left: 2px; right: 6px; background: #039be5; color: #fff; border-radius: 4px; padding: 2px 6px; font-size: 12px; overflow: hidden; cursor: pointer; }
+  .ev.mine { background: #33b679; }
+  .dialog { position: fixed; inset: 0; background: rgba(0,0,0,.25); display: none; align-items: center; justify-content: center; z-index: 10; }
+  .dialog.on { display: flex; }
+  .card { background: #fff; width: 460px; border-radius: 8px; box-shadow: 0 24px 38px rgba(0,0,0,.2); padding: 20px 24px; }
+  .card input.title { width: 100%; border: 0; border-bottom: 1px solid #dadce0; font-size: 22px; padding: 8px 0; outline: none; }
+  .card input.title:focus { border-bottom: 2px solid #1a73e8; }
+  .when { display: flex; gap: 8px; align-items: center; margin: 18px 0; flex-wrap: wrap; }
+  .pick { position: relative; }
+  .pick button { border: 0; background: #f1f3f4; border-radius: 4px; padding: 8px 10px; font: inherit; cursor: pointer; }
+  .menu { position: absolute; top: 38px; left: 0; background: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.25); border-radius: 4px; z-index: 20; display: none; max-height: 240px; overflow-y: auto; min-width: 120px; }
+  .menu.on { display: block; }
+  .menu div { padding: 6px 14px; cursor: pointer; white-space: nowrap; }
+  .menu div:hover { background: #f1f3f4; }
+  .menu table { border-collapse: collapse; margin: 8px; }
+  .menu td { width: 32px; height: 30px; text-align: center; cursor: pointer; border-radius: 50%; }
+  .menu td:hover { background: #e8f0fe; }
+  .menu .head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px 0; font-weight: 500; }
+  .actions { display: flex; justify-content: flex-end; gap: 10px; }
+  .save { background: #1a73e8; color: #fff; border: 0; border-radius: 4px; padding: 8px 24px; font: 500 14px inherit; cursor: pointer; }
+  .err { color: #d93025; font-size: 12px; min-height: 16px; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="logo"><span>17</span>Calendar</div>
+  <button class="btn" id="today">Today</button>
+  <button class="icon" id="prev" aria-label="Previous week">‹</button>
+  <button class="icon" id="next" aria-label="Next week">›</button>
+  <div class="month" id="month"></div>
+</div>
+<div class="body">
+  <aside>
+    <button class="create" id="create"><b>+</b>Create</button>
+    <div class="mini" id="mini"></div>
+  </aside>
+  <div class="week">
+    <div class="days" id="days"></div>
+    <div class="grid" id="grid"><div class="cols" id="cols"></div></div>
+  </div>
+</div>
+<div class="dialog" id="dialog">
+  <div class="card" role="dialog" aria-label="Event details">
+    <input class="title" id="etitle" placeholder="Add title" aria-label="Add title">
+    <div class="when">
+      <div class="pick"><button id="edate"></button><div class="menu" id="datemenu"></div></div>
+      <div class="pick"><button id="estart" aria-label="Start time"></button><div class="menu" id="startmenu"></div></div>
+      <span>–</span>
+      <div class="pick"><button id="eend" aria-label="End time"></button><div class="menu" id="endmenu"></div></div>
+    </div>
+    <div class="err" id="err"></div>
+    <div class="actions"><button class="btn" id="cancel">Cancel</button><button class="save" id="save">Save</button></div>
+  </div>
+</div>
+<script>
+// "Today" is fixed so the eval's check is the same every day: Thursday 17 December 2026.
+const TODAY = '2026-12-17';
+const KEY = 'calendar.v1';
+const DAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const START_HOUR = 7, END_HOUR = 22;
+const d = (s) => new Date(s + 'T00:00:00Z');
+const iso = (dt) => dt.toISOString().slice(0, 10);
+const add = (s, n) => { const x = d(s); x.setUTCDate(x.getUTCDate() + n); return iso(x); };
+const weekStart = (s) => add(s, -d(s).getUTCDay());
+const fmtTime = (hm) => { let [h, m] = hm.split(':').map(Number); const ap = h < 12 ? 'am' : 'pm'; h = h % 12 || 12; return h + (m ? ':' + String(m).padStart(2, '0') : '') + ap; };
+const fmtDate = (s) => { const x = d(s); return DAY[x.getUTCDay()] + ', ' + x.getUTCDate() + ' ' + MON[x.getUTCMonth()]; };
+const mins = (hm) => { const [h, m] = hm.split(':').map(Number); return h * 60 + m; };
+const hm = (n) => String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0');
+function seed() {
+  return {
+    week: weekStart(TODAY),
+    events: [
+      { id: 1, title: 'Team standup', date: '2026-12-14', start: '09:30', end: '10:00' },
+      { id: 2, title: 'Team standup', date: '2026-12-15', start: '09:30', end: '10:00' },
+      { id: 3, title: 'Team standup', date: '2026-12-16', start: '09:30', end: '10:00' },
+      { id: 4, title: 'Team standup', date: '2026-12-17', start: '09:30', end: '10:00' },
+      { id: 5, title: '1:1 with Sam', date: '2026-12-15', start: '14:00', end: '14:30' },
+      { id: 6, title: 'Design review (old)', date: '2026-12-15', start: '15:00', end: '16:00' },
+      { id: 7, title: 'Lunch with Priya', date: '2026-12-17', start: '12:30', end: '13:30' },
+      { id: 8, title: 'Sprint planning', date: '2026-12-21', start: '10:00', end: '11:30' },
+      { id: 9, title: 'Dentist', date: '2026-12-23', start: '16:00', end: '17:00' },
+    ],
+    next: 10,
+  };
+}
+let S;
+try { S = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch (e) { S = seed(); }
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+save();
+const $ = (id) => document.getElementById(id);
+function render() {
+  const ws = S.week;
+  const days = [...Array(7)].map((_, i) => add(ws, i));
+  const first = d(days[0]), last = d(days[6]);
+  $('month').textContent = first.getUTCMonth() === last.getUTCMonth()
+    ? MON[first.getUTCMonth()] + ' ' + first.getUTCFullYear()
+    : MON[first.getUTCMonth()].slice(0, 3) + ' – ' + MON[last.getUTCMonth()].slice(0, 3) + ' ' + last.getUTCFullYear();
+  document.title = 'Calendar - Week of ' + first.getUTCDate() + ' ' + MON[first.getUTCMonth()] + ' ' + first.getUTCFullYear();
+  const head = [document.createElement('div')];
+  for (const s of days) {
+    const c = document.createElement('div');
+    if (s === TODAY) c.className = 'today';
+    const sm = document.createElement('small');
+    sm.textContent = DAY[d(s).getUTCDay()].slice(0, 3).toUpperCase();
+    const b = document.createElement('b');
+    b.textContent = d(s).getUTCDate();
+    c.append(sm, b);
+    head.push(c);
+  }
+  $('days').replaceChildren(...head);
+  const hours = document.createElement('div');
+  hours.className = 'hours';
+  for (let h = START_HOUR; h < END_HOUR; h++) {
+    const x = document.createElement('div');
+    x.textContent = h === START_HOUR ? '' : fmtTime(hm(h * 60)).toUpperCase();
+    hours.append(x);
+  }
+  const cols = [hours];
+  for (const s of days) {
+    const col = document.createElement('div');
+    col.className = 'col';
+    for (let h = START_HOUR; h < END_HOUR; h++) {
+      const slot = document.createElement('div');
+      slot.className = 'slot';
+      slot.onclick = () => openDialog(s, hm(h * 60));
+      col.append(slot);
+    }
+    for (const e of S.events.filter((e) => e.date === s)) {
+      const ev = document.createElement('div');
+      ev.className = 'ev' + (e.id >= 10 ? ' mine' : '');
+      ev.style.top = (mins(e.start) - START_HOUR * 60) * 40 / 60 + 'px';
+      ev.style.height = Math.max(18, (mins(e.end) - mins(e.start)) * 40 / 60 - 2) + 'px';
+      ev.textContent = e.title + ', ' + fmtTime(e.start) + ' – ' + fmtTime(e.end);
+      ev.title = e.title;
+      ev.onclick = (x) => { x.stopPropagation(); };
+      col.append(ev);
+    }
+    cols.push(col);
+  }
+  $('cols').replaceChildren(...cols);
+  mini();
+}
+function monthTable(month1, onPick) {
+  const t = document.createElement('table');
+  const hr = t.insertRow();
+  for (const n of 'SMTWTFS') hr.insertCell().textContent = n;
+  let cur = weekStart(month1);
+  for (let w = 0; w < 6; w++) {
+    const r = t.insertRow();
+    for (let i = 0; i < 7; i++) {
+      const c = r.insertCell();
+      const s = cur;
+      c.textContent = d(s).getUTCDate();
+      if (d(s).getUTCMonth() !== d(month1).getUTCMonth()) c.style.color = '#bbb';
+      if (s === TODAY) c.className = 'today';
+      if (onPick) { c.onclick = (e) => { e.stopPropagation(); onPick(s); }; c.setAttribute('role', 'gridcell'); c.tabIndex = 0; c.setAttribute('aria-label', fmtDate(s)); }
+      cur = add(cur, 1);
+    }
+  }
+  return t;
+}
+function mini() {
+  const m1 = TODAY.slice(0, 8) + '01';
+  const box = $('mini');
+  const h = document.createElement('div');
+  h.textContent = 'December 2026';
+  h.style.cssText = 'font-weight:500;margin-bottom:6px;font-size:14px';
+  box.replaceChildren(h, monthTable(m1, null));
+}
+// The event dialog: title, a date picker and start/end time menus (no native pickers).
+let draft = null;
+function openDialog(date, start) {
+  const s = mins(start || '10:00');
+  draft = { date: date || TODAY, start: hm(s), end: hm(Math.min(s + 60, 23 * 60 + 30)) };
+  $('etitle').value = '';
+  $('err').textContent = '';
+  closeMenus();
+  showDraft();
+  $('dialog').classList.add('on');
+  $('etitle').focus();
+}
+function showDraft() {
+  $('edate').textContent = fmtDate(draft.date);
+  $('edate').setAttribute('aria-label', 'Date: ' + fmtDate(draft.date));
+  $('estart').textContent = fmtTime(draft.start);
+  $('eend').textContent = fmtTime(draft.end);
+}
+function closeMenus() { for (const m of ['datemenu', 'startmenu', 'endmenu']) $(m).classList.remove('on'); }
+function timeMenu(menu, from, pick) {
+  const items = [];
+  for (let n = from; n < 24 * 60; n += 30) {
+    const it = document.createElement('div');
+    it.setAttribute('role', 'option');
+    it.textContent = fmtTime(hm(n));
+    it.onclick = (e) => { e.stopPropagation(); pick(hm(n)); closeMenus(); showDraft(); };
+    items.push(it);
+  }
+  $(menu).replaceChildren(...items);
+  $(menu).classList.add('on');
+}
+let pickerMonth = null;
+function dateMenu() {
+  pickerMonth = pickerMonth || draft.date.slice(0, 8) + '01';
+  const m = $('datemenu');
+  const head = document.createElement('div');
+  head.className = 'head';
+  const prev = document.createElement('button'); prev.className = 'icon'; prev.textContent = '‹'; prev.setAttribute('aria-label', 'Previous month');
+  const next = document.createElement('button'); next.className = 'icon'; next.textContent = '›'; next.setAttribute('aria-label', 'Next month');
+  const label = document.createElement('span');
+  label.textContent = MON[d(pickerMonth).getUTCMonth()] + ' ' + d(pickerMonth).getUTCFullYear();
+  const shift = (n) => { const x = d(pickerMonth); x.setUTCMonth(x.getUTCMonth() + n); pickerMonth = iso(x); dateMenu(); };
+  prev.onclick = (e) => { e.stopPropagation(); shift(-1); };
+  next.onclick = (e) => { e.stopPropagation(); shift(1); };
+  head.append(prev, label, next);
+  m.replaceChildren(head, monthTable(pickerMonth, (s) => { draft.date = s; closeMenus(); showDraft(); }));
+  m.classList.add('on');
+}
+$('edate').onclick = (e) => { e.stopPropagation(); const on = $('datemenu').classList.contains('on'); closeMenus(); if (!on) { pickerMonth = null; dateMenu(); } };
+$('estart').onclick = (e) => { e.stopPropagation(); const on = $('startmenu').classList.contains('on'); closeMenus(); if (!on) timeMenu('startmenu', 0, (t) => { const len = mins(draft.end) - mins(draft.start); draft.start = t; draft.end = hm(Math.min(mins(t) + Math.max(len, 30), 23 * 60 + 30)); }); };
+$('eend').onclick = (e) => { e.stopPropagation(); const on = $('endmenu').classList.contains('on'); closeMenus(); if (!on) timeMenu('endmenu', mins(draft.start) + 30, (t) => { draft.end = t; }); };
+$('dialog').onclick = (e) => { if (e.target === $('dialog')) { $('dialog').classList.remove('on'); } else { closeMenus(); } };
+$('cancel').onclick = () => $('dialog').classList.remove('on');
+function saveEvent() {
+  const title = $('etitle').value.trim();
+  if (!title) { $('err').textContent = 'Add a title'; return; }
+  S.events.push({ id: S.next++, title, date: draft.date, start: draft.start, end: draft.end });
+  S.week = weekStart(draft.date);
+  save();
+  $('dialog').classList.remove('on');
+  render();
+}
+$('save').onclick = saveEvent;
+$('etitle').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveEvent(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if ($('datemenu').classList.contains('on') || $('startmenu').classList.contains('on') || $('endmenu').classList.contains('on')) closeMenus(); else $('dialog').classList.remove('on'); } });
+$('create').onclick = () => openDialog(TODAY, '10:00');
+$('today').onclick = () => { S.week = weekStart(TODAY); save(); render(); };
+$('prev').onclick = () => { S.week = add(S.week, -7); save(); render(); };
+$('next').onclick = () => { S.week = add(S.week, 7); save(); render(); };
+// For checks: the events the user created (ids from 10 up).
+window.calendarState = () => JSON.parse(localStorage.getItem(KEY));
+render();
+$('grid').scrollTop = 0;
+</script>
+</body>
+</html>
