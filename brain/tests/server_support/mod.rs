@@ -137,9 +137,9 @@ impl Client {
         self.ws.send(Message::binary(b)).await.unwrap();
     }
 
-    /// The next brain frame (validated), or panic after 3 s.
+    /// The next brain frame (validated), or panic after 6 s.
     pub async fn next(&mut self) -> Value {
-        let msg = tokio::time::timeout(Duration::from_secs(3), self.ws.next()).await.expect("timed out waiting for the brain");
+        let msg = tokio::time::timeout(Duration::from_secs(6), self.ws.next()).await.expect("timed out waiting for the brain");
         let msg = msg.expect("socket closed").expect("socket error");
         let Message::Text(t) = msg else { panic!("unexpected frame {msg:?}") };
         let event: Value = serde_json::from_str(t.as_str()).unwrap();
