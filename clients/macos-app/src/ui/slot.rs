@@ -37,33 +37,7 @@ pub fn draw_docked(b: &Buddy, local: impl Fn((f64, f64)) -> (f64, f64), still: b
         s *= breath(b.time);
     }
     if busy {
-        // A warm light behind the arrow, beating softly.
-        let k = if still { 0.5 } else { pulse(b.time) };
-        if let Some(g) = NSGradient::initWithStartingColor_endingColor(
-            NSGradient::alloc(),
-            &hex(0xFF7A45, 0.16 + 0.20 * k),
-            &hex(0xFF7A45, 0.0),
-        ) {
-            let p = NSPoint::new(c.0, c.1);
-            g.drawFromCenter_radius_toCenter_radius_options(p, 0.0, p, ORBIT + 2.0, NSGradientDrawingOptions::empty());
-        }
-        let track = circle(c, ORBIT);
-        track.setLineWidth(1.6);
-        hex(CANOPY, 0.16).setStroke();
-        track.stroke();
-        let spin = if still { 40.0 } else { (b.time * 300.0) % 360.0 };
-        let arc = NSBezierPath::bezierPath();
-        arc.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise(
-            NSPoint::new(c.0, c.1),
-            ORBIT,
-            -spin,
-            -spin + 84.0,
-            false,
-        );
-        arc.setLineWidth(1.9);
-        arc.setLineCapStyle(NSLineCapStyle::Round);
-        hex(CANOPY, 0.95).setStroke();
-        arc.stroke();
+        draw_busy(b, c, still);
     } else if b.state == State::Listening {
         for (i, a) in [(0.0, 0.5), (1.0, 0.2)] {
             let ring = circle(c, ORBIT - 2.0 + (b.mic_level * 3.0 + i * 1.5).min(5.0));
@@ -75,6 +49,36 @@ pub fn draw_docked(b: &Buddy, local: impl Fn((f64, f64)) -> (f64, f64), still: b
     // The arrow itself: flat in its well, no depth.
     let tip = tip_for((c.0, c.1), s);
     dock::draw_arrow(tip, ARROW_HEIGHT * s, 0.0, 1.0, (1.0, 0.0), 0.0);
+}
+
+/// A task is running: a warm glow and a turning arc round the slot's rim,
+/// at `c` (local). Stays in the slot while the cursor works out on screen.
+pub fn draw_busy(b: &Buddy, c: (f64, f64), still: bool) {
+    // A warm light in the well, beating softly.
+    let k = if still { 0.5 } else { pulse(b.time) };
+    if let Some(g) =
+        NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), &hex(0xFF7A45, 0.16 + 0.20 * k), &hex(0xFF7A45, 0.0))
+    {
+        let p = NSPoint::new(c.0, c.1);
+        g.drawFromCenter_radius_toCenter_radius_options(p, 0.0, p, ORBIT + 2.0, NSGradientDrawingOptions::empty());
+    }
+    let track = circle(c, ORBIT);
+    track.setLineWidth(1.6);
+    hex(CANOPY, 0.16).setStroke();
+    track.stroke();
+    let spin = if still { 40.0 } else { (b.time * 300.0) % 360.0 };
+    let arc = NSBezierPath::bezierPath();
+    arc.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise(
+        NSPoint::new(c.0, c.1),
+        ORBIT,
+        -spin,
+        -spin + 84.0,
+        false,
+    );
+    arc.setLineWidth(1.9);
+    arc.setLineCapStyle(NSLineCapStyle::Round);
+    hex(CANOPY, 0.95).setStroke();
+    arc.stroke();
 }
 
 fn circle(c: (f64, f64), r: f64) -> objc2::rc::Retained<NSBezierPath> {

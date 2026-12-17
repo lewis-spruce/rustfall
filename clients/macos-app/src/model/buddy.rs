@@ -384,8 +384,9 @@ pub fn dock_arrow_out(cursor_on: bool, launch: Option<&Launch>, composer_shown: 
 
 /// How big the cursor is in the composer's slot, against the full size.
 pub const SLOT_SCALE: f64 = 0.8;
-/// From the arrow's tip to the middle of its body, in drawing units.
-const BODY: (f64, f64) = (8.9, 12.0);
+/// From the arrow's tip to the middle of its body (the shape's centroid,
+/// where the eye puts its middle), in drawing units.
+pub const BODY: (f64, f64) = (7.3, 12.2);
 /// Tip to tail height of the arrow in drawing units at full size.
 pub const ARROW_HEIGHT: f64 = 24.0;
 /// A task is over and nothing is left to show: the cursor out on screen
