@@ -788,3 +788,61 @@ async fn focus_is_unknown_again_at_the_next_turn() {
     assert_eq!(by_turn(1).as_deref(), Some("allow"));
     assert_eq!(by_turn(2).as_deref(), Some("confirm"), "the screen may have changed between turns");
 }
+
+// ------------------------------------------------------------ decision-first
+
+type Calls = Arc<Mutex<Vec<rustfall_brain::providers::fake::FakeCall>>>;
+
+fn decided_rig(next: serde_json::Value, scripts: Vec<String>) -> (Brain, Arc<FrameRing>, Arc<FakeDecider>, Calls) {
+    let provider = FakeProvider::new("scripted", Some(scripts));
+    let calls = provider.calls.clone();
+    let d = Arc::new(FakeDecider::with(&[("risk", json!(0)), ("step_done", json!(0.9)), ("next_step", next)]));
+    let sink: Arc<dyn CommandSink> = Arc::new(OkSink(Arc::new(KillSwitch::default())));
+    let cfg = quick(|c| {
+        c.coordinate_space = "pixels".into();
+        c.decision_first = Some(true);
+    });
+    let (mut brain, ring) = rig_with(Arc::new(provider), Some(sink), cfg, d.clone());
+    let els = json!([
+        el(1, "AXButton", "Go Back", 10, 10),
+        el(2, "AXRow", "Jack Adams", 900, 460),
+        el(3, "AXSearchField", "Search", 100, 100),
+        el(4, "AXButton", "Send", 500, 500),
+    ]);
+    let store = Arc::new(ElementStore::new());
+    store.receive(&table_json(ring.newest().unwrap().seq, els)).unwrap();
+    brain.elements = Some(store);
+    (brain, ring, d, calls)
+}
+
+#[tokio::test]
+async fn a_confident_decision_runs_without_the_planner_and_done_ends_the_task() {
+    let (brain, _ring, d, provider) = decided_rig(json!(rustfall_brain::brain::decided::DONE), vec!["press #2\n".into()]);
+    let r = brain.run("open the chat with Jack").await;
+    assert_eq!(r.status, "done", "{r:?}");
+    assert_eq!(provider.lock().unwrap().len(), 0, "the planner was never asked");
+    let asked = d.calls();
+    let step = asked.iter().find(|c| c.questions == ["next_step"]).expect("a decision step");
+    assert_eq!(step.images, 0, "text only, no screenshot");
+    assert!(step.text.contains("Jack Adams") && step.text.contains("Task: open the chat with Jack"));
+}
+
+#[tokio::test]
+async fn the_decision_model_asking_for_the_planner_hands_it_the_turn() {
+    let planner = rustfall_brain::brain::decided::PLANNER;
+    let (brain, _ring, _d, provider) = decided_rig(json!(planner), vec!["type #3 \"jack\"\n".into(), "done \"ok\"\n".into()]);
+    let r = brain.run("find Jack").await;
+    assert_eq!(r.status, "done", "{r:?}");
+    assert!(!provider.lock().unwrap().is_empty(), "the planner wrote the turn");
+}
+
+#[tokio::test]
+async fn the_same_decided_step_twice_goes_to_the_planner() {
+    let pick = "press #2 row \"Jack Adams\"";
+    let (brain, _ring, _d, provider) = decided_rig(json!(pick), vec!["done \"ok\"\n".into()]);
+    let r = brain.run("open the chat with Jack").await;
+    assert_eq!(r.status, "done", "{r:?}");
+    let ran: Vec<String> = r.timings.iter().map(|t| t.command.clone()).collect();
+    assert_eq!(ran.first().map(String::as_str), Some("press #2"), "{ran:?}");
+    assert_eq!(provider.lock().unwrap().len(), 1, "a repeat goes to the planner: {ran:?}");
+}

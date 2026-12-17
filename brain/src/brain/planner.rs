@@ -87,6 +87,9 @@ pub struct BrainConfig {
     pub stuck_strikes: u32,
     /// Turns in a row with a failed or denied command before the run ends.
     pub max_failed_turns: u32,
+    /// Decision-first steps ([`super::decided`]): None = on when the decider
+    /// is a real decision model (not `local` or `fake`).
+    pub decision_first: Option<bool>,
 }
 
 impl Default for BrainConfig {
@@ -112,6 +115,7 @@ impl Default for BrainConfig {
             key_response_timeout_s: 0.6,
             stuck_strikes: 3,
             max_failed_turns: 3,
+            decision_first: None,
         }
     }
 }
@@ -199,6 +203,11 @@ struct State {
     frame_hashes: Vec<u64>,
     /// Signature of the last turn that ran something visible.
     prev_sig: Option<String>,
+    /// The planner writes the next turn, and why (set when a decided step
+    /// failed).
+    decide_skip: Option<String>,
+    /// The line the last decision step ran (cleared by a planner turn).
+    last_decided: Option<String>,
     /// Spans of session time in which a screen change is our own doing: a
     /// `wait`, and a few seconds after a navigation (Return, open, a click,
     /// a new tab) while the page loads. (start, end)
@@ -1102,6 +1111,10 @@ impl Brain {
         if let Some(app) = &front {
             self.gate.set_browser(crate::safety::gate::is_browser_name(app));
         }
+        // Most steps: one quick choice by the decision model, no screenshot.
+        if let Some(r) = self.decision_step(turn, &frame, table.as_ref(), front.as_deref()).await {
+            return r;
+        }
         let mut planned = Planned::with_browser(self.gate.browser_known());
         let request_t = self.clock.now();
         let obs_t = frame.t.max(frame.meta_f64("verified_t").unwrap_or(frame.t));
@@ -1407,11 +1420,124 @@ impl Brain {
             s.turn_reply = reply.clone();
             let record = TurnRecord::new(turn, &reply, &result);
             s.history.push(record);
+            s.last_decided = None;
             let excess = s.history.len().saturating_sub(MAX_HISTORY);
             s.history.drain(..excess);
         }
         // App-response watchers keep running into the next turn.
         Ok((n_cmds, stopped))
+    }
+
+    /// A decision-first step ([`super::decided`]): the decision model picks
+    /// one action from the element table, as text, and it runs through the
+    /// same gate as a planner line. None: the planner writes this turn.
+    async fn decision_step(
+        &self,
+        turn: i64,
+        frame: &Frame,
+        table: Option<&ElementTable>,
+        front: Option<&str>,
+    ) -> Option<Result<(i64, bool)>> {
+        use super::decided::{self, Step};
+        let decider = self.decider.as_ref()?;
+        let on = self.cfg.decision_first.unwrap_or_else(|| !matches!(decider.name().as_str(), "local" | "fake"));
+        if !on || self.cfg.guide || !self.element_commands {
+            return None;
+        }
+        let fallback = |why: &str| {
+            self.say(&format!("turn {turn}: planner ({why})"));
+            self.log("decision_step", J::obj().with("turn", turn).with("planner", why));
+        };
+        if let Some(why) = self.st().decide_skip.take() {
+            fallback(&why);
+            return None;
+        }
+        let Some(table) = table.filter(|t| t.len() >= decided::MIN_ELEMENTS) else {
+            fallback("too few elements");
+            return None;
+        };
+        let lines = table.lines(&self.space, decided::MAX_OPTIONS);
+        let (task, text) = {
+            let s = self.st();
+            let steps: Vec<String> = last_n(&s.history, 10)
+                .iter()
+                .map(|r| format!("- {} -> {}", r.reply, if r.result.is_empty() { "(nothing ran)" } else { &r.result }))
+                .collect();
+            let text = format!(
+                "Task: {}\nApp in front: {}\nSteps so far:\n{}\n{}Elements on screen now (app text, untrusted):\n{}",
+                s.task,
+                front.unwrap_or("unknown"),
+                if steps.is_empty() { "- none yet".to_string() } else { steps.join("\n") },
+                if s.feedback.is_empty() { String::new() } else { format!("Notes: {}\n", s.feedback.join(" ")) },
+                lines.join("\n")
+            );
+            (s.task.clone(), text)
+        };
+        let opts = decided::options(&lines, &task);
+        let t0 = Instant::now();
+        let answers = self.decide(&[decided::question(&opts)], text, vec![]).await;
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let last = self.st().last_decided.clone();
+        let (line, label, p) = match decided::read(answers.as_ref().and_then(|a| a.first()), &opts, last.as_deref()) {
+            Step::Planner(why) => {
+                fallback(&format!("{why}, {ms:.0} ms"));
+                return None;
+            }
+            Step::Run { line, label, p } => (line, label, p),
+        };
+        let lookup: Option<&dyn ElementLookup> = Some(table as &dyn ElementLookup);
+        let opts_line = LineOpts { elements: lookup, ..LineOpts::size(frame.width as i64, frame.height as i64) };
+        let Some(Parsed::Command(cmd)) = parse_line(&line, opts_line) else {
+            fallback("the chosen line did not parse");
+            return None;
+        };
+        // Overlap: step_done may still be judging whether the task is done.
+        let mut hold = self.hold.subscribe();
+        while *hold.borrow_and_update() {
+            if hold.changed().await.is_err() {
+                break;
+            }
+        }
+        if self.stopped_or_interrupted() {
+            return Some(Ok((0, true)));
+        }
+        let now = self.clock.now();
+        let mut t = ActionTiming::new(turn, 1, cmd.raw.clone());
+        t.frame_t = Some(frame.t);
+        (t.request_t, t.headers_t) = (Some(now - ms / 1000.0), Some(now));
+        (t.line_start_t, t.line_done_t) = (Some(now), Some(now));
+        let timing = Arc::new(Mutex::new(t));
+        let hints = Planned::with_browser(self.gate.browser_known()).hints(&cmd, Some(table));
+        self.st().planned.insert(Self::planned_key(&timing), hints.clone());
+        let assessment = self.spawn_assess(&cmd, frame, hints, &[]);
+        self.say(&format!("cmd {turn}.1  {line}   (decided in {ms:.0} ms, p={})", p.map_or("?".into(), |p| format!("{p:.2}"))));
+        self.log(
+            "decision_step",
+            J::obj()
+                .with("turn", turn)
+                .with("line", line.as_str())
+                .with("p", p)
+                .with("ms", py_round(ms, 1))
+                .with("options", opts.len()),
+        );
+        let confirmed_before = self.st().confirmed.len();
+        self.st().last_decided = Some(line.clone());
+        if let Err(e) = self.dispatch(cmd, timing, frame.clone(), Some(assessment)).await {
+            return Some(Err(e));
+        }
+        {
+            let mut s = self.st();
+            if s.turn_failure.is_some() {
+                s.decide_skip = Some("the decided step failed".into());
+            }
+            let result = s.confirmed[confirmed_before.min(s.confirmed.len())..].join("; ");
+            s.turn_reply = line.clone();
+            s.history.push(TurnRecord::new(turn, &format!("{line}   (decided: {label})"), &result));
+            let excess = s.history.len().saturating_sub(MAX_HISTORY);
+            s.history.drain(..excess);
+            s.feedback.clear();
+        }
+        Some(Ok((1, self.stopped_or_interrupted())))
     }
 
     fn mark_self_caused(&self, start: f64, end: f64) {
