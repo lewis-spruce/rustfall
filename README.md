@@ -158,6 +158,7 @@ clients/macos/       rustfall-macos: macOS capture, accessibility, input, Keycha
 clients/macos-app/   rustfall-app: the menu-bar app, FixtureApp (test target), bundle script
 clients/windows/     rustfall-windows: early Windows client
 clients/linux/       rustfall-linux: early Linux client
+clients/browser/     rustfall-browser: headless Chromium backends and the end-to-end eval harness (mock sites, task suites)
 protocol/            rustfall-protocol.v1.json, the client-brain wire contract (JSON Schema)
 assets/cursors/      the Ember pointer
 ```

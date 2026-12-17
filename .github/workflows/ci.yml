@@ -61,7 +61,7 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup default "$RUST_TOOLCHAIN"
       - name: Tests
-        run: cargo test -p rustfall-client-core -p rustfall-linux --locked
+        run: cargo test -p rustfall-client-core -p rustfall-linux -p rustfall-browser --locked
 
   windows:
     name: Client tests (Windows)
@@ -75,7 +75,7 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup default "$RUST_TOOLCHAIN"
       - name: Tests
-        run: cargo test -p rustfall-client-core -p rustfall-windows --locked
+        run: cargo test -p rustfall-client-core -p rustfall-windows -p rustfall-browser --locked
 
   secrets:
     name: Secret scan (gitleaks)
