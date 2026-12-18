@@ -107,6 +107,8 @@ pub struct App {
     shot_clock: Option<f64>,
     /// The Dock tile shows the icon without its arrow: the arrow is out.
     arrow_out: bool,
+    /// The cursor is out of its slot, working: the page folds the slot away.
+    slot_away: bool,
     /// Opened from the Dock (or Finder): the tick at which the arrow flies
     /// out of the Dock icon to the composer, once the icon has settled.
     summon_at: Option<u64>,
@@ -290,6 +292,7 @@ impl App {
             memory: None,
             shot_clock: None,
             arrow_out: false,
+            slot_away: false,
             summon_at: None,
             asked_perms: false,
             brain: Arc::new(Mutex::new(brain)),
@@ -816,6 +819,11 @@ impl App {
             b.mic_level = f64::from_bits(self.level.load(Ordering::Relaxed));
             b.advance(pointer, now)
         };
+        let away = self.buddy.borrow().perch == crate::model::buddy::Perch::Out;
+        if away != self.slot_away {
+            self.slot_away = away;
+            self.render_composer(None);
+        }
         for o in outs {
             match o {
                 Out::Confirm { id, approved } => {
@@ -1284,6 +1292,8 @@ impl App {
             "glass": self.composer.as_ref().is_some_and(Composer::glass),
             // The overlay draws the cursor in the slot unless the buddy is off.
             "cursor": self.buddy.borrow().visible,
+            // Out working: the slot folds away; it opens again as the cursor flies home.
+            "away": self.slot_away,
             "talk": TALK_SHORTCUT,
         })
     }

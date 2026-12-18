@@ -291,6 +291,9 @@ pub struct Brain {
     hold: watch::Sender<bool>,
     watchers: Mutex<Vec<JoinHandle<()>>>,
     state: Mutex<State>,
+    /// Foreman mode: what the plan's earlier agent steps reported, handed to
+    /// the later ones (read a value in one place, use it in another).
+    pub(crate) notes: Mutex<Vec<String>>,
 }
 
 /// Releases held input if a run is dropped (cancelled) before it finishes.
@@ -373,6 +376,7 @@ impl Brain {
             hold: watch::channel(false).0,
             watchers: Mutex::new(Vec::new()),
             state: Mutex::new(State::default()),
+            notes: Mutex::new(Vec::new()),
         })
     }
 

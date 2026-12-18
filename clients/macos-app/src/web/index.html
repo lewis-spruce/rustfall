@@ -58,7 +58,9 @@ body.composer{background:transparent;height:100vh;overflow:hidden}
 .pill button{font-size:12px;font-weight:600;color:var(--canopy);padding:0 2px}
 .glass .shell,.glass .pill{background:var(--wash);border-color:transparent}.glass .ic:hover{background:var(--hair)}.glass .ed textarea::placeholder{color:var(--ink2)}.glass:not(.listening) .ic.mic:not(.off){color:var(--ink);opacity:.72}
 @media (prefers-reduced-motion:reduce){.lv i,.pill .dot{animation:none!important;transition:none}}
-.slot{position:relative;width:var(--slot);height:var(--slot);border-radius:50%;flex:none;margin-right:9px;
+.shell{transition:padding-left .26s cubic-bezier(.3,0,.2,1)}.away .shell{padding-left:16px}
+.away .slot{width:0;margin-right:0;opacity:0}
+.slot{transition:width .26s cubic-bezier(.3,0,.2,1),margin-right .26s cubic-bezier(.3,0,.2,1),opacity .18s;position:relative;width:var(--slot);height:var(--slot);border-radius:50%;flex:none;margin-right:9px;
 background:linear-gradient(180deg,rgba(21,23,28,.17),rgba(21,23,28,.06) 62%,rgba(21,23,28,.02));
 box-shadow:inset 0 2.5px 5px rgba(21,23,28,.30),inset 0 0 0 .5px rgba(21,23,28,.12),inset 0 -1px 1.5px rgba(255,255,255,.7),0 1px 0 rgba(255,255,255,.6)}
 @media (prefers-color-scheme:dark){.slot{background:linear-gradient(180deg,rgba(0,0,0,.52),rgba(0,0,0,.24) 68%,rgba(255,255,255,.025));
@@ -112,7 +114,7 @@ function composerBuild(){document.getElementById("root").innerHTML=`<div class="
 const ta=document.getElementById("ask");
 document.getElementById("shell").addEventListener("mousedown",e=>{if(!e.target.closest("button,textarea")){e.preventDefault();ta.focus()}});
 ta.addEventListener("keydown",e=>{if(e.key!="Enter"||e.shiftKey)return;e.preventDefault();if(e.isComposing||e.keyCode==229||!ta.value.trim())return;post({action:"ask",text:ta.value,composing:false});ta.value="";ta.blur()})}
-function composerPatch(){const c=S,root=document.getElementById("root"),cmp=root.querySelector(".cmp");cmp.classList.toggle("listening",!!c.listening);cmp.classList.toggle("glass",!!c.glass);document.getElementById("slot").classList.toggle("static",!c.cursor);
+function composerPatch(){const c=S,root=document.getElementById("root"),cmp=root.querySelector(".cmp");cmp.classList.toggle("listening",!!c.listening);cmp.classList.toggle("glass",!!c.glass);cmp.classList.toggle("away",!!c.away);document.getElementById("slot").classList.toggle("static",!c.cursor);
 const mic=document.getElementById("mic");mic.classList.toggle("off",!!c.micOff);mic.title=c.listening?"End voice":c.micOff?"Microphone not allowed: see Settings > Privacy":`Talk (or hold ${c.talk})`;mic.setAttribute("aria-label",c.listening?"End voice":"Talk");
 document.getElementById("halt").hidden=!c.busy;const qb=document.getElementById("qb");qb.hidden=!(c.queued>0);qb.textContent=c.queued||"";document.getElementById("halt").title=c.queued>0?`Stop task (${c.queued} queued)`:"Stop task";
 const ph=c.reply?"Tell me how to go on":c.busy?"Add to this task":"Control computer";const ask=document.getElementById("ask");if(ask.placeholder!=ph)ask.placeholder=ph;
