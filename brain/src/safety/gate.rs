@@ -797,6 +797,7 @@ impl SafetyGate {
                 if nothing_held
                     && matches!(cmd.keys(), [k] if k == "return" || k == "enter")
                     && self.browser_known()
+                    && self.focus_element(hints).is_none_or(|f| is_address_bar(&f))
                     && web(&self.typed.lock().unwrap()) =>
             {
                 return Some("fast mode: Return loads the typed web address".into());

@@ -33,9 +33,21 @@ fn num(el: &Element, k: &str) -> f64 {
     el.get(k).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
-/// The name, or else the value, of every element, with its centre.
+/// Every element's name and value (each its own entry when both are set),
+/// with its centre.
 pub fn texts(table: &ElementTable) -> Vec<Text> {
-    table.elements.iter().map(|(_, el)| text_of(el)).filter(|t| !t.text.is_empty()).collect()
+    let mut out = Vec::new();
+    for (_, el) in &table.elements {
+        let t = text_of(el);
+        let value = el.get("value").and_then(Value::as_str).unwrap_or("").trim();
+        if !value.is_empty() && value != t.text {
+            out.push(Text { text: value.to_string(), ..t.clone() });
+        }
+        if !t.text.is_empty() {
+            out.push(t);
+        }
+    }
+    out
 }
 
 pub fn text_of(el: &Element) -> Text {
@@ -113,47 +125,65 @@ impl Board {
     }
 }
 
-/// Eight labels in a line: the same `cy` (files) or `cx` (ranks) within a
-/// few pixels, one of each name, evenly spaced.
-fn label_line(ts: &[Text], names: &[&str; 8], files: bool) -> Option<[f64; 8]> {
+/// Labels on one line (files: the same `cy`; ranks: the same `cx`, within a
+/// few pixels), fitted as `coord = a + slope * index`. The line with the
+/// most labels whose spacing fits `want` (when given) wins; two are enough,
+/// so labels cut off the end of a long table do not matter.
+fn label_fit(ts: &[Text], names: &[&str; 8], files: bool, want: Option<f64>) -> Option<(f64, f64, f64)> {
     let cands: Vec<&Text> = ts.iter().filter(|t| names.contains(&t.text.as_str())).collect();
+    let mut best: Option<(usize, (f64, f64, f64))> = None;
     for anchor in &cands {
-        let line: Vec<&&Text> = cands
-            .iter()
-            .filter(|t| if files { (t.cy - anchor.cy).abs() < 4.0 } else { (t.cx - anchor.cx).abs() < 4.0 })
-            .collect();
-        let mut out = [f64::NAN; 8];
-        for t in &line {
-            let i = names.iter().position(|n| *n == t.text).unwrap();
-            if out[i].is_nan() {
-                out[i] = if files { t.cx } else { t.cy };
+        let mut pts: Vec<(f64, f64)> = Vec::new();
+        for t in cands.iter().filter(|t| if files { (t.cy - anchor.cy).abs() < 4.0 } else { (t.cx - anchor.cx).abs() < 4.0 }) {
+            let i = names.iter().position(|n| *n == t.text).unwrap() as f64;
+            if !pts.iter().any(|(j, _)| *j == i) {
+                pts.push((i, if files { t.cx } else { t.cy }));
             }
         }
-        if out.iter().all(|v| !v.is_nan()) {
-            let mut sorted = out;
-            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            let gaps: Vec<f64> = sorted.windows(2).map(|w| w[1] - w[0]).collect();
-            let mean = gaps.iter().sum::<f64>() / 7.0;
-            if mean > 10.0 && gaps.iter().all(|g| (g - mean).abs() < mean * 0.15) {
-                return Some(out);
+        if pts.len() < 2 {
+            continue;
+        }
+        let mut slopes: Vec<f64> = Vec::new();
+        for (k, (i, v)) in pts.iter().enumerate() {
+            for (j, w) in &pts[k + 1..] {
+                slopes.push((w - v) / (j - i));
             }
+        }
+        let slope = median(&mut slopes);
+        let a = median(&mut pts.iter().map(|(i, v)| v - slope * i).collect::<Vec<_>>());
+        let fits = slope.abs() > 10.0
+            && pts.iter().all(|(i, v)| (v - (a + slope * i)).abs() < slope.abs() * 0.15)
+            && want.is_none_or(|s| (slope.abs() - s).abs() < s * 0.15);
+        if fits && best.as_ref().is_none_or(|(n, _)| pts.len() > *n) {
+            best = Some((pts.len(), (a, slope, if files { anchor.cy } else { anchor.cx })));
         }
     }
-    None
+    best.map(|(_, f)| f)
+}
+
+fn median(v: &mut [f64]) -> f64 {
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[v.len() / 2]
 }
 
 /// The board from its coordinate labels. Labels inside the squares sit in
 /// the corner (files near the left of their square, ranks near its top);
 /// labels outside the board sit on the square centres.
 pub fn board(ts: &[Text]) -> Option<Board> {
-    let files = label_line(ts, &["a", "b", "c", "d", "e", "f", "g", "h"], true)?;
-    let ranks = label_line(ts, &["1", "2", "3", "4", "5", "6", "7", "8"], false)?;
-    let s = (files[7] - files[0]).abs() / 7.0;
-    let rank_x = ts.iter().find(|t| t.text == "1" && (t.cy - ranks[0]).abs() < 0.5).map(|t| t.cx)?;
-    let max_file_x = files.iter().cloned().fold(f64::MIN, f64::max);
+    let (af, sf, _) = label_fit(ts, &["a", "b", "c", "d", "e", "f", "g", "h"], true, None)?;
+    let s = sf.abs();
+    let (ar, sr, rank_x) = label_fit(ts, &["1", "2", "3", "4", "5", "6", "7", "8"], false, Some(s))?;
+    let white_bottom = sf > 0.0;
+    // White at the bottom: rank 1 is lowest, so y falls as the rank rises.
+    if white_bottom != (sr < 0.0) {
+        return None;
+    }
+    let max_file_x = af.max(af + 7.0 * sf);
     let inside = rank_x - max_file_x > 0.75 * s;
     let off = if inside { s / 2.0 - 3.0 } else { 0.0 };
-    Some(Board { cols: files.map(|x| x + off), rows: ranks.map(|y| y + off), s, white_bottom: files[0] < files[7] })
+    let cols = std::array::from_fn(|i| af + sf * i as f64 + off);
+    let rows = std::array::from_fn(|r| ar + sr * r as f64 + off);
+    Some(Board { cols, rows, s, white_bottom })
 }
 
 /// The moves of the game in the list beside the board, in order.
@@ -188,10 +218,13 @@ pub fn engine_line(ts: &[Text], b: &Board) -> Option<(String, u32, bool)> {
     Some((best.text.clone(), depth, cloud))
 }
 
-/// Game over, as the page says it.
-pub fn page_says_over(ts: &[Text]) -> Option<String> {
+/// Game over, as the panel beside the board says it.
+pub fn page_says_over(ts: &[Text], b: &Board) -> Option<String> {
     const OVER: &[&str] = &["Checkmate", "is victorious", "Stalemate", "Draw", "Game aborted", "resigned", "Time out"];
-    ts.iter().find(|t| OVER.iter().any(|w| t.text.contains(w))).map(|t| t.text.clone())
+    ts.iter()
+        .filter(|t| t.cx > b.right() && t.cy > b.top() - 4.0 && t.cy < b.bottom())
+        .find(|t| OVER.iter().any(|w| t.text.contains(w)))
+        .map(|t| t.text.clone())
 }
 
 /// A game replayed from SAN, with each position's FEN for matching the
@@ -391,6 +424,30 @@ mod tests {
         let b = board(&v).unwrap();
         assert_eq!(engine_line(&v, &b), Some(("Bb5".into(), 65, true)));
         assert!(page_fen(&v).unwrap().starts_with("r1bqkbnr/"));
+    }
+
+    /// A real Zen table of lichess.org/analysis after 1. e4 e5 2. Nf3 Nc6,
+    /// cut at 150 elements (so the "h" label is missing), browser tabs and
+    /// sidebar removed.
+    #[test]
+    fn a_recorded_analysis_table_gives_board_fen_and_best_move() {
+        let els: Vec<Value> = include_str!("../../tests/golden/lichess_analysis_table.jsonl")
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let table = crate::elements::parse_table(
+            &serde_json::json!({"table": "t1", "frame_seq": 1, "frame": [1280, 800], "elements": els}),
+        )
+        .unwrap();
+        let ts = texts(&table);
+        let b = board(&ts).expect("board from 7 file labels and 8 ranks");
+        assert!(b.white_bottom);
+        let (gx, gy) = b.centre(Square::G1);
+        assert!((gx - 865).abs() <= 3 && (gy - 545).abs() <= 3, "{gx},{gy}");
+        assert!(same_position(&page_fen(&ts).unwrap(), "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"));
+        let (best, depth, cloud) = engine_line(&ts, &b).unwrap();
+        assert_eq!((best.as_str(), depth, cloud), ("Bb5", 65, true));
+        assert!(page_says_over(&ts, &b).is_none());
     }
 
     #[test]

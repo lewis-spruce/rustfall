@@ -16,7 +16,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use shakmaty::{Color, Position};
 
-use super::chess::{self, Board, Game, Text};
+use super::chess::{self, Board, Game};
 use super::planner::{Brain, RunResult};
 use crate::elements::ElementTable;
 use crate::providers::base::{StreamRequest, collect};
@@ -400,16 +400,17 @@ impl Brain {
                 let g = game.clone();
                 let seen = self
                     .table_where(before, Duration::from_secs(180), |_, ts| {
-                        chess::page_fen(ts).is_none() && chess::page_says_over(ts).is_some()
-                            || chess::page_fen(ts).is_none()
-                                && chess::board(ts)
-                                    .is_some_and(|b| g.new_moves(&chess::game_moves(ts, &b)).is_some_and(|n| !n.is_empty()))
+                        chess::page_fen(ts).is_none()
+                            && chess::board(ts).is_some_and(|b| {
+                                chess::page_says_over(ts, &b).is_some()
+                                    || g.new_moves(&chess::game_moves(ts, &b)).is_some_and(|n| !n.is_empty())
+                            })
                     })
                     .await;
                 let Some((_, ts)) = seen else {
                     return (false, "system1", "the opponent did not move in 3 minutes".into());
                 };
-                if let Some(over) = chess::page_says_over(&ts) {
+                if let Some(over) = chess::board(&ts).and_then(|b| chess::page_says_over(&ts, &b)) {
                     self.s1_log("game_over_page", tw, J::obj().with("text", over.clone()));
                     return (true, "system1", format!("Game over: {over}"));
                 }
@@ -443,7 +444,7 @@ impl Brain {
     }
 
     /// Make the analysis board show `game`'s position: click the missing
-    /// moves when it is a few behind, else type the FEN.
+    /// moves when it is a few behind, else load them by address.
     async fn sync_analysis(&self, game: &Game) -> bool {
         let want = game.fens.last().expect("fens").clone();
         for attempt in 0..3 {
@@ -475,7 +476,7 @@ impl Brain {
                     self.s1_log("analysis_mirror", self.clock.now(), J::obj().with("plies", n).with("ok", ok));
                     ok
                 }
-                _ => self.type_fen(&ts, &want).await,
+                _ => self.load_analysis_url(game).await,
             };
             if !done {
                 continue;
@@ -493,22 +494,25 @@ impl Brain {
         false
     }
 
-    async fn type_fen(&self, ts: &[Text], fen: &str) -> bool {
+    /// Load the game's moves into the analysis tab by its address
+    /// (lichess.org/analysis/pgn/e4_e5_Nf3), typed in the address bar.
+    async fn load_analysis_url(&self, game: &Game) -> bool {
         let t0 = self.clock.now();
-        let Some(field) = ts.iter().find(|t| chess::page_fen(std::slice::from_ref(t)).is_some()) else { return false };
-        let lines = vec![
-            format!("click {} {}", field.cx.round(), field.cy.round()),
-            "press cmd+a".into(),
-            format!("type {}", crate::commands::quote(fen)),
-            "press return".into(),
-        ];
+        let moves: Vec<&str> = game.sans.iter().map(|s| chess::strip(s)).collect();
+        let url = if moves.is_empty() {
+            "https://lichess.org/analysis".to_string()
+        } else {
+            format!("https://lichess.org/analysis/pgn/{}", moves.join("_"))
+        };
+        let lines = vec!["press cmd+l".to_string(), format!("type {}", crate::commands::quote(&url)), "press return".into()];
         let ok = matches!(self.run_lines(&lines, &[]).await, Ok(true));
-        self.s1_log("analysis_fen", t0, J::obj().with("ok", ok));
+        self.s1_log("analysis_url", t0, J::obj().with("ok", ok).with("plies", moves.len()));
         ok
     }
 
     /// The analysis engine's best move for `game`, once it is deep enough
-    /// (cloud, depth 18, or 2.5 s of thinking).
+    /// (cloud, depth 20, or 3.5 s of thinking).
+    /// Lichess level 8 searches to depth 22, so a shallower line can lose.
     async fn best_move(&self, game: &Game) -> Option<String> {
         let t0 = self.clock.now();
         let mut last: Option<String> = None;
@@ -520,7 +524,7 @@ impl Brain {
             let waited = self.clock.now() - t0;
             if let (true, Some((best, depth, cloud))) = (fen_ok, line) {
                 if game.parse(&best).is_some() {
-                    if cloud || depth >= 18 || waited > 2.5 {
+                    if cloud || depth >= 20 || waited > 3.5 {
                         self.s1_log("engine", t0, J::obj().with("best", best.clone()).with("depth", depth).with("cloud", cloud));
                         return Some(best);
                     }
@@ -581,7 +585,7 @@ impl Brain {
                 .table_where(before, Duration::from_secs(3), |_, ts| {
                     chess::board(ts).is_some_and(|b| {
                         let page = chess::game_moves(ts, &b);
-                        after.new_moves(&page).is_some() || chess::page_says_over(ts).is_some()
+                        after.new_moves(&page).is_some() || chess::page_says_over(ts, &b).is_some()
                     })
                 })
                 .await;

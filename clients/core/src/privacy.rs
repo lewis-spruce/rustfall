@@ -175,6 +175,10 @@ pub struct AxNode {
 }
 
 pub const MAX_ELEMENTS: usize = 150;
+/// A whole-screen session's frontmost-app table: the brain shows the model
+/// the first 150 and reads the rest itself (a board's edge labels, a long
+/// move list).
+pub const MAX_FRONT_ELEMENTS: usize = 300;
 /// The platform subrole the brain reads as "password field".
 pub const SECURE_SUBROLE: &str = "AXSecureTextField";
 const CONTROLS: [&str; 11] =
@@ -241,10 +245,11 @@ fn rows(
         walk(r, binding, frame, secure_markers, &mut found);
     }
     found.sort_by_key(|(g, n)| (*g, n.rect[1], n.rect[0]));
-    let truncated = found.len() > MAX_ELEMENTS;
+    let cap = if secure_markers { MAX_FRONT_ELEMENTS } else { MAX_ELEMENTS };
+    let truncated = found.len() > cap;
     let table = found
         .into_iter()
-        .take(MAX_ELEMENTS)
+        .take(cap)
         .enumerate()
         .map(|(i, (_, n))| {
             let e = AxElement {

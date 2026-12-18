@@ -746,3 +746,17 @@ async fn fast_mode_opens_web_addresses_without_the_risk_call() {
     run(&g, &cmd("type \"hello there\"")).await;
     assert_eq!(d.calls().len(), 1);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn fast_mode_never_lets_return_send_an_address_typed_into_a_message_field() {
+    let d = scored(4.0);
+    let mut g = gate(&d);
+    g.fast_clicks = true;
+    run(&g, &cmd("open \"default browser\"")).await;
+    run(&g, &cmd("type \"https://example.com\"")).await;
+    let composer = json!({"n": 1, "role": "AXTextArea", "title": "Message #general"}).as_object().unwrap().clone();
+    let hints = Hints { focus: Some(composer), ..Default::default() };
+    let v = g.assess_with(&cmd("press return"), None, "", &hints).await;
+    assert_ne!(v.backend, FAST_PATH_BACKEND, "{v:?}");
+    assert_eq!(v.action, "confirm", "{v:?}");
+}
