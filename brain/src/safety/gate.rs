@@ -732,13 +732,13 @@ impl SafetyGate {
     /// select-style box picks an option such as Delete from one typed letter)
     /// are left out. Runs after the rules and the floor.
     fn fast_allow(&self, cmd: &Command, hints: &Hints) -> Option<String> {
+        if let Some(why) = self.fast_click(cmd, hints) {
+            return Some(why);
+        }
         if self.fast_path && self.mode != "off" && cmd.verb == "press" {
             // Return after a web address typed in the address bar: finalize
             // reads the typed buffer again once the lines before it ran.
             return self.address_submit(cmd, hints, false);
-        }
-        if let Some(why) = self.fast_click(cmd, hints) {
-            return Some(why);
         }
         if !self.fast_path || self.mode == "off" || !matches!(cmd.verb.as_str(), "el_press" | "el_type") {
             return None;
@@ -778,7 +778,32 @@ impl SafetyGate {
         if !self.fast_clicks || self.mode == "off" {
             return None;
         }
-        if cmd.verb == "click" && self.held_set(&hints.held).is_empty() && !self.mouse_held(&hints.held) {
+        let nothing_held = self.held_set(&hints.held).is_empty() && !self.mouse_held(&hints.held);
+        // Opening a web address the way a person does: the browser, a typed
+        // plain address, Return after it.
+        let web = |t: &str| {
+            let t = t.trim();
+            let bare = t.strip_prefix("https://").or_else(|| t.strip_prefix("http://")).unwrap_or(t);
+            plain_line(t) && !t.contains(['"', '`', '$', '|', '<', '>', '\\', ' ']) && crate::instant::is_web_address(bare)
+        };
+        match cmd.verb.as_str() {
+            "open" if nothing_held && cmd.text().is_some_and(|t| t.eq_ignore_ascii_case("default browser")) => {
+                return Some("fast mode: brings the browser forward".into());
+            }
+            "type" if nothing_held && cmd.text().is_some_and(web) => {
+                return Some("fast mode: types a web address".into());
+            }
+            "press"
+                if nothing_held
+                    && matches!(cmd.keys(), [k] if k == "return" || k == "enter")
+                    && self.browser_known()
+                    && web(&self.typed.lock().unwrap()) =>
+            {
+                return Some("fast mode: Return loads the typed web address".into());
+            }
+            _ => {}
+        }
+        if cmd.verb == "click" && nothing_held {
             if let (Args::Click { x, y, button, .. }, Some([ax, ay, aw, ah])) = (&cmd.args, *self.fast_area.lock().unwrap()) {
                 if button == "left" && (ax..ax + aw).contains(x) && (ay..ay + ah).contains(y) {
                     return Some("fast mode: a click inside System 1's board".into());

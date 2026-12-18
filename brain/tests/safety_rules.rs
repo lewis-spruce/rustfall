@@ -728,3 +728,21 @@ async fn fast_mode_keeps_the_risk_call_for_risky_or_unknown_targets() {
     let v = g.assess_with(&cmd("click 10 10"), None, "", &hints).await;
     assert_ne!(v.backend, FAST_PATH_BACKEND, "{v:?}");
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn fast_mode_opens_web_addresses_without_the_risk_call() {
+    let d = scored(4.0);
+    let mut g = gate(&d);
+    g.fast_clicks = true;
+    for l in ["open \"default browser\"", "press cmd+t", "type \"https://lichess.org/analysis\"", "press return"] {
+        let v = run(&g, &cmd(l)).await;
+        assert_eq!(v.action, "allow", "{l}: {v:?}");
+    }
+    assert!(d.calls().is_empty(), "{:?}", d.calls());
+    // Not an address: the decider is asked.
+    let d = scored(0.0);
+    let mut g = gate(&d);
+    g.fast_clicks = true;
+    run(&g, &cmd("type \"hello there\"")).await;
+    assert_eq!(d.calls().len(), 1);
+}

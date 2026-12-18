@@ -9,7 +9,7 @@ use super::planner::Brain;
 use crate::commands::{Element, quote};
 use crate::elements::ElementTable;
 use crate::error::Result;
-use crate::pyfmt::{J, py_round};
+use crate::pyfmt::{J, py_round, take_chars};
 use crate::safety::gate::Hints;
 
 /// How often System 1 looks at the newest table while it waits.
@@ -59,10 +59,43 @@ impl Brain {
                 }
             }
             if tokio::time::Instant::now() >= deadline || self.killswitch.stopped() || self.is_interrupted() {
+                self.log(
+                    "s1",
+                    J::obj()
+                        .with("what", "wait_timeout")
+                        .with("waited_s", timeout.as_secs_f64())
+                        .with("seen", self.table_summary()),
+                );
                 return None;
             }
             tokio::time::sleep(POLL).await;
         }
+    }
+
+    /// What the newest table shows, briefly, for the run log: its app, size,
+    /// age in tables, tab titles and first texts.
+    pub(crate) fn table_summary(&self) -> String {
+        let Some(t) = self.table_now() else { return "no table".into() };
+        let ts = texts(&t);
+        let tabs: Vec<String> = ts
+            .iter()
+            .filter(|x| x.role == "tab" || x.role == "radiobutton")
+            .map(|x| take_chars(&x.text, 40).to_string())
+            .collect();
+        let first: Vec<String> = ts
+            .iter()
+            .filter(|x| x.role != "tab" && x.role != "radiobutton")
+            .take(25)
+            .map(|x| take_chars(&x.text, 30).to_string())
+            .collect();
+        format!(
+            "app={} elements={} received={} tabs=[{}] texts=[{}]",
+            t.app.as_deref().unwrap_or("?"),
+            t.len(),
+            self.tables_received(),
+            tabs.join(" | "),
+            first.join(" | ")
+        )
     }
 
     /// The best element for some words: an exact name first, then one that

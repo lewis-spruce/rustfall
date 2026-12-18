@@ -299,7 +299,13 @@ impl Brain {
             return (false, "system1", "could not open the analysis board".into());
         }
         if self.table_where(before, Duration::from_secs(10), |_, ts| chess::page_fen(ts).is_some()).await.is_none() {
-            return (false, "system1", "the analysis board did not load".into());
+            let (ok, _, note) =
+                self.agent("Open https://lichess.org/analysis in a new browser tab and stop once its board shows").await;
+            let seen = self.table_where(0, Duration::from_secs(5), |_, ts| chess::page_fen(ts).is_some()).await.is_some();
+            self.s1_log("analysis_escalated", t0, J::obj().with("ok", ok && seen).with("note", note));
+            if !seen {
+                return (false, "system1", "the analysis board did not load".into());
+            }
         }
         self.s1_log("analysis_open", t0, J::obj());
         let mut on_analysis = true;

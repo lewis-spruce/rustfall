@@ -759,6 +759,7 @@ impl Brain {
             }
         }
         self.turn_aborted.store(false, Ordering::SeqCst);
+        let t_start = self.clock.now();
         let before = self.st().timings.len();
         for (i, cmd) in commands.into_iter().enumerate() {
             if self.stopped_or_interrupted() {
@@ -778,8 +779,36 @@ impl Brain {
         if let Some(h) = &self.hooks {
             h.turn_done(self).await;
         }
-        let denied = self.st().timings[before..].iter().any(|t| t.lock().unwrap().extra_str("verdict") == Some("deny"));
-        Ok(!denied && !self.stopped_or_interrupted())
+        let (denied, verdicts) = {
+            let st = self.st();
+            let ts = &st.timings[before..];
+            let denied = ts.iter().any(|t| t.lock().unwrap().extra_str("verdict") == Some("deny"));
+            let verdicts: Vec<String> = ts
+                .iter()
+                .map(|t| {
+                    let t = t.lock().unwrap();
+                    let risk_ms = t.extra.get("risk_ms").map(|v| v.dumps()).unwrap_or_else(|| "-".into());
+                    format!(
+                        "{} [{} {}ms{}]",
+                        t.command,
+                        t.extra_str("verdict").unwrap_or("?"),
+                        risk_ms,
+                        t.extra_str("error").map(|e| format!(" error {e}")).unwrap_or_default()
+                    )
+                })
+                .collect();
+            (denied, verdicts)
+        };
+        let ok = !denied && !self.stopped_or_interrupted();
+        self.log(
+            "s1",
+            J::obj()
+                .with("what", "lines")
+                .with("lines", verdicts.join(" | "))
+                .with("ok", ok)
+                .with("ms", py_round((self.clock.now() - t_start) * 1000.0, 1)),
+        );
+        Ok(ok)
     }
 
     fn dispatch_gated<'a>(
