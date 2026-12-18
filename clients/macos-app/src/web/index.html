@@ -48,7 +48,7 @@ body.composer{background:transparent;height:100vh;overflow:hidden}
 .glass .ic.halt{background:#fff;color:#16181d;box-shadow:0 1px 3px rgba(0,0,0,.18)}
 /* Close: a small glass disc that shows only while the pointer is over the composer. */
 .ic.x{position:absolute;top:-3px;right:-3px;width:15px;height:15px;border-radius:8px;color:var(--ink2);background:var(--surface);border:.5px solid var(--hairS);display:none;z-index:2;box-shadow:0 1px 3px rgba(0,0,0,.18)}
-.shell:hover .ic.x{display:flex}.ic.x:hover{color:var(--ink)}.ic.x svg{width:5.5px;height:5.5px}
+.hov .ic.x{display:flex}.ic.x:hover{color:var(--ink)}.ic.x svg{width:5.5px;height:5.5px}
 .ic[hidden]{display:none}
 .pill{margin-top:6px;max-width:100%;height:24px;display:flex;align-items:center;gap:7px;padding:0 11px;border-radius:12px;background:var(--surface);border:.5px solid var(--hairS);font-size:12px;font-weight:500;color:var(--ink)}
 .pill[hidden]{display:none}.pill #pt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -114,7 +114,7 @@ function composerBuild(){document.getElementById("root").innerHTML=`<div class="
 const ta=document.getElementById("ask");
 document.getElementById("shell").addEventListener("mousedown",e=>{if(!e.target.closest("button,textarea")){e.preventDefault();ta.focus()}});
 ta.addEventListener("keydown",e=>{if(e.key!="Enter"||e.shiftKey)return;e.preventDefault();if(e.isComposing||e.keyCode==229||!ta.value.trim())return;post({action:"ask",text:ta.value,composing:false});ta.value="";ta.blur()})}
-function composerPatch(){const c=S,root=document.getElementById("root"),cmp=root.querySelector(".cmp");cmp.classList.toggle("listening",!!c.listening);cmp.classList.toggle("glass",!!c.glass);cmp.classList.toggle("away",!!c.away);document.getElementById("slot").classList.toggle("static",!c.cursor);
+function composerPatch(){const c=S,root=document.getElementById("root"),cmp=root.querySelector(".cmp");cmp.classList.toggle("listening",!!c.listening);cmp.classList.toggle("glass",!!c.glass);cmp.classList.toggle("away",!!c.away);cmp.classList.toggle("hov",!!c.hover);document.getElementById("slot").classList.toggle("static",!c.cursor);
 const mic=document.getElementById("mic");mic.classList.toggle("off",!!c.micOff);mic.title=c.listening?"End voice":c.micOff?"Microphone not allowed: see Settings > Privacy":`Talk (or hold ${c.talk})`;mic.setAttribute("aria-label",c.listening?"End voice":"Talk");
 document.getElementById("halt").hidden=!c.busy;const qb=document.getElementById("qb");qb.hidden=!(c.queued>0);qb.textContent=c.queued||"";document.getElementById("halt").title=c.queued>0?`Stop task (${c.queued} queued)`:"Stop task";
 const ph=c.reply?"Tell me how to go on":c.busy?"Add to this task":"Control computer";const ask=document.getElementById("ask");if(ask.placeholder!=ph)ask.placeholder=ph;

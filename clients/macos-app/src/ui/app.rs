@@ -109,6 +109,8 @@ pub struct App {
     arrow_out: bool,
     /// The cursor is out of its slot, working: the page folds the slot away.
     slot_away: bool,
+    /// The pointer is over the composer: it shows its close button.
+    composer_hover: bool,
     /// Opened from the Dock (or Finder): the tick at which the arrow flies
     /// out of the Dock icon to the composer, once the icon has settled.
     summon_at: Option<u64>,
@@ -293,6 +295,7 @@ impl App {
             shot_clock: None,
             arrow_out: false,
             slot_away: false,
+            composer_hover: false,
             summon_at: None,
             asked_perms: false,
             brain: Arc::new(Mutex::new(brain)),
@@ -820,8 +823,10 @@ impl App {
             b.advance(pointer, now)
         };
         let away = self.buddy.borrow().perch == crate::model::buddy::Perch::Out;
-        if away != self.slot_away {
+        let hover = self.composer.as_ref().is_some_and(Composer::hovered);
+        if away != self.slot_away || hover != self.composer_hover {
             self.slot_away = away;
+            self.composer_hover = hover;
             self.render_composer(None);
         }
         for o in outs {
@@ -1294,6 +1299,7 @@ impl App {
             "cursor": self.buddy.borrow().visible,
             // Out working: the slot folds away; it opens again as the cursor flies home.
             "away": self.slot_away,
+            "hover": self.composer_hover,
             "talk": TALK_SHORTCUT,
         })
     }

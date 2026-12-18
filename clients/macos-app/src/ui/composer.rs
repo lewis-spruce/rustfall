@@ -151,6 +151,21 @@ impl Composer {
         }
     }
 
+    /// The pointer is over the capsule (or the close button on its corner),
+    /// from the real pointer: the page's own :hover sticks when the pointer
+    /// leaves a panel that is not key.
+    pub fn hovered(&self) -> bool {
+        if !self.is_shown() || self.anim.is_some() {
+            return false;
+        }
+        let f = self.panel.frame();
+        let ([sx, sy, sw, sh], _) = composer::surfaces(f.size.width, self.pill.then_some(self.pill_w));
+        let m = NSEvent::mouseLocation();
+        let (x, y) = (m.x - f.origin.x, m.y - f.origin.y);
+        let pad = composer::MARGIN;
+        x >= sx - pad && x <= sx + sw + pad && y >= sy && y <= sy + sh + pad
+    }
+
     pub fn is_shown(&self) -> bool {
         self.panel.isVisible()
     }
