@@ -40,10 +40,19 @@ pub struct Settings {
     /// How human the pointer and typing look: fast | natural | human.
     #[serde(default = "natural")]
     pub input_style: String,
+    /// Fast mode: straight moves and quick typing (input_style is kept for
+    /// when it is off), and plain clicks on named buttons skip the AI risk
+    /// check. On unless turned off.
+    #[serde(default = "on")]
+    pub fast_mode: bool,
 }
 
 fn natural() -> String {
     "natural".into()
+}
+
+fn on() -> bool {
+    true
 }
 
 impl Default for Settings {
@@ -68,6 +77,7 @@ impl Default for Settings {
             pointer_tolerance: "standard".into(),
             live_provider: "gemini-live:gemini-4-live".into(),
             input_style: natural(),
+            fast_mode: true,
         }
     }
 }

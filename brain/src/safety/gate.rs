@@ -378,6 +378,11 @@ pub struct SafetyGate {
     pub windows: bool,
     /// Let one plain line into a named text field skip the model risk call.
     pub fast_path: bool,
+    /// Fast mode (the client's choice): a click or press on a named,
+    /// benignly named element skips the model risk call too. Rules 1-2 and
+    /// the floor still apply, and a click on nothing known still asks the
+    /// decider.
+    pub fast_clicks: bool,
     /// The element that has keyboard focus, as the lines that ran left it.
     /// `None` = unknown (a click, a new window, Tab: the gate cannot tell).
     focus: Mutex<Option<Element>>,
@@ -404,6 +409,7 @@ impl SafetyGate {
             held: Mutex::new(HashSet::new()),
             windows: cfg!(windows),
             fast_path: true,
+            fast_clicks: false,
             focus: Mutex::new(None),
             typed: Mutex::new(String::new()),
             browser: Mutex::new(false),
@@ -722,6 +728,9 @@ impl SafetyGate {
             // reads the typed buffer again once the lines before it ran.
             return self.address_submit(cmd, hints, false);
         }
+        if let Some(why) = self.fast_click(cmd, hints) {
+            return Some(why);
+        }
         if !self.fast_path || self.mode == "off" || !matches!(cmd.verb.as_str(), "el_press" | "el_type") {
             return None;
         }
@@ -750,6 +759,32 @@ impl SafetyGate {
         }
         let what = describe_element(el);
         Some(if cmd.verb == "el_press" { format!("focuses {what}") } else { format!("one line into {what}") })
+    }
+
+    /// Fast mode's tier: a click or element press whose target is known,
+    /// named, outside any dialog, not a secure field and named like nothing
+    /// risky or sensitive. A pixel click with nothing known under it, and
+    /// Space or Return, still go to the decider.
+    fn fast_click(&self, cmd: &Command, hints: &Hints) -> Option<String> {
+        if !self.fast_clicks || self.mode == "off" {
+            return None;
+        }
+        let el = match cmd.verb.as_str() {
+            "el_press" => cmd.element()?.clone(),
+            "click" | "double" => hints.under.clone()?,
+            _ => return None,
+        };
+        if !self.held_set(&hints.held).is_empty() || self.mouse_held(&hints.held) {
+            return None;
+        }
+        if is_secure(&el) || element_name(&el).is_empty() || !names::element_dialog(&el).is_empty() {
+            return None;
+        }
+        let all = names::element_names(&el);
+        if all.is_empty() || !all.iter().all(|n| names::fast_name_ok(n)) || self.floor(cmd, hints).is_some() {
+            return None;
+        }
+        Some(format!("fast mode: {} on {}", cmd.verb, describe_element(&el)))
     }
 
     pub async fn risk(&self, cmd: &Command, frame: Option<&Frame>, context: &str) -> (Option<f64>, f64, String) {

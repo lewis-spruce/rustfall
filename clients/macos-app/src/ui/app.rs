@@ -261,6 +261,7 @@ impl App {
         let history = History { tasks: history_path.as_deref().and_then(settings::read_json).unwrap_or_default() };
         let mut b = Buddy::new(overlay::pointer(mtm));
         b.visible = settings.show_buddy;
+        b.fast = settings.fast_mode;
         let buddy = Rc::new(RefCell::new(b));
         let mut brain = BrainProcess::new();
         brain.bundle_path = NSBundle::mainBundle().bundlePath().to_string();
@@ -597,11 +598,13 @@ impl App {
             // With the cursor shown, act as a person would so it can be followed.
             pace: Some({
                 let style = rustfall_client_core::human::Style::parse(&s.input_style).unwrap_or_default();
-                let pace = rustfall_client_core::Pace::with_style(style);
+                let pace =
+                    if s.fast_mode { rustfall_client_core::Pace::FAST } else { rustfall_client_core::Pace::with_style(style) };
                 // No buddy to watch: no wait for it, the same typing and pointer.
                 if s.show_buddy { pace } else { rustfall_client_core::Pace { travel: std::time::Duration::ZERO, ..pace } }
             }),
             show_work: s.show_work,
+            fast: s.fast_mode,
             ..Default::default()
         };
         self.overlay.set_visible_to_capture(s.let_model_see_rustfall);
@@ -1320,11 +1323,12 @@ impl App {
         match key {
             // A mode switch is a new session.
             "mode" | "drive_consent" | "confirm_risky" | "pointer_tolerance" | "brain_url" | "show_work" | "input_style"
-            | "show_buddy" => {
+            | "fast_mode" | "show_buddy" => {
                 if self.session.is_some() {
                     self.close_session();
                 }
                 self.buddy.borrow_mut().visible = self.settings.show_buddy;
+                self.buddy.borrow_mut().fast = self.settings.fast_mode;
             }
             "model" | "decider" => self.brain_settings_changed(),
             "let_model_see_rustfall" => self.overlay.set_visible_to_capture(self.settings.let_model_see_rustfall),

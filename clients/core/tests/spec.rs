@@ -82,6 +82,7 @@ fn client_payloads_fit_the_spec() {
             capture: Some("app".into()),
             confirmations: Some(false),
             show_work: Some(true),
+            fast: Some(true),
         },
     );
     keys_fit(&s, "LiveStart", &LiveStart { provider: Some("fake-live".into()) });

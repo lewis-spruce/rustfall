@@ -43,6 +43,9 @@ pub struct ClientConfig {
     /// site" as the keys a person would press. Off by default; only a client
     /// with macOS key bindings sets it.
     pub show_work: bool,
+    /// Fast mode: the brain lets plain clicks on named elements skip its
+    /// model risk check.
+    pub fast: bool,
     /// Stop a running command when the user touches the mouse or keyboard.
     /// None: by mode, on for drive and dry-run, off for background (the user
     /// keeps working while the agent acts inside another app) and guide
@@ -81,6 +84,9 @@ impl Pace {
     /// No waiting for a cursor, but typed text still goes a character at a
     /// time: an app that is watched or not should see typing, not a paste.
     pub const TYPING: Pace = Pace { travel: Duration::ZERO, style: Style::Fast, ..Pace::HUMAN };
+    /// Fast mode: straight moves, quick steady typing, and only a short
+    /// lead for the UI's cursor so it is still seen arriving.
+    pub const FAST: Pace = Pace { travel: Duration::from_millis(120), style: Style::Fast, ..Pace::HUMAN };
 
     /// The UI's pace in `style`.
     pub fn with_style(style: Style) -> Pace {
@@ -106,6 +112,7 @@ impl ClientConfig {
             drive_consent: false,
             confirmations: true,
             show_work: false,
+            fast: false,
             interrupt_on_input: None,
             heartbeat: Duration::from_secs(1),
             pace: None,
@@ -282,6 +289,7 @@ impl<T: Transport> Client<T> {
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
             confirmations: (!self.cfg.confirmations).then_some(false),
             show_work: self.cfg.show_work.then_some(true),
+            fast: self.cfg.fast.then_some(true),
         };
         self.send(ev::SESSION_CREATE, &create)?;
         let deadline = Instant::now() + timeout;

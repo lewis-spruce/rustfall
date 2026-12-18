@@ -674,3 +674,57 @@ async fn the_local_decider_scores_the_target_like_the_fallback_not_the_task() {
     // A click with nothing known about its target still reads the task.
     assert_eq!(local.check(&cmd("click 10 12"), None, task).await.action, "confirm");
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn fast_mode_lets_plain_named_clicks_skip_the_risk_call() {
+    let t = table(&[el(1, "AXButton", "New tab", 10), el(2, "AXLink", "Play with the computer", 24)]);
+    for l in ["press #1", "press #2"] {
+        let d = scored(4.0);
+        let mut g = gate(&d);
+        g.fast_clicks = true;
+        let v = run(&g, &line(&t, l)).await;
+        assert!(v.action == "allow" && v.backend == FAST_PATH_BACKEND, "{l}: {v:?}");
+        assert!(d.calls().is_empty(), "{l}");
+        // Off, the decider is asked and its high score asks the user.
+        let d = scored(4.0);
+        assert_eq!(run(&gate(&d), &line(&t, l)).await.action, "confirm", "{l}");
+        assert_eq!(d.calls().len(), 1);
+    }
+    // A pixel click with a plain element under it: the same.
+    let d = scored(4.0);
+    let mut g = gate(&d);
+    g.fast_clicks = true;
+    let under = Hints { under: Some(t.get(1).unwrap().clone()), ..Default::default() };
+    let v = g.assess_with(&cmd("click 10 12"), None, "", &under).await;
+    assert_eq!(v.backend, FAST_PATH_BACKEND, "{v:?}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn fast_mode_keeps_the_risk_call_for_risky_or_unknown_targets() {
+    let t = table(&[
+        el(1, "AXButton", "Send", 10),
+        el(2, "AXButton", "Place order", 22),
+        el(3, "AXButton", "Sign in", 34),
+        el(4, "AXButton", "", 46),
+        el(5, "AXButton", "Account number", 58),
+    ]);
+    for l in ["press #1", "press #2", "press #3", "press #4", "press #5"] {
+        let d = scored(0.0);
+        let mut g = gate(&d);
+        g.fast_clicks = true;
+        let v = run(&g, &line(&t, l)).await;
+        assert_ne!(v.backend, FAST_PATH_BACKEND, "{l}: {v:?}");
+    }
+    // Nothing known under a pixel click: the decider decides.
+    let d = scored(0.0);
+    let mut g = gate(&d);
+    g.fast_clicks = true;
+    let v = run(&g, &cmd("click 10 12")).await;
+    assert_ne!(v.backend, FAST_PATH_BACKEND, "{v:?}");
+    assert_eq!(d.calls().len(), 1);
+    // A button in a dialog: never fast.
+    let dialog = json!({"n": 1, "role": "AXButton", "title": "OK", "dialog": "Discard changes?"}).as_object().unwrap().clone();
+    let hints = Hints { under: Some(dialog), ..Default::default() };
+    let v = g.assess_with(&cmd("click 10 10"), None, "", &hints).await;
+    assert_ne!(v.backend, FAST_PATH_BACKEND, "{v:?}");
+}

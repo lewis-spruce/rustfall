@@ -451,6 +451,8 @@ pub struct Buddy {
     pub tip: (f64, f64),
     /// The user's master switch.
     pub visible: bool,
+    /// Fast mode: work flights are quick, to land inside the short travel wait.
+    pub fast: bool,
     /// Acting on screen since the last Idle.
     pub acting: bool,
     acted_at: f64,
@@ -560,7 +562,11 @@ impl Buddy {
         let mut flight = if matches!(self.perch, Perch::Docked | Perch::Returning) {
             Flight::plan(self.tip, target, self.time)
         } else {
-            Flight::human(self.tip, target, self.time)
+            let mut f = Flight::human(self.tip, target, self.time);
+            if self.fast {
+                f.duration = f.duration.min(0.12);
+            }
+            f
         };
         if matches!(self.perch, Perch::Docked | Perch::Returning) {
             // Pops out: lifts, grows and glows in the first stretch of one

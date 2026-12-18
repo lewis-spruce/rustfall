@@ -173,6 +173,9 @@ pub struct SessionCreate {
     /// omitted otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_work: Option<bool>,
+    /// Some(true) in fast mode (see the schema); omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fast: Option<bool>,
 }
 
 /// `input.text.append`. While a task runs, the text steers it, unless it
