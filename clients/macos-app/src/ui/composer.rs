@@ -94,8 +94,13 @@ impl Composer {
                 | NSWindowCollectionBehavior::FullScreenAuxiliary
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
-        // Never the user's work: the model does not see it.
-        panel.setSharingType(NSWindowSharingType::None);
+        // Never the user's work: the model does not see it. For a design
+        // check, RUSTFALL_COMPOSER_IN_SCREENSHOTS=1 lets screenshots see it.
+        let shots = std::env::var_os("RUSTFALL_COMPOSER_IN_SCREENSHOTS").is_some();
+        panel.setSharingType(if shots { NSWindowSharingType::ReadOnly } else { NSWindowSharingType::None });
+        // Take the pointer over the clear margin too, so the close button
+        // over the corner keeps its hover.
+        panel.setIgnoresMouseEvents(false);
         let web = web::make(mtm, "composer", (composer::PANEL_WIDTH, composer::height(false)), on);
         let root = NSView::initWithFrame(NSView::alloc(mtm), frame);
         let glass = backdrop(mtm, composer::HEIGHT / 2.0).zip(backdrop(mtm, composer::PILL_HEIGHT / 2.0));
@@ -198,8 +203,9 @@ impl Composer {
 
     /// Fold back to the middle, then hide.
     pub fn close_animated(&mut self) {
+        // The keyboard goes back once it has folded: handing it back now
+        // would hide and re-show the panel, a flash on the first frame.
         if self.is_shown() && self.anim.is_none_or(|(_, opening)| opening) {
-            self.yield_focus();
             self.anim = Some((self.clock, false));
         }
     }
@@ -218,6 +224,10 @@ impl Composer {
         let w = (folded + (target_w - folded) * k).round();
         self.panel.setFrame_display(rect([cx - w / 2.0, full.origin.y, w, full.size.height]), true);
         self.panel.setAlphaValue(0.7 + 0.3 * k);
+        // Only glass while it is narrow: the words and buttons fade before
+        // the edges cut into them, and come back as it reaches full width.
+        let c = ((k - 0.55) / 0.4).clamp(0.0, 1.0);
+        self.web.setAlphaValue(c * c * (3.0 - 2.0 * c));
         // The page keeps its full width, centred: the shell reveals it.
         self.web.setAutoresizingMask(NSAutoresizingMaskOptions::empty());
         self.web.setFrame(rect([(w - target_w) / 2.0, 0.0, target_w, full.size.height]));
@@ -227,6 +237,7 @@ impl Composer {
         }
         self.anim = None;
         self.panel.setAlphaValue(1.0);
+        self.web.setAlphaValue(1.0);
         if opening {
             self.panel.setFrame_display(rect([cx - target_w / 2.0, full.origin.y, target_w, full.size.height]), true);
             self.web.setFrame(rect([0.0, 0.0, target_w, full.size.height]));
@@ -234,7 +245,11 @@ impl Composer {
                 .setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
             self.layout();
         } else {
+            let key = self.panel.isKeyWindow();
             self.panel.orderOut(None);
+            if key && let Some(app) = &self.prior {
+                app.activateWithOptions(NSApplicationActivationOptions::empty());
+            }
             self.panel.setFrame_display(rect([cx - target_w / 2.0, full.origin.y, target_w, full.size.height]), false);
             self.web.setFrame(rect([0.0, 0.0, target_w, full.size.height]));
             self.web

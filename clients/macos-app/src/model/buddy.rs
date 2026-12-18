@@ -323,7 +323,8 @@ impl Launch {
             (true, true) => -9.0,
             (true, false) => 7.0,
             (false, true) => -24.0,
-            (false, false) => 18.0,
+            // Down is the way up played backwards: the same lean.
+            (false, false) => -24.0,
         };
         lean * (std::f64::consts::PI * k).sin()
     }
