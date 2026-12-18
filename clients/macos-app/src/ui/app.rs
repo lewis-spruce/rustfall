@@ -1743,7 +1743,7 @@ impl App {
                     crate::model::dock_geom::tip_and_height([dock.0 - side / 2.0, dock.1 - side / 2.0, side, side]);
                 if opening {
                     b.launch(tip, composer, (height, 22.0), true);
-                    b.time = Launch::OPEN_SECONDS * pc / 100.0;
+                    b.time = Launch::SECONDS * pc / 100.0;
                 } else {
                     b.launch(composer, tip, (22.0, height), false);
                     b.time = FOLD_SECONDS + Launch::SECONDS * pc / 100.0;

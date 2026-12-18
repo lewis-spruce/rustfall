@@ -254,15 +254,14 @@ pub struct Launch {
 pub const FOLD_SECONDS: f64 = 0.3;
 
 impl Launch {
-    pub const SECONDS: f64 = 0.68;
-    /// Up out of the Dock icon to the composer: twice as quick as the way back.
-    pub const OPEN_SECONDS: f64 = 0.34;
+    /// Up out of the Dock icon to the composer, or back down into it.
+    pub const SECONDS: f64 = 0.34;
 
     pub fn new(from: (f64, f64), to: (f64, f64), sizes: (f64, f64), opening: bool, at: f64) -> Launch {
         // Closing waits for the composer to fold into its capsule first.
         let at = if opening { at } else { at + FOLD_SECONDS };
         let mut flight = Flight::plan(from, to, at);
-        flight.duration = if opening { Self::OPEN_SECONDS } else { Self::SECONDS };
+        flight.duration = Self::SECONDS;
         Launch { flight, sizes, opening, hop: false, landed: false }
     }
 
@@ -929,14 +928,14 @@ mod tests {
         b.launch((500.0, 1400.0), (900.0, 40.0), (64.0, 26.0), true);
         let l = b.launch.unwrap();
         assert_eq!(l.size(0.0), 64.0);
-        assert!((l.size(Launch::OPEN_SECONDS) - 26.0).abs() < 1e-9);
-        assert!(l.tilt(Launch::OPEN_SECONDS / 2.0) < -20.0, "leans into the climb");
-        assert!(l.tilt(Launch::OPEN_SECONDS).abs() < 1e-6, "level on landing");
+        assert!((l.size(Launch::SECONDS) - 26.0).abs() < 1e-9);
+        assert!(l.tilt(Launch::SECONDS / 2.0) < -20.0, "leans into the climb");
+        assert!(l.tilt(Launch::SECONDS).abs() < 1e-6, "level on landing");
         assert_eq!(l.morph(0.1), 0.0, "an arrow on the way");
-        assert_eq!(l.morph(Launch::OPEN_SECONDS), 1.0, "the composer's capsule on landing");
-        assert!(l.stretch(Launch::OPEN_SECONDS / 2.0).0 > 1.15, "stretched mid-flight");
+        assert_eq!(l.morph(Launch::SECONDS), 1.0, "the composer's capsule on landing");
+        assert!(l.stretch(Launch::SECONDS / 2.0).0 > 1.15, "stretched mid-flight");
         assert!(l.stretch(0.0).0 < 1.05, "round at rest");
-        assert!(!l.ghosts(Launch::OPEN_SECONDS / 2.0).is_empty() && l.ghosts(0.0).is_empty());
+        assert!(!l.ghosts(Launch::SECONDS / 2.0).is_empty() && l.ghosts(0.0).is_empty());
         assert!(b.advance((0.0, 0.0), 0.15).is_empty());
         assert_eq!(b.advance((0.0, 0.0), 0.36), [Out::Landed { opening: true }]);
         assert!(b.advance((0.0, 0.0), 0.8).is_empty() && b.launch.is_none());
