@@ -4,9 +4,8 @@
 
 use std::time::Duration;
 
-use super::chess::{Text, text_of, texts};
 use super::planner::Brain;
-use crate::commands::{Element, quote};
+use crate::commands::{Element, element_name, quote};
 use crate::elements::ElementTable;
 use crate::error::Result;
 use crate::pyfmt::{J, py_round, take_chars};
@@ -17,6 +16,53 @@ const POLL: Duration = Duration::from_millis(40);
 
 fn num(el: &Element, k: &str) -> f64 {
     el.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.0)
+}
+
+/// One table entry as System 1 reads it: its text and centre in frame pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Text {
+    pub text: String,
+    pub cx: f64,
+    pub cy: f64,
+    pub role: String,
+}
+
+/// An element's name, or else its value, with its centre.
+pub fn text_of(el: &Element) -> Text {
+    let name = element_name(el);
+    let text = if name.trim().is_empty() {
+        el.get("value").and_then(serde_json::Value::as_str).unwrap_or("").trim().to_string()
+    } else {
+        name.trim().to_string()
+    };
+    let role = el.get("role").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+    Text { text, cx: num(el, "x") + num(el, "w") / 2.0, cy: num(el, "y") + num(el, "h") / 2.0, role }
+}
+
+/// Every element's name and value (each its own entry when both are set).
+pub fn texts(table: &ElementTable) -> Vec<Text> {
+    let mut out = Vec::new();
+    for (_, el) in &table.elements {
+        let t = text_of(el);
+        let value = el.get("value").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+        if !value.is_empty() && value != t.text {
+            out.push(Text { text: value.to_string(), ..t.clone() });
+        }
+        if !t.text.is_empty() {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// What the page says, without the browser's tab list: the words a
+/// "something changed" wait compares.
+pub fn page_words(ts: &[Text]) -> Vec<String> {
+    ts.iter().filter(|t| !is_tab(&t.role)).map(|t| t.text.clone()).collect()
+}
+
+pub fn is_tab(role: &str) -> bool {
+    matches!(role, "tab" | "radiobutton" | "AXRadioButton" | "AXTab")
 }
 
 impl Brain {
@@ -77,17 +123,9 @@ impl Brain {
     pub(crate) fn table_summary(&self) -> String {
         let Some(t) = self.table_now() else { return "no table".into() };
         let ts = texts(&t);
-        let tabs: Vec<String> = ts
-            .iter()
-            .filter(|x| x.role == "tab" || x.role == "radiobutton")
-            .map(|x| take_chars(&x.text, 40).to_string())
-            .collect();
-        let first: Vec<String> = ts
-            .iter()
-            .filter(|x| x.role != "tab" && x.role != "radiobutton")
-            .take(25)
-            .map(|x| take_chars(&x.text, 30).to_string())
-            .collect();
+        let tabs: Vec<String> = ts.iter().filter(|x| is_tab(&x.role)).map(|x| take_chars(&x.text, 40).to_string()).collect();
+        let first: Vec<String> =
+            ts.iter().filter(|x| !is_tab(&x.role)).take(25).map(|x| take_chars(&x.text, 30).to_string()).collect();
         format!(
             "app={} elements={} received={} tabs=[{}] texts=[{}]",
             t.app.as_deref().unwrap_or("?"),

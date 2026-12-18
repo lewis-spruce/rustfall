@@ -41,7 +41,6 @@ http-body-util = "=0.1.5"
 getrandom = "=0.4.4"
 # The WebSocket handshake proofs, shared with the clients.
 rustfall-client-core.workspace = true
-shakmaty = "0.27.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # `rustfall run`, `bench` and `doctor` drive this Mac through the macOS client's

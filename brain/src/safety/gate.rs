@@ -383,9 +383,6 @@ pub struct SafetyGate {
     /// the floor still apply, and a click on nothing known still asks the
     /// decider.
     pub fast_clicks: bool,
-    /// Fast mode: System 1's calibrated area (`[x, y, w, h]` in frame pixels,
-    /// such as a game board) where a plain click skips the model risk call.
-    fast_area: Mutex<Option<[i64; 4]>>,
     /// The element that has keyboard focus, as the lines that ran left it.
     /// `None` = unknown (a click, a new window, Tab: the gate cannot tell).
     focus: Mutex<Option<Element>>,
@@ -413,7 +410,6 @@ impl SafetyGate {
             windows: cfg!(windows),
             fast_path: true,
             fast_clicks: false,
-            fast_area: Mutex::new(None),
             focus: Mutex::new(None),
             typed: Mutex::new(String::new()),
             browser: Mutex::new(false),
@@ -421,11 +417,6 @@ impl SafetyGate {
     }
 
     /// The client or the planner says whether the app in front is a browser.
-    /// System 1's area where plain clicks need no risk call (fast mode only).
-    pub fn set_fast_area(&self, area: Option<[i64; 4]>) {
-        *self.fast_area.lock().unwrap() = area;
-    }
-
     pub fn set_browser(&self, on: bool) {
         *self.browser.lock().unwrap() = on;
     }
@@ -803,13 +794,6 @@ impl SafetyGate {
                 return Some("fast mode: Return loads the typed web address".into());
             }
             _ => {}
-        }
-        if cmd.verb == "click" && nothing_held {
-            if let (Args::Click { x, y, button, .. }, Some([ax, ay, aw, ah])) = (&cmd.args, *self.fast_area.lock().unwrap()) {
-                if button == "left" && (ax..ax + aw).contains(x) && (ay..ay + ah).contains(y) {
-                    return Some("fast mode: a click inside System 1's board".into());
-                }
-            }
         }
         let el = match cmd.verb.as_str() {
             "el_press" => cmd.element()?.clone(),

@@ -734,7 +734,7 @@ async fn fast_mode_opens_web_addresses_without_the_risk_call() {
     let d = scored(4.0);
     let mut g = gate(&d);
     g.fast_clicks = true;
-    for l in ["open \"default browser\"", "press cmd+t", "type \"https://lichess.org/analysis\"", "press return"] {
+    for l in ["open \"default browser\"", "press cmd+t", "type \"https://example.com/docs\"", "press return"] {
         let v = run(&g, &cmd(l)).await;
         assert_eq!(v.action, "allow", "{l}: {v:?}");
     }
