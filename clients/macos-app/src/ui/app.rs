@@ -107,6 +107,10 @@ pub struct App {
     shot_clock: Option<f64>,
     /// The Dock tile shows the icon without its arrow: the arrow is out.
     arrow_out: bool,
+    /// The cursor is out of its slot, working: the page folds the slot away.
+    slot_away: bool,
+    /// The pointer is over the composer: it shows its close button.
+    composer_hover: bool,
     /// Opened from the Dock (or Finder): the tick at which the arrow flies
     /// out of the Dock icon to the composer, once the icon has settled.
     summon_at: Option<u64>,
@@ -261,6 +265,7 @@ impl App {
         let history = History { tasks: history_path.as_deref().and_then(settings::read_json).unwrap_or_default() };
         let mut b = Buddy::new(overlay::pointer(mtm));
         b.visible = settings.show_buddy;
+        b.fast = settings.fast_mode;
         let buddy = Rc::new(RefCell::new(b));
         let mut brain = BrainProcess::new();
         brain.bundle_path = NSBundle::mainBundle().bundlePath().to_string();
@@ -289,6 +294,8 @@ impl App {
             memory: None,
             shot_clock: None,
             arrow_out: false,
+            slot_away: false,
+            composer_hover: false,
             summon_at: None,
             asked_perms: false,
             brain: Arc::new(Mutex::new(brain)),
@@ -597,11 +604,14 @@ impl App {
             // With the cursor shown, act as a person would so it can be followed.
             pace: Some({
                 let style = rustfall_client_core::human::Style::parse(&s.input_style).unwrap_or_default();
-                let pace = rustfall_client_core::Pace::with_style(style);
+                let pace =
+                    if s.fast_mode { rustfall_client_core::Pace::FAST } else { rustfall_client_core::Pace::with_style(style) };
                 // No buddy to watch: no wait for it, the same typing and pointer.
                 if s.show_buddy { pace } else { rustfall_client_core::Pace { travel: std::time::Duration::ZERO, ..pace } }
             }),
             show_work: s.show_work,
+            fast: s.fast_mode,
+            foreman: s.foreman,
             ..Default::default()
         };
         self.overlay.set_visible_to_capture(s.let_model_see_rustfall);
@@ -812,6 +822,13 @@ impl App {
             b.mic_level = f64::from_bits(self.level.load(Ordering::Relaxed));
             b.advance(pointer, now)
         };
+        let away = self.buddy.borrow().perch == crate::model::buddy::Perch::Out;
+        let hover = self.composer.as_ref().is_some_and(Composer::hovered);
+        if away != self.slot_away || hover != self.composer_hover {
+            self.slot_away = away;
+            self.composer_hover = hover;
+            self.render_composer(None);
+        }
         for o in outs {
             match o {
                 Out::Confirm { id, approved } => {
@@ -831,7 +848,7 @@ impl App {
         self.sync_dock_icon();
         self.overlay.refresh(pointer);
         if let Some(c) = &mut self.composer {
-            c.step();
+            c.step(now);
             if self.ticks % 15 == 0 {
                 let me = std::process::id() as i32;
                 if let Some(front) = NSWorkspace::sharedWorkspace().frontmostApplication().filter(|a| a.processIdentifier() != me)
@@ -1280,6 +1297,9 @@ impl App {
             "glass": self.composer.as_ref().is_some_and(Composer::glass),
             // The overlay draws the cursor in the slot unless the buddy is off.
             "cursor": self.buddy.borrow().visible,
+            // Out working: the slot folds away; it opens again as the cursor flies home.
+            "away": self.slot_away,
+            "hover": self.composer_hover,
             "talk": TALK_SHORTCUT,
         })
     }
@@ -1320,11 +1340,12 @@ impl App {
         match key {
             // A mode switch is a new session.
             "mode" | "drive_consent" | "confirm_risky" | "pointer_tolerance" | "brain_url" | "show_work" | "input_style"
-            | "show_buddy" => {
+            | "fast_mode" | "foreman" | "show_buddy" => {
                 if self.session.is_some() {
                     self.close_session();
                 }
                 self.buddy.borrow_mut().visible = self.settings.show_buddy;
+                self.buddy.borrow_mut().fast = self.settings.fast_mode;
             }
             "model" | "decider" => self.brain_settings_changed(),
             "let_model_see_rustfall" => self.overlay.set_visible_to_capture(self.settings.let_model_see_rustfall),

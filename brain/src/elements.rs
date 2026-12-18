@@ -233,11 +233,13 @@ pub fn parse_table(data: &Value) -> Result<ElementTable> {
             el.insert("enabled".into(), Value::Bool(false));
         }
         out.push((n, el));
-        if out.len() >= MAX_ELEMENTS {
+        if out.len() >= MAX_WIRE_ELEMENTS {
             break;
         }
     }
-    let capped = out.len() >= MAX_ELEMENTS && els.len() > out.len();
+    // The prompt shows the first MAX_ELEMENTS; the rest are kept for the
+    // safety gate's hit tests and System 1's reading.
+    let capped = out.len() >= MAX_ELEMENTS && els.len() > out.len().min(MAX_ELEMENTS);
     Ok(ElementTable {
         table: table.to_string(),
         frame_seq: seq,
@@ -494,7 +496,7 @@ mod tests {
         }
         let els: Vec<Value> = (1..200).map(|i| with(field(), "n", json!(i))).collect();
         let many = parse_table(&with(payload(&[]), "elements", Value::Array(els))).unwrap();
-        assert!(many.len() == 150 && many.truncated);
+        assert!(many.len() == 199 && many.truncated);
     }
 
     #[test]

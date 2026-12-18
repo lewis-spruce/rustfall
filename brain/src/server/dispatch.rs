@@ -142,6 +142,7 @@ pub fn wire_gate(session: &Arc<Session>, decider: Option<Arc<dyn Decider>>) -> S
     gate.timeout_s = cfg.risk_timeout_s;
     gate.mode = if live { "mutating".into() } else { cfg.risk_check.clone() };
     gate.confirmations = session.confirmations();
+    gate.fast_clicks = session.fast();
     *gate.held.lock().unwrap() = session.held();
     let s = session.clone();
     let confirm: ConfirmFn = Arc::new(move |cmd: Command, _verdict: Verdict| {

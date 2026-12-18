@@ -117,6 +117,7 @@ pub fn make(mtm: MainThreadMarker, view: &str, size: (f64, f64), on: impl Fn(&st
             .replace("__EMBER__", include_str!("../../../../assets/cursors/ember.svg"))
             .replace("__SLOT__", &composer::SLOT_SIZE.to_string())
             .replace("__INSET__", &composer::SLOT_INSET.to_string())
+            .replace("__MARGIN__", &composer::MARGIN.to_string())
             .replace("__WIN__", if view == "composer" { "" } else { "win" })
             .replace("__VIEW__", view);
         web.loadHTMLString_baseURL(&NSString::from_str(&html), None);

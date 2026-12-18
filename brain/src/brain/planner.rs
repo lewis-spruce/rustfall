@@ -82,6 +82,10 @@ pub struct BrainConfig {
     pub settle_cap_s: f64,
     /// How long to wait for any reaction after a turn of only keys or typing.
     pub key_response_timeout_s: f64,
+    /// Foreman mode: the model writes a plan of typed steps once and System 1
+    /// carries them out from the accessibility table, falling back to the
+    /// planner loop for any step it cannot do.
+    pub foreman: bool,
     /// Stuck turns in a row (no progress, repeats, no valid commands) before
     /// the run ends as `stuck`.
     pub stuck_strikes: u32,
@@ -110,6 +114,7 @@ impl Default for BrainConfig {
             settle_quiet_s: 0.35,
             settle_cap_s: 2.5,
             key_response_timeout_s: 0.6,
+            foreman: false,
             stuck_strikes: 3,
             max_failed_turns: 3,
         }
@@ -130,7 +135,7 @@ pub struct RunResult {
 }
 
 impl RunResult {
-    fn new(status: &str) -> Self {
+    pub(crate) fn new(status: &str) -> Self {
         RunResult {
             status: status.into(),
             summary: String::new(),
@@ -286,6 +291,9 @@ pub struct Brain {
     hold: watch::Sender<bool>,
     watchers: Mutex<Vec<JoinHandle<()>>>,
     state: Mutex<State>,
+    /// Foreman mode: what the plan's earlier agent steps reported, handed to
+    /// the later ones (read a value in one place, use it in another).
+    pub(crate) notes: Mutex<Vec<String>>,
 }
 
 /// Releases held input if a run is dropped (cancelled) before it finishes.
@@ -368,11 +376,12 @@ impl Brain {
             hold: watch::channel(false).0,
             watchers: Mutex::new(Vec::new()),
             state: Mutex::new(State::default()),
+            notes: Mutex::new(Vec::new()),
         })
     }
 
     // ------------------------------------------------------------------ utils
-    fn log(&self, type_: &str, fields: J) {
+    pub(crate) fn log(&self, type_: &str, fields: J) {
         if let Some(t) = &self.telemetry {
             t.event(type_, fields);
         }
@@ -470,7 +479,7 @@ impl Brain {
         }
     }
 
-    fn stopped_or_interrupted(&self) -> bool {
+    pub(crate) fn stopped_or_interrupted(&self) -> bool {
         self.killswitch.stopped() || self.is_interrupted() || self.turn_aborted.load(Ordering::SeqCst)
     }
 
@@ -736,6 +745,74 @@ impl Brain {
             h.turn_done(self).await;
         }
         Ok(self.confirmed())
+    }
+
+    /// System 1: run command lines it wrote itself against the newest frame,
+    /// through the gate, without touching the task or the planner's turn
+    /// state. `hints[i]` is what the gate may assume for line `i`. True when
+    /// every line ran (none failed, was denied or was skipped by a stop).
+    pub(crate) async fn run_lines(&self, lines: &[String], hints: &[Hints]) -> Result<bool> {
+        let Some(frame) = self.ring.newest().filter(|_| !lines.is_empty()) else {
+            return Err(Error::value("need a frame and at least one command"));
+        };
+        let mut commands = Vec::new();
+        for line in lines {
+            match parse_line(line, LineOpts::size(frame.width as i64, frame.height as i64)) {
+                Some(Parsed::Command(c)) if !line.contains('\n') && !line.contains('\r') => commands.push(c),
+                _ => return Err(Error::value(format!("invalid system-1 line: {line}"))),
+            }
+        }
+        self.turn_aborted.store(false, Ordering::SeqCst);
+        let t_start = self.clock.now();
+        let before = self.st().timings.len();
+        for (i, cmd) in commands.into_iter().enumerate() {
+            if self.stopped_or_interrupted() {
+                return Ok(false);
+            }
+            let t = self.clock.now();
+            let mut timing = ActionTiming::new(0, i as i64 + 1, cmd.raw.clone());
+            timing.frame_t = Some(frame.t);
+            (timing.request_t, timing.headers_t) = (Some(t), Some(t));
+            (timing.line_start_t, timing.line_done_t) = (Some(t), Some(t));
+            let timing = Arc::new(Mutex::new(timing));
+            if let Some(h) = hints.get(i) {
+                self.st().planned.insert(Self::planned_key(&timing), h.clone());
+            }
+            self.dispatch(cmd, timing, frame.clone(), None).await?;
+        }
+        if let Some(h) = &self.hooks {
+            h.turn_done(self).await;
+        }
+        let (denied, verdicts) = {
+            let st = self.st();
+            let ts = &st.timings[before..];
+            let denied = ts.iter().any(|t| t.lock().unwrap().extra_str("verdict") == Some("deny"));
+            let verdicts: Vec<String> = ts
+                .iter()
+                .map(|t| {
+                    let t = t.lock().unwrap();
+                    let risk_ms = t.extra.get("risk_ms").map(|v| v.dumps()).unwrap_or_else(|| "-".into());
+                    format!(
+                        "{} [{} {}ms{}]",
+                        t.command,
+                        t.extra_str("verdict").unwrap_or("?"),
+                        risk_ms,
+                        t.extra_str("error").map(|e| format!(" error {e}")).unwrap_or_default()
+                    )
+                })
+                .collect();
+            (denied, verdicts)
+        };
+        let ok = !denied && !self.stopped_or_interrupted();
+        self.log(
+            "s1",
+            J::obj()
+                .with("what", "lines")
+                .with("lines", verdicts.join(" | "))
+                .with("ok", ok)
+                .with("ms", py_round((self.clock.now() - t_start) * 1000.0, 1)),
+        );
+        Ok(ok)
     }
 
     fn dispatch_gated<'a>(
@@ -1604,7 +1681,11 @@ impl Brain {
     /// including a cancel (the future is dropped) or an error.
     pub async fn run(&self, task: &str) -> RunResult {
         let mut guard = ReleaseGuard { brain: self, armed: true };
-        let r = self.run_inner(task).await;
+        let r = if self.cfg.foreman && !self.cfg.dry_run && !self.cfg.guide {
+            self.run_foreman(task).await
+        } else {
+            self.run_inner(task).await
+        };
         guard.armed = false;
         if let Some(h) = &self.hooks {
             h.turn_done(self).await;
@@ -1641,7 +1722,7 @@ impl Brain {
         }
     }
 
-    async fn run_inner(&self, task: &str) -> RunResult {
+    pub(crate) async fn run_inner(&self, task: &str) -> RunResult {
         self.st().task = task.to_string();
         let start = self.clock.now();
         if self.tasks.active().ok().flatten().is_none() {

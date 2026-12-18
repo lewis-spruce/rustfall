@@ -176,6 +176,10 @@ struct State {
     confirmations: bool,
     /// The client asked to show its work (session.create `show_work`).
     show_work: bool,
+    /// The client asked for fast mode (session.create `fast`).
+    fast: bool,
+    /// The client asked for foreman mode (session.create `foreman`).
+    foreman: bool,
     last_error: Option<String>,
     capabilities: HashSet<String>,
     acted: Vec<(f64, String, String)>,
@@ -342,6 +346,11 @@ impl Session {
     }
     pub fn confirmations(&self) -> bool {
         self.st().confirmations
+    }
+
+    /// Fast mode: plain clicks on named elements skip the model risk call.
+    pub fn fast(&self) -> bool {
+        self.st().fast
     }
     /// Whether this task shows its work: the user asked (a client on macOS
     /// key bindings), the mode acts for real, and the session is not bound to
@@ -593,6 +602,8 @@ impl Session {
             st.confirmations = false;
         }
         st.show_work = data.get("show_work") == Some(&Value::Bool(true));
+        st.fast = data.get("fast") == Some(&Value::Bool(true));
+        st.foreman = data.get("foreman") == Some(&Value::Bool(true));
         let status = st.status.clone();
         let screen = st.target_app.is_none() && st.capabilities.contains(FRONTMOST_TABLES);
         drop(st);
@@ -1108,6 +1119,7 @@ impl Session {
             coordinate_space: cfg.coordinate_space.clone(),
             guide,
             show_work: self.shows_work(&mode),
+            foreman: self.st().foreman && matches!(mode.as_str(), "background" | "drive") && !scripted(provider_spec),
             ..BrainConfig::default()
         };
         let ring: Arc<dyn FrameSource> = self.ring.clone();

@@ -56,8 +56,11 @@ pub struct Composer {
     prior: Option<Retained<NSRunningApplication>>,
     /// The last other app seen frontmost (a Dock click makes rustfall front).
     pub last_other: Option<Retained<NSRunningApplication>>,
-    /// Opening or closing: (start, opening).
-    anim: Option<(std::time::Instant, bool)>,
+    /// Opening or closing: (start, opening), on the app's tick clock.
+    anim: Option<(f64, bool)>,
+    /// The app's tick clock (seconds), the same one the cursor runs on, so
+    /// the fold and the arrow's flight hand over on the same frame.
+    clock: f64,
 }
 
 /// Seconds the composer takes to open out of the arrow or fold back into it.
@@ -67,7 +70,7 @@ impl Composer {
     /// Hidden until [`Composer::show`]; the page loads now so the first
     /// summon is instant.
     pub fn new(mtm: MainThreadMarker, on: impl Fn(&str, &str) + 'static) -> Composer {
-        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(composer::WIDTH, composer::HEIGHT));
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(composer::PANEL_WIDTH, composer::height(false)));
         // SAFETY: NSPanel's designated initializer; the panel lives in `Composer`.
         let panel: Retained<ComposerPanel> = unsafe {
             msg_send![
@@ -91,9 +94,14 @@ impl Composer {
                 | NSWindowCollectionBehavior::FullScreenAuxiliary
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
-        // Never the user's work: the model does not see it.
-        panel.setSharingType(NSWindowSharingType::None);
-        let web = web::make(mtm, "composer", (composer::WIDTH, composer::HEIGHT), on);
+        // Never the user's work: the model does not see it. For a design
+        // check, RUSTFALL_COMPOSER_IN_SCREENSHOTS=1 lets screenshots see it.
+        let shots = std::env::var_os("RUSTFALL_COMPOSER_IN_SCREENSHOTS").is_some();
+        panel.setSharingType(if shots { NSWindowSharingType::ReadOnly } else { NSWindowSharingType::None });
+        // Take the pointer over the clear margin too, so the close button
+        // over the corner keeps its hover.
+        panel.setIgnoresMouseEvents(false);
+        let web = web::make(mtm, "composer", (composer::PANEL_WIDTH, composer::height(false)), on);
         let root = NSView::initWithFrame(NSView::alloc(mtm), frame);
         let glass = backdrop(mtm, composer::HEIGHT / 2.0).zip(backdrop(mtm, composer::PILL_HEIGHT / 2.0));
         if let Some((shell, pill)) = &glass {
@@ -113,6 +121,7 @@ impl Composer {
             prior: None,
             last_other: None,
             anim: None,
+            clock: 0.0,
         }
     }
 
@@ -142,6 +151,21 @@ impl Composer {
         }
     }
 
+    /// The pointer is over the capsule (or the close button on its corner),
+    /// from the real pointer: the page's own :hover sticks when the pointer
+    /// leaves a panel that is not key.
+    pub fn hovered(&self) -> bool {
+        if !self.is_shown() || self.anim.is_some() {
+            return false;
+        }
+        let f = self.panel.frame();
+        let ([sx, sy, sw, sh], _) = composer::surfaces(f.size.width, self.pill.then_some(self.pill_w));
+        let m = NSEvent::mouseLocation();
+        let (x, y) = (m.x - f.origin.x, m.y - f.origin.y);
+        let pad = composer::MARGIN;
+        x >= sx - pad && x <= sx + sw + pad && y >= sy && y <= sy + sh + pad
+    }
+
     pub fn is_shown(&self) -> bool {
         self.panel.isVisible()
     }
@@ -162,51 +186,63 @@ impl Composer {
         let h = composer::height(self.pill);
         let [x, y, w, _] = composer::place([v.origin.x, v.origin.y, v.size.width, v.size.height], h);
         let top = super::overlay::main_height(mtm) - (y + h);
-        (x + w / 2.0, top + composer::HEIGHT / 2.0)
+        (x + w / 2.0, top + composer::MARGIN + composer::HEIGHT / 2.0)
     }
 
     /// The cursor's slot, while there is one to show: the composer is up and
-    /// no longer opening or folding (the page's own layout, from the frame).
+    /// not opening, and not past the first moments of a fold (the cursor
+    /// shrinks away in its slot then). The page's own layout, from the frame.
     pub fn home(&self, mtm: MainThreadMarker) -> Option<Home> {
-        if !self.is_shown() || self.anim.is_some() {
+        if !self.is_shown() {
             return None;
         }
+        match self.anim {
+            None => {}
+            Some((start, false)) if self.clock - start < crate::model::buddy::VANISH => {}
+            Some(_) => return None,
+        }
         let f = self.panel.frame();
-        let (center, mid_x, bottom) = composer::slot_home(
-            [f.origin.x, f.origin.y, f.size.width, f.size.height],
-            f.size.width,
-            super::overlay::main_height(mtm),
-        );
+        // The page keeps its full width, centred, while the panel folds.
+        let page = if self.anim.is_some() { composer::PANEL_WIDTH } else { f.size.width };
+        let (center, mid_x, bottom) =
+            composer::slot_home([f.origin.x, f.origin.y, f.size.width, f.size.height], page, super::overlay::main_height(mtm));
         Some(Home { center, mid_x, bottom })
     }
 
     /// Show by opening out from the middle, as the arrow lands.
     pub fn open_animated(&mut self, mtm: MainThreadMarker) {
         self.show(mtm);
-        self.anim = Some((std::time::Instant::now(), true));
-        self.step();
+        self.anim = Some((self.clock, true));
+        self.step(self.clock);
     }
 
     /// Fold back to the middle, then hide.
     pub fn close_animated(&mut self) {
+        // The keyboard goes back once it has folded: handing it back now
+        // would hide and re-show the panel, a flash on the first frame.
         if self.is_shown() && self.anim.is_none_or(|(_, opening)| opening) {
-            self.yield_focus();
-            self.anim = Some((std::time::Instant::now(), false));
+            self.anim = Some((self.clock, false));
         }
     }
 
-    /// One frame of an open or close; true while one runs.
-    pub fn step(&mut self) -> bool {
+    /// One frame of an open or close at `now` (the app's tick clock); true
+    /// while one runs.
+    pub fn step(&mut self, now: f64) -> bool {
+        self.clock = now;
         let Some((start, opening)) = self.anim else { return false };
-        let u = (start.elapsed().as_secs_f64() / ANIM_SECONDS).min(1.0);
-        let e = 1.0 - (1.0 - u).powi(3);
-        let k = if opening { e } else { 1.0 - e };
+        let u = ((now - start) / ANIM_SECONDS).min(1.0);
+        let k = composer::fold(u, opening);
         let full = self.panel.frame();
-        let target_w = composer::WIDTH.min(full.size.width.max(composer::WIDTH));
+        let target_w = composer::PANEL_WIDTH;
         let cx = full.origin.x + full.size.width / 2.0;
-        let w = (composer::START_WIDTH + (target_w - composer::START_WIDTH) * k).round();
+        let folded = composer::START_WIDTH + 2.0 * composer::MARGIN;
+        let w = (folded + (target_w - folded) * k).round();
         self.panel.setFrame_display(rect([cx - w / 2.0, full.origin.y, w, full.size.height]), true);
         self.panel.setAlphaValue(0.7 + 0.3 * k);
+        // Only glass while it is narrow: the words and buttons fade before
+        // the edges cut into them, and come back as it reaches full width.
+        let c = ((k - 0.55) / 0.4).clamp(0.0, 1.0);
+        self.web.setAlphaValue(c * c * (3.0 - 2.0 * c));
         // The page keeps its full width, centred: the shell reveals it.
         self.web.setAutoresizingMask(NSAutoresizingMaskOptions::empty());
         self.web.setFrame(rect([(w - target_w) / 2.0, 0.0, target_w, full.size.height]));
@@ -216,6 +252,7 @@ impl Composer {
         }
         self.anim = None;
         self.panel.setAlphaValue(1.0);
+        self.web.setAlphaValue(1.0);
         if opening {
             self.panel.setFrame_display(rect([cx - target_w / 2.0, full.origin.y, target_w, full.size.height]), true);
             self.web.setFrame(rect([0.0, 0.0, target_w, full.size.height]));
@@ -223,7 +260,11 @@ impl Composer {
                 .setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
             self.layout();
         } else {
+            let key = self.panel.isKeyWindow();
             self.panel.orderOut(None);
+            if key && let Some(app) = &self.prior {
+                app.activateWithOptions(NSApplicationActivationOptions::empty());
+            }
             self.panel.setFrame_display(rect([cx - target_w / 2.0, full.origin.y, target_w, full.size.height]), false);
             self.web.setFrame(rect([0.0, 0.0, target_w, full.size.height]));
             self.web

@@ -266,7 +266,8 @@ impl OverlayView {
                 && !docked
                 && let Some(h) = b.home
             {
-                super::slot::draw_busy(&b, self.local(h.center), still);
+                // The slot it came from stays a clean, empty well.
+                let _ = h;
             } else if b.thinking() && !docked && hop.is_none() {
                 let body = crate::model::buddy::BODY;
                 let ring_at = (tip.0 + body.0, tip.1 + body.1);
@@ -468,7 +469,9 @@ pub fn pointer(mtm: MainThreadMarker) -> (f64, f64) {
 
 impl Overlay {
     pub fn new(buddy: Shared) -> Overlay {
-        Overlay { buddy, panels: Vec::new(), visible_to_capture: false }
+        // RUSTFALL_COMPOSER_IN_SCREENSHOTS=1 (a design check) lets screenshots see the cursor too.
+        let visible_to_capture = std::env::var_os("RUSTFALL_COMPOSER_IN_SCREENSHOTS").is_some();
+        Overlay { buddy, panels: Vec::new(), visible_to_capture }
     }
 
     /// One panel per screen (call again when screens change).

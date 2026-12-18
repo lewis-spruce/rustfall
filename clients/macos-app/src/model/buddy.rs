@@ -252,9 +252,13 @@ pub struct Launch {
 
 /// The composer's fold into its capsule (ui/composer.rs ANIM_SECONDS).
 pub const FOLD_SECONDS: f64 = 0.3;
+/// Seconds the cursor takes to shrink away in its slot as the composer
+/// starts to fold: the open's grow-in, backwards and quicker.
+pub const VANISH: f64 = 0.14;
 
 impl Launch {
-    pub const SECONDS: f64 = 0.68;
+    /// Up out of the Dock icon to the composer, or back down into it.
+    pub const SECONDS: f64 = 0.34;
 
     pub fn new(from: (f64, f64), to: (f64, f64), sizes: (f64, f64), opening: bool, at: f64) -> Launch {
         // Closing waits for the composer to fold into its capsule first.
@@ -319,7 +323,8 @@ impl Launch {
             (true, true) => -9.0,
             (true, false) => 7.0,
             (false, true) => -24.0,
-            (false, false) => 18.0,
+            // Down is the way up played backwards: the same lean.
+            (false, false) => -24.0,
         };
         lean * (std::f64::consts::PI * k).sin()
     }
@@ -383,7 +388,7 @@ pub fn dock_arrow_out(cursor_on: bool, launch: Option<&Launch>, composer_shown: 
 // ------------------------------------------------------------------- slot
 
 /// How big the cursor is in the composer's slot, against the full size.
-pub const SLOT_SCALE: f64 = 0.8;
+pub const SLOT_SCALE: f64 = 0.62;
 /// From the arrow's tip to the middle of its body (the shape's centroid,
 /// where the eye puts its middle), in drawing units.
 pub const BODY: (f64, f64) = (7.3, 12.2);
@@ -451,6 +456,8 @@ pub struct Buddy {
     pub tip: (f64, f64),
     /// The user's master switch.
     pub visible: bool,
+    /// Fast mode: work flights are quick, to land inside the short travel wait.
+    pub fast: bool,
     /// Acting on screen since the last Idle.
     pub acting: bool,
     acted_at: f64,
@@ -467,6 +474,8 @@ pub struct Buddy {
     /// growing in when the composer opened.
     perched_at: f64,
     arrived: bool,
+    /// The composer began to fold at this time: the cursor shrinks away.
+    leaving_at: Option<f64>,
     /// The decoration of a pop-out or return flight (glow, smear).
     pub hop: Option<Launch>,
     pub mic_level: f64,
@@ -560,7 +569,11 @@ impl Buddy {
         let mut flight = if matches!(self.perch, Perch::Docked | Perch::Returning) {
             Flight::plan(self.tip, target, self.time)
         } else {
-            Flight::human(self.tip, target, self.time)
+            let mut f = Flight::human(self.tip, target, self.time);
+            if self.fast {
+                f.duration = f.duration.min(0.12);
+            }
+            f
         };
         if matches!(self.perch, Perch::Docked | Perch::Returning) {
             // Pops out: lifts, grows and glows in the first stretch of one
@@ -598,6 +611,7 @@ impl Buddy {
                     Perch::Away => {
                         self.perch = Perch::Docked;
                         self.perched_at = self.time;
+                        self.leaving_at = None;
                         self.arrived = false;
                         self.acting = false;
                         self.flight = None;
@@ -640,7 +654,11 @@ impl Buddy {
         match self.perch {
             Perch::Docked => {
                 let since = t - self.perched_at;
-                SLOT_SCALE * if self.arrived { landing(since) } else { appear(since) }
+                let leave = self.leaving_at.map_or(1.0, |at| {
+                    let u = ((t - at) / VANISH).clamp(0.0, 1.0);
+                    1.0 - u * u * (3.0 - 2.0 * u)
+                });
+                SLOT_SCALE * leave * if self.arrived { landing(since) } else { appear(since) }
             }
             _ => 1.0,
         }
@@ -713,6 +731,7 @@ impl Buddy {
     /// Fly the big cursor between the Dock and the composer.
     pub fn launch(&mut self, from: (f64, f64), to: (f64, f64), sizes: (f64, f64), opening: bool) {
         self.launch = Some(Launch::new(from, to, sizes, opening, self.time));
+        self.leaving_at = (!opening).then_some(self.time);
     }
 
     /// One frame at time `t` with the real pointer at `pointer`.
@@ -929,8 +948,8 @@ mod tests {
         assert!(l.stretch(Launch::SECONDS / 2.0).0 > 1.15, "stretched mid-flight");
         assert!(l.stretch(0.0).0 < 1.05, "round at rest");
         assert!(!l.ghosts(Launch::SECONDS / 2.0).is_empty() && l.ghosts(0.0).is_empty());
-        assert!(b.advance((0.0, 0.0), 0.3).is_empty());
-        assert_eq!(b.advance((0.0, 0.0), 0.7), [Out::Landed { opening: true }]);
+        assert!(b.advance((0.0, 0.0), 0.15).is_empty());
+        assert_eq!(b.advance((0.0, 0.0), 0.36), [Out::Landed { opening: true }]);
         assert!(b.advance((0.0, 0.0), 0.8).is_empty() && b.launch.is_none());
         b.launch((900.0, 40.0), (500.0, 1400.0), (26.0, 64.0), false);
         let l = b.launch.unwrap();
@@ -1036,6 +1055,19 @@ mod tests {
     }
 
     #[test]
+    fn closing_shrinks_the_cursor_away_in_its_slot_then_regrows_it_next_time() {
+        let mut b = docked(1.0);
+        b.advance((0.0, 0.0), 3.0);
+        assert!((b.scale(3.0) - SLOT_SCALE).abs() < 1e-9);
+        b.launch((700.0, 40.0), (700.0, 900.0), (22.0, 40.0), false);
+        assert!(b.scale(3.0 + VANISH / 2.0) < SLOT_SCALE && b.scale(3.0 + VANISH) < 1e-9, "gone before the fold ends");
+        b.set_home(None);
+        b.advance((0.0, 0.0), 5.0);
+        b.set_home(Some(HOME));
+        assert!(b.scale(6.0) > 0.0, "the next open grows it back");
+    }
+
+    #[test]
     fn with_a_slot_the_cursor_rests_there_and_thinks_there() {
         let mut b = Buddy::new((900.0, 500.0));
         b.set_home(None);
@@ -1068,7 +1100,7 @@ mod tests {
         assert_eq!((b.perch, hop.hop, hop.opening), (Perch::Out, true, true));
         assert_eq!(hop.flight.start, tip_for(HOME.center, SLOT_SCALE), "leaves from the slot");
         assert!(hop.flight.duration <= 0.42, "inside the session's travel wait");
-        assert_eq!((hop.sizes.0 / ARROW_HEIGHT * 100.0).round(), 80.0);
+        assert_eq!((hop.sizes.0 / ARROW_HEIGHT * 100.0).round(), (SLOT_SCALE * 100.0).round());
         assert_eq!(hop.morph(2.2), 0.0, "never melts into a capsule");
         assert!(hop.lift(2.0).abs() < 1e-9 && hop.lift(2.0 + hop.flight.duration / 2.0) > 0.9, "lifted mid-flight only");
         b.advance((0.0, 0.0), 2.2);

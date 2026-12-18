@@ -378,6 +378,11 @@ pub struct SafetyGate {
     pub windows: bool,
     /// Let one plain line into a named text field skip the model risk call.
     pub fast_path: bool,
+    /// Fast mode (the client's choice): a click or press on a named,
+    /// benignly named element skips the model risk call too. Rules 1-2 and
+    /// the floor still apply, and a click on nothing known still asks the
+    /// decider.
+    pub fast_clicks: bool,
     /// The element that has keyboard focus, as the lines that ran left it.
     /// `None` = unknown (a click, a new window, Tab: the gate cannot tell).
     focus: Mutex<Option<Element>>,
@@ -404,6 +409,7 @@ impl SafetyGate {
             held: Mutex::new(HashSet::new()),
             windows: cfg!(windows),
             fast_path: true,
+            fast_clicks: false,
             focus: Mutex::new(None),
             typed: Mutex::new(String::new()),
             browser: Mutex::new(false),
@@ -717,6 +723,9 @@ impl SafetyGate {
     /// select-style box picks an option such as Delete from one typed letter)
     /// are left out. Runs after the rules and the floor.
     fn fast_allow(&self, cmd: &Command, hints: &Hints) -> Option<String> {
+        if let Some(why) = self.fast_click(cmd, hints) {
+            return Some(why);
+        }
         if self.fast_path && self.mode != "off" && cmd.verb == "press" {
             // Return after a web address typed in the address bar: finalize
             // reads the typed buffer again once the lines before it ran.
@@ -750,6 +759,58 @@ impl SafetyGate {
         }
         let what = describe_element(el);
         Some(if cmd.verb == "el_press" { format!("focuses {what}") } else { format!("one line into {what}") })
+    }
+
+    /// Fast mode's tier: a click or element press whose target is known,
+    /// named, outside any dialog, not a secure field and named like nothing
+    /// risky or sensitive. A pixel click with nothing known under it, and
+    /// Space or Return, still go to the decider.
+    fn fast_click(&self, cmd: &Command, hints: &Hints) -> Option<String> {
+        if !self.fast_clicks || self.mode == "off" {
+            return None;
+        }
+        let nothing_held = self.held_set(&hints.held).is_empty() && !self.mouse_held(&hints.held);
+        // Opening a web address the way a person does: the browser, a typed
+        // plain address, Return after it.
+        let web = |t: &str| {
+            let t = t.trim();
+            let bare = t.strip_prefix("https://").or_else(|| t.strip_prefix("http://")).unwrap_or(t);
+            plain_line(t) && !t.contains(['"', '`', '$', '|', '<', '>', '\\', ' ']) && crate::instant::is_web_address(bare)
+        };
+        match cmd.verb.as_str() {
+            "open" if nothing_held && cmd.text().is_some_and(|t| t.eq_ignore_ascii_case("default browser")) => {
+                return Some("fast mode: brings the browser forward".into());
+            }
+            "type" if nothing_held && cmd.text().is_some_and(web) => {
+                return Some("fast mode: types a web address".into());
+            }
+            "press"
+                if nothing_held
+                    && matches!(cmd.keys(), [k] if k == "return" || k == "enter")
+                    && self.browser_known()
+                    && self.focus_element(hints).is_none_or(|f| is_address_bar(&f))
+                    && web(&self.typed.lock().unwrap()) =>
+            {
+                return Some("fast mode: Return loads the typed web address".into());
+            }
+            _ => {}
+        }
+        let el = match cmd.verb.as_str() {
+            "el_press" => cmd.element()?.clone(),
+            "click" | "double" => hints.under.clone()?,
+            _ => return None,
+        };
+        if !self.held_set(&hints.held).is_empty() || self.mouse_held(&hints.held) {
+            return None;
+        }
+        if is_secure(&el) || element_name(&el).is_empty() || !names::element_dialog(&el).is_empty() {
+            return None;
+        }
+        let all = names::element_names(&el);
+        if all.is_empty() || !all.iter().all(|n| names::fast_name_ok(n)) || self.floor(cmd, hints).is_some() {
+            return None;
+        }
+        Some(format!("fast mode: {} on {}", cmd.verb, describe_element(&el)))
     }
 
     pub async fn risk(&self, cmd: &Command, frame: Option<&Frame>, context: &str) -> (Option<f64>, f64, String) {
