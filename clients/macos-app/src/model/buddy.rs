@@ -252,6 +252,9 @@ pub struct Launch {
 
 /// The composer's fold into its capsule (ui/composer.rs ANIM_SECONDS).
 pub const FOLD_SECONDS: f64 = 0.3;
+/// Seconds the cursor takes to shrink away in its slot as the composer
+/// starts to fold: the open's grow-in, backwards and quicker.
+pub const VANISH: f64 = 0.14;
 
 impl Launch {
     /// Up out of the Dock icon to the composer, or back down into it.
@@ -470,6 +473,8 @@ pub struct Buddy {
     /// growing in when the composer opened.
     perched_at: f64,
     arrived: bool,
+    /// The composer began to fold at this time: the cursor shrinks away.
+    leaving_at: Option<f64>,
     /// The decoration of a pop-out or return flight (glow, smear).
     pub hop: Option<Launch>,
     pub mic_level: f64,
@@ -605,6 +610,7 @@ impl Buddy {
                     Perch::Away => {
                         self.perch = Perch::Docked;
                         self.perched_at = self.time;
+                        self.leaving_at = None;
                         self.arrived = false;
                         self.acting = false;
                         self.flight = None;
@@ -647,7 +653,11 @@ impl Buddy {
         match self.perch {
             Perch::Docked => {
                 let since = t - self.perched_at;
-                SLOT_SCALE * if self.arrived { landing(since) } else { appear(since) }
+                let leave = self.leaving_at.map_or(1.0, |at| {
+                    let u = ((t - at) / VANISH).clamp(0.0, 1.0);
+                    1.0 - u * u * (3.0 - 2.0 * u)
+                });
+                SLOT_SCALE * leave * if self.arrived { landing(since) } else { appear(since) }
             }
             _ => 1.0,
         }
@@ -720,6 +730,7 @@ impl Buddy {
     /// Fly the big cursor between the Dock and the composer.
     pub fn launch(&mut self, from: (f64, f64), to: (f64, f64), sizes: (f64, f64), opening: bool) {
         self.launch = Some(Launch::new(from, to, sizes, opening, self.time));
+        self.leaving_at = (!opening).then_some(self.time);
     }
 
     /// One frame at time `t` with the real pointer at `pointer`.
@@ -1040,6 +1051,19 @@ mod tests {
         b.advance((900.0, 500.0), at);
         b.set_home(Some(HOME));
         b
+    }
+
+    #[test]
+    fn closing_shrinks_the_cursor_away_in_its_slot_then_regrows_it_next_time() {
+        let mut b = docked(1.0);
+        b.advance((0.0, 0.0), 3.0);
+        assert!((b.scale(3.0) - SLOT_SCALE).abs() < 1e-9);
+        b.launch((700.0, 40.0), (700.0, 900.0), (22.0, 40.0), false);
+        assert!(b.scale(3.0 + VANISH / 2.0) < SLOT_SCALE && b.scale(3.0 + VANISH) < 1e-9, "gone before the fold ends");
+        b.set_home(None);
+        b.advance((0.0, 0.0), 5.0);
+        b.set_home(Some(HOME));
+        assert!(b.scale(6.0) > 0.0, "the next open grows it back");
     }
 
     #[test]

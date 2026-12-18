@@ -15,6 +15,12 @@ pub const HEIGHT: f64 = 40.0;
 /// capsule the launch arrow melts into.
 pub const START_WIDTH: f64 = 40.0;
 pub const TOP: f64 = 12.0;
+/// Clear room round the capsule's top and sides, inside the panel: the
+/// hover close button sits over the capsule's corner and would be cut off
+/// at the panel's edge without it.
+pub const MARGIN: f64 = 6.0;
+/// The panel's full width: the capsule and its margin either side.
+pub const PANEL_WIDTH: f64 = WIDTH + 2.0 * MARGIN;
 pub const SIDES: f64 = 24.0;
 /// The pill row below the editor: its gap and height.
 pub const PILL_GAP: f64 = 6.0;
@@ -29,16 +35,24 @@ pub const MAX_TEXT: usize = 4000;
 
 /// Panel height with or without the pill row.
 pub fn height(pill: bool) -> f64 {
-    if pill { HEIGHT + PILL_GAP + PILL_HEIGHT } else { HEIGHT }
+    MARGIN + if pill { HEIGHT + PILL_GAP + PILL_HEIGHT } else { HEIGHT }
+}
+
+/// How open the capsule is (0 folded, 1 open) at `u` (0..1) through an
+/// open or a close. A close is the open played backwards: it holds, then
+/// folds faster and faster into the capsule the arrow leaves from.
+pub fn fold(u: f64, opening: bool) -> f64 {
+    let u = u.clamp(0.0, 1.0);
+    if opening { 1.0 - (1.0 - u).powi(3) } else { 1.0 - u.powi(3) }
 }
 
 /// The panel frame `[x, y, w, h]` (Cocoa, y up) for a screen's visible
-/// frame: centred, `TOP` below the visible top, no wider than the visible
-/// width minus `SIDES`. The top edge stays put whatever `h` is.
+/// frame: centred, the capsule `TOP` below the visible top, no wider than
+/// the visible width minus `SIDES`. The top edge stays put whatever `h` is.
 pub fn place(visible: [f64; 4], h: f64) -> [f64; 4] {
     let [vx, vy, vw, vh] = visible;
-    let w = WIDTH.min(vw - SIDES).max(0.0);
-    [(vx + vw / 2.0 - w / 2.0).round(), (vy + vh - TOP - h).round(), w, h]
+    let w = PANEL_WIDTH.min(vw - SIDES).max(0.0);
+    [(vx + vw / 2.0 - w / 2.0).round(), (vy + vh - (TOP - MARGIN) - h).round(), w, h]
 }
 
 /// The glass behind the editor and the pill, in the panel's view
@@ -46,9 +60,10 @@ pub fn place(visible: [f64; 4], h: f64) -> [f64; 4] {
 /// the pill (when `pill_w` is given) centred below it.
 pub fn surfaces(w: f64, pill_w: Option<f64>) -> ([f64; 4], Option<[f64; 4]>) {
     let total = height(pill_w.is_some());
-    let shell = [0.0, total - HEIGHT, w, HEIGHT];
+    let inner = (w - 2.0 * MARGIN).max(0.0);
+    let shell = [MARGIN, total - MARGIN - HEIGHT, inner, HEIGHT];
     let pill = pill_w.map(|p| {
-        let p = p.clamp(PILL_HEIGHT, w);
+        let p = p.clamp(PILL_HEIGHT.min(inner), inner);
         [((w - p) / 2.0).round(), 0.0, p, PILL_HEIGHT]
     });
     (shell, pill)
@@ -62,7 +77,8 @@ pub fn slot_home(frame: [f64; 4], width: f64, main_h: f64) -> ((f64, f64), f64, 
     let [x, y, w, h] = frame;
     let mid_x = x + w / 2.0;
     let top = main_h - (y + h);
-    ((mid_x - width / 2.0 + SLOT_INSET + SLOT_SIZE / 2.0, top + HEIGHT / 2.0), mid_x, top + HEIGHT)
+    let capsule = top + MARGIN;
+    ((mid_x - width / 2.0 + MARGIN + SLOT_INSET + SLOT_SIZE / 2.0, capsule + HEIGHT / 2.0), mid_x, capsule + HEIGHT)
 }
 
 /// What the composer page may ask for. Anything else is dropped.
@@ -212,11 +228,11 @@ mod tests {
     fn centred_below_the_visible_top_and_top_anchored() {
         // 1512 x 982 screen, 37 pt menu bar: visible frame [0, 0, 1512, 945].
         let v = [0.0, 0.0, 1512.0, 945.0];
-        assert_eq!(place(v, height(false)), [606.0, 945.0 - 12.0 - 40.0, 300.0, 40.0]);
+        assert_eq!(place(v, height(false)), [600.0, 945.0 - 12.0 - 40.0, 312.0, 46.0]);
         let tall = place(v, height(true));
-        assert_eq!(tall[3], 40.0 + 6.0 + 24.0);
-        assert_eq!(tall[1] + tall[3], 945.0 - TOP, "growing keeps the top edge");
-        assert_eq!(tall[0], 606.0);
+        assert_eq!(tall[3], 6.0 + 40.0 + 6.0 + 24.0);
+        assert_eq!(tall[1] + tall[3], 945.0 - TOP + MARGIN, "growing keeps the top edge");
+        assert_eq!(tall[0], 600.0);
     }
 
     #[test]
@@ -224,34 +240,44 @@ mod tests {
         let p = place([-800.0, -300.0, 300.0, 600.0], HEIGHT);
         assert_eq!(p[2], 276.0);
         assert_eq!(p[0], -800.0 + 12.0);
-        assert_eq!(p[1] + p[3], -300.0 + 600.0 - TOP);
+        assert_eq!(p[1] + p[3], -300.0 + 600.0 - TOP + MARGIN);
         assert_eq!(place([0.0, 0.0, 10.0, 100.0], HEIGHT)[2], 0.0);
     }
 
     #[test]
     fn glass_sits_behind_the_editor_and_the_centred_pill() {
         let (shell, pill) = surfaces(400.0, None);
-        assert_eq!((shell, pill), ([0.0, 0.0, 400.0, 40.0], None));
+        assert_eq!((shell, pill), ([6.0, 0.0, 388.0, 40.0], None));
         let (shell, pill) = surfaces(400.0, Some(180.0));
-        assert_eq!(shell, [0.0, 30.0, 400.0, 40.0]);
+        assert_eq!(shell, [6.0, 30.0, 388.0, 40.0]);
         assert_eq!(pill, Some([110.0, 0.0, 180.0, 24.0]));
-        assert_eq!(surfaces(300.0, Some(900.0)).1, Some([0.0, 0.0, 300.0, 24.0]));
+        assert_eq!(surfaces(300.0, Some(900.0)).1, Some([6.0, 0.0, 288.0, 24.0]));
     }
 
     #[test]
     fn the_slot_is_where_the_page_lays_it_out() {
         // Panel on a 982 pt main screen, 12 pt below a 945 pt visible top.
-        let frame = [556.0, 945.0 - TOP - HEIGHT, WIDTH, HEIGHT];
-        let (centre, mid, bottom) = slot_home(frame, WIDTH, 982.0);
-        assert_eq!(centre, (556.0 + 5.0 + 15.0, 37.0 + 12.0 + 20.0));
-        assert_eq!((mid, bottom), (706.0, 37.0 + 12.0 + 40.0));
+        let frame = place([0.0, 0.0, 1512.0, 945.0], height(false));
+        let (centre, mid, bottom) = slot_home(frame, PANEL_WIDTH, 982.0);
+        assert_eq!(centre, (606.0 + 5.0 + 15.0, 37.0 + 12.0 + 20.0));
+        assert_eq!((mid, bottom), (756.0, 37.0 + 12.0 + 40.0));
         // The page is as wide as the shell's full size, whatever the panel is
         // now: opening, the panel is narrow and centred, the slot stays put.
-        let narrow = [706.0 - START_WIDTH / 2.0, frame[1], START_WIDTH, HEIGHT];
-        assert_eq!(slot_home(narrow, WIDTH, 982.0).0, centre);
+        let narrow = [756.0 - START_WIDTH / 2.0, frame[1], START_WIDTH, frame[3]];
+        assert_eq!(slot_home(narrow, PANEL_WIDTH, 982.0).0, centre);
         // The pill row grows the panel downward: the slot keeps its place.
-        let tall = [frame[0], frame[1] - PILL_GAP - PILL_HEIGHT, WIDTH, height(true)];
-        assert_eq!(slot_home(tall, WIDTH, 982.0).0, centre);
+        let tall = [frame[0], frame[1] - PILL_GAP - PILL_HEIGHT, PANEL_WIDTH, height(true)];
+        assert_eq!(slot_home(tall, PANEL_WIDTH, 982.0).0, centre);
+    }
+
+    #[test]
+    fn closing_is_opening_played_backwards() {
+        for i in 0..=20 {
+            let u = i as f64 / 20.0;
+            assert!((fold(u, false) - fold(1.0 - u, true)).abs() < 1e-12);
+        }
+        assert_eq!((fold(0.0, true), fold(1.0, true), fold(0.0, false), fold(1.0, false)), (0.0, 1.0, 1.0, 0.0));
+        assert!(fold(0.2, false) > 0.99, "a close holds at first");
     }
 
     #[test]

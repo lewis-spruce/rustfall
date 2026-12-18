@@ -835,7 +835,7 @@ impl App {
         self.sync_dock_icon();
         self.overlay.refresh(pointer);
         if let Some(c) = &mut self.composer {
-            c.step();
+            c.step(now);
             if self.ticks % 15 == 0 {
                 let me = std::process::id() as i32;
                 if let Some(front) = NSWorkspace::sharedWorkspace().frontmostApplication().filter(|a| a.processIdentifier() != me)
