@@ -266,7 +266,8 @@ impl OverlayView {
                 && !docked
                 && let Some(h) = b.home
             {
-                super::slot::draw_busy(&b, self.local(h.center), still);
+                // The slot it came from stays a clean, empty well.
+                let _ = h;
             } else if b.thinking() && !docked && hop.is_none() {
                 let body = crate::model::buddy::BODY;
                 let ring_at = (tip.0 + body.0, tip.1 + body.1);
