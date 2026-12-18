@@ -46,6 +46,8 @@ pub struct ClientConfig {
     /// Fast mode: the brain lets plain clicks on named elements skip its
     /// model risk check.
     pub fast: bool,
+    /// Foreman mode: the model plans once and the brain does the steps.
+    pub foreman: bool,
     /// Stop a running command when the user touches the mouse or keyboard.
     /// None: by mode, on for drive and dry-run, off for background (the user
     /// keeps working while the agent acts inside another app) and guide
@@ -113,6 +115,7 @@ impl ClientConfig {
             confirmations: true,
             show_work: false,
             fast: false,
+            foreman: false,
             interrupt_on_input: None,
             heartbeat: Duration::from_secs(1),
             pace: None,
@@ -290,6 +293,7 @@ impl<T: Transport> Client<T> {
             confirmations: (!self.cfg.confirmations).then_some(false),
             show_work: self.cfg.show_work.then_some(true),
             fast: self.cfg.fast.then_some(true),
+            foreman: self.cfg.foreman.then_some(true),
         };
         self.send(ev::SESSION_CREATE, &create)?;
         let deadline = Instant::now() + timeout;

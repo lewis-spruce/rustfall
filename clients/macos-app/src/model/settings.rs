@@ -45,6 +45,10 @@ pub struct Settings {
     /// check. On unless turned off.
     #[serde(default = "on")]
     pub fast_mode: bool,
+    /// Foreman mode: the model plans the task once, then fast steps run
+    /// from what is on screen; the careful agent takes any step they can't.
+    #[serde(default = "on")]
+    pub foreman: bool,
 }
 
 fn natural() -> String {
@@ -78,6 +82,7 @@ impl Default for Settings {
             live_provider: "gemini-live:gemini-4-live".into(),
             input_style: natural(),
             fast_mode: true,
+            foreman: true,
         }
     }
 }

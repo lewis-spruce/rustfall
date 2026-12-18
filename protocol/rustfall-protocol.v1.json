@@ -95,7 +95,7 @@
 
     "SessionCreate": {
       "x-events": ["session.create"], "x-direction": "client-to-brain",
-      "description": "First event of every session. capture \"screen\" (the default) sends the full display; \"app\" (Private mode) only target_app's windows. Without capture, a client that names target_app is treated as \"app\" (older clients). confirmations false: the brain never asks for confirmation (deny rules still apply). Guide explains and points, never acts. show_work true: the user wants to watch the work, so in background or drive mode an instant \"open <web address>\" is scripted as what a person does (the default browser to the front, cmd+t, type the address, Return) and the planner is told to visit sites that way; the client must be on macOS key bindings and act at a person's pace. Absent or false: instant open runs as one command. fast true: fast mode, so a click or element press on a known, named element that names nothing risky or sensitive skips the model risk check; deny rules, always-confirm rules and the name floor still apply.",
+      "description": "First event of every session. capture \"screen\" (the default) sends the full display; \"app\" (Private mode) only target_app's windows. Without capture, a client that names target_app is treated as \"app\" (older clients). confirmations false: the brain never asks for confirmation (deny rules still apply). Guide explains and points, never acts. show_work true: the user wants to watch the work, so in background or drive mode an instant \"open <web address>\" is scripted as what a person does (the default browser to the front, cmd+t, type the address, Return) and the planner is told to visit sites that way; the client must be on macOS key bindings and act at a person's pace. Absent or false: instant open runs as one command. fast true: fast mode, so a click or element press on a known, named element that names nothing risky or sensitive skips the model risk check; deny rules, always-confirm rules and the name floor still apply. foreman true: in background or drive mode the model writes a plan of typed steps once and the brain carries them out from the element tables, falling back to the planner loop for any step it cannot do.",
       "type": "object",
       "required": ["mode", "modes"],
       "additionalProperties": false,
@@ -111,7 +111,8 @@
         "capture": {"enum": ["screen", "app"]},
         "confirmations": {"type": "boolean"},
         "show_work": {"type": "boolean"},
-        "fast": {"type": "boolean"}
+        "fast": {"type": "boolean"},
+        "foreman": {"type": "boolean"}
       },
       "examples": [{"client": "rustfall.app/0.2", "displays": [{"id": 1, "width_pt": 1512, "height_pt": 982, "scale": 2, "origin": [0, 0]}], "modes": ["dry-run"], "mode": "dry-run", "input_backend": "dry-run", "capabilities": ["ax.query", "ax.elements", "live", "voice.out"]}]
     },

@@ -1,0 +1,108 @@
+//! System 1's hands and eyes: read the accessibility table as text, wait for
+//! it to show something, find an element by its words, and run command lines
+//! it wrote itself. No model calls here.
+
+use std::time::Duration;
+
+use super::chess::{Text, text_of, texts};
+use super::planner::Brain;
+use crate::commands::{Element, quote};
+use crate::elements::ElementTable;
+use crate::error::Result;
+use crate::pyfmt::{J, py_round};
+use crate::safety::gate::Hints;
+
+/// How often System 1 looks at the newest table while it waits.
+const POLL: Duration = Duration::from_millis(40);
+
+fn num(el: &Element, k: &str) -> f64 {
+    el.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.0)
+}
+
+impl Brain {
+    /// Milliseconds since `t0` (session clock seconds).
+    pub(crate) fn ms_since(&self, t0: f64) -> f64 {
+        py_round((self.clock.now() - t0) * 1000.0, 1)
+    }
+
+    /// One System 1 event in the run log (`s1.*`), with the ms it took.
+    pub(crate) fn s1_log(&self, what: &str, t0: f64, fields: J) {
+        let mut j = fields.with("ms", self.ms_since(t0));
+        j.set("what", what);
+        self.log("s1", j);
+    }
+
+    pub(crate) fn tables_received(&self) -> u64 {
+        self.elements.as_ref().map_or(0, |e| e.received())
+    }
+
+    pub(crate) fn table_now(&self) -> Option<ElementTable> {
+        self.elements.as_ref()?.latest()
+    }
+
+    /// The newest table read after `after` (a `tables_received` count) that
+    /// passes `ok`, waiting up to `timeout`.
+    pub(crate) async fn table_where(
+        &self,
+        after: u64,
+        timeout: Duration,
+        ok: impl Fn(&ElementTable, &[Text]) -> bool,
+    ) -> Option<(ElementTable, Vec<Text>)> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            if self.tables_received() > after {
+                if let Some(t) = self.table_now() {
+                    let ts = texts(&t);
+                    if ok(&t, &ts) {
+                        return Some((t, ts));
+                    }
+                }
+            }
+            if tokio::time::Instant::now() >= deadline || self.killswitch.stopped() || self.is_interrupted() {
+                return None;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    }
+
+    /// The best element for some words: an exact name first, then one that
+    /// starts with them, then one that contains them; actionable roles win
+    /// ties, then the smallest.
+    pub(crate) fn find_element(table: &ElementTable, words: &str) -> Option<Element> {
+        let want = words.trim().to_lowercase();
+        if want.is_empty() {
+            return None;
+        }
+        let score = |el: &Element| -> Option<(u8, u8, i64)> {
+            let t = text_of(el).text.to_lowercase();
+            let rank = if t == want {
+                0
+            } else if t.starts_with(&want) {
+                1
+            } else if t.contains(&want) {
+                2
+            } else {
+                return None;
+            };
+            let role = el.get("role").and_then(serde_json::Value::as_str).unwrap_or("");
+            let acts = crate::elements::ACTIONABLE.contains(&role) || ["button", "link", "tab", "radiobutton"].contains(&role);
+            Some((rank, if acts { 0 } else { 1 }, (num(el, "w") * num(el, "h")) as i64))
+        };
+        table.elements.iter().filter_map(|(_, el)| score(el).map(|s| (s, el))).min_by_key(|(s, _)| *s).map(|(_, el)| el.clone())
+    }
+
+    /// Click an element's centre, telling the gate what is under the click.
+    pub(crate) async fn click_element(&self, el: &Element) -> Result<bool> {
+        let (x, y) = ((num(el, "x") + num(el, "w") / 2.0).round(), (num(el, "y") + num(el, "h") / 2.0).round());
+        let hints = Hints { under: Some(el.clone()), ..Default::default() };
+        self.run_lines(&[format!("click {x} {y}")], &[hints]).await
+    }
+
+    /// Open a web address the way a person does: browser to the front, a new
+    /// tab, type the address, Return.
+    pub(crate) async fn open_url(&self, url: &str) -> Result<bool> {
+        let lines =
+            ["open \"default browser\"".to_string(), "press cmd+t".into(), format!("type {}", quote(url)), "press return".into()];
+        self.run_lines(&lines, &[]).await
+    }
+}

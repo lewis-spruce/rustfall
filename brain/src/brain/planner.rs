@@ -82,6 +82,10 @@ pub struct BrainConfig {
     pub settle_cap_s: f64,
     /// How long to wait for any reaction after a turn of only keys or typing.
     pub key_response_timeout_s: f64,
+    /// Foreman mode: the model writes a plan of typed steps once and System 1
+    /// carries them out from the accessibility table, falling back to the
+    /// planner loop for any step it cannot do.
+    pub foreman: bool,
     /// Stuck turns in a row (no progress, repeats, no valid commands) before
     /// the run ends as `stuck`.
     pub stuck_strikes: u32,
@@ -110,6 +114,7 @@ impl Default for BrainConfig {
             settle_quiet_s: 0.35,
             settle_cap_s: 2.5,
             key_response_timeout_s: 0.6,
+            foreman: false,
             stuck_strikes: 3,
             max_failed_turns: 3,
         }
@@ -130,7 +135,7 @@ pub struct RunResult {
 }
 
 impl RunResult {
-    fn new(status: &str) -> Self {
+    pub(crate) fn new(status: &str) -> Self {
         RunResult {
             status: status.into(),
             summary: String::new(),
@@ -372,7 +377,7 @@ impl Brain {
     }
 
     // ------------------------------------------------------------------ utils
-    fn log(&self, type_: &str, fields: J) {
+    pub(crate) fn log(&self, type_: &str, fields: J) {
         if let Some(t) = &self.telemetry {
             t.event(type_, fields);
         }
@@ -470,7 +475,7 @@ impl Brain {
         }
     }
 
-    fn stopped_or_interrupted(&self) -> bool {
+    pub(crate) fn stopped_or_interrupted(&self) -> bool {
         self.killswitch.stopped() || self.is_interrupted() || self.turn_aborted.load(Ordering::SeqCst)
     }
 
@@ -736,6 +741,45 @@ impl Brain {
             h.turn_done(self).await;
         }
         Ok(self.confirmed())
+    }
+
+    /// System 1: run command lines it wrote itself against the newest frame,
+    /// through the gate, without touching the task or the planner's turn
+    /// state. `hints[i]` is what the gate may assume for line `i`. True when
+    /// every line ran (none failed, was denied or was skipped by a stop).
+    pub(crate) async fn run_lines(&self, lines: &[String], hints: &[Hints]) -> Result<bool> {
+        let Some(frame) = self.ring.newest().filter(|_| !lines.is_empty()) else {
+            return Err(Error::value("need a frame and at least one command"));
+        };
+        let mut commands = Vec::new();
+        for line in lines {
+            match parse_line(line, LineOpts::size(frame.width as i64, frame.height as i64)) {
+                Some(Parsed::Command(c)) if !line.contains('\n') && !line.contains('\r') => commands.push(c),
+                _ => return Err(Error::value(format!("invalid system-1 line: {line}"))),
+            }
+        }
+        self.turn_aborted.store(false, Ordering::SeqCst);
+        let before = self.st().timings.len();
+        for (i, cmd) in commands.into_iter().enumerate() {
+            if self.stopped_or_interrupted() {
+                return Ok(false);
+            }
+            let t = self.clock.now();
+            let mut timing = ActionTiming::new(0, i as i64 + 1, cmd.raw.clone());
+            timing.frame_t = Some(frame.t);
+            (timing.request_t, timing.headers_t) = (Some(t), Some(t));
+            (timing.line_start_t, timing.line_done_t) = (Some(t), Some(t));
+            let timing = Arc::new(Mutex::new(timing));
+            if let Some(h) = hints.get(i) {
+                self.st().planned.insert(Self::planned_key(&timing), h.clone());
+            }
+            self.dispatch(cmd, timing, frame.clone(), None).await?;
+        }
+        if let Some(h) = &self.hooks {
+            h.turn_done(self).await;
+        }
+        let denied = self.st().timings[before..].iter().any(|t| t.lock().unwrap().extra_str("verdict") == Some("deny"));
+        Ok(!denied && !self.stopped_or_interrupted())
     }
 
     fn dispatch_gated<'a>(
@@ -1604,7 +1648,11 @@ impl Brain {
     /// including a cancel (the future is dropped) or an error.
     pub async fn run(&self, task: &str) -> RunResult {
         let mut guard = ReleaseGuard { brain: self, armed: true };
-        let r = self.run_inner(task).await;
+        let r = if self.cfg.foreman && !self.cfg.dry_run && !self.cfg.guide {
+            self.run_foreman(task).await
+        } else {
+            self.run_inner(task).await
+        };
         guard.armed = false;
         if let Some(h) = &self.hooks {
             h.turn_done(self).await;
@@ -1641,7 +1689,7 @@ impl Brain {
         }
     }
 
-    async fn run_inner(&self, task: &str) -> RunResult {
+    pub(crate) async fn run_inner(&self, task: &str) -> RunResult {
         self.st().task = task.to_string();
         let start = self.clock.now();
         if self.tasks.active().ok().flatten().is_none() {

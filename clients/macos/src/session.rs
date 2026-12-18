@@ -64,6 +64,8 @@ pub struct SessionOptions {
     pub show_work: bool,
     /// Fast mode: plain clicks on named elements skip the brain's risk check.
     pub fast: bool,
+    /// Foreman mode: the model plans once and the brain does the steps.
+    pub foreman: bool,
 }
 
 impl Default for SessionOptions {
@@ -84,6 +86,7 @@ impl Default for SessionOptions {
             pace: None,
             show_work: false,
             fast: false,
+            foreman: false,
         }
     }
 }
@@ -451,6 +454,7 @@ where
     cfg.pace = opts.pace;
     cfg.show_work = opts.show_work;
     cfg.fast = opts.fast;
+    cfg.foreman = opts.foreman;
     let ui = ChannelUi { out: out.clone(), confirms: opts.ui_confirms, voice: if opts.speak_live { voice() } else { None } };
     let mut c = Client::new(cfg, t, backends).with_safety(safety.clone()).with_ui(Box::new(ui));
     // Kept until the session ends: dropping it stops the tap and the forwarder.

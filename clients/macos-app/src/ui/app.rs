@@ -605,6 +605,7 @@ impl App {
             }),
             show_work: s.show_work,
             fast: s.fast_mode,
+            foreman: s.foreman,
             ..Default::default()
         };
         self.overlay.set_visible_to_capture(s.let_model_see_rustfall);
@@ -1323,7 +1324,7 @@ impl App {
         match key {
             // A mode switch is a new session.
             "mode" | "drive_consent" | "confirm_risky" | "pointer_tolerance" | "brain_url" | "show_work" | "input_style"
-            | "fast_mode" | "show_buddy" => {
+            | "fast_mode" | "foreman" | "show_buddy" => {
                 if self.session.is_some() {
                     self.close_session();
                 }
