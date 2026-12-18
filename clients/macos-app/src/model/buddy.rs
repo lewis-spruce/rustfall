@@ -384,7 +384,7 @@ pub fn dock_arrow_out(cursor_on: bool, launch: Option<&Launch>, composer_shown: 
 // ------------------------------------------------------------------- slot
 
 /// How big the cursor is in the composer's slot, against the full size.
-pub const SLOT_SCALE: f64 = 0.8;
+pub const SLOT_SCALE: f64 = 0.62;
 /// From the arrow's tip to the middle of its body (the shape's centroid,
 /// where the eye puts its middle), in drawing units.
 pub const BODY: (f64, f64) = (7.3, 12.2);
@@ -1075,7 +1075,7 @@ mod tests {
         assert_eq!((b.perch, hop.hop, hop.opening), (Perch::Out, true, true));
         assert_eq!(hop.flight.start, tip_for(HOME.center, SLOT_SCALE), "leaves from the slot");
         assert!(hop.flight.duration <= 0.42, "inside the session's travel wait");
-        assert_eq!((hop.sizes.0 / ARROW_HEIGHT * 100.0).round(), 80.0);
+        assert_eq!((hop.sizes.0 / ARROW_HEIGHT * 100.0).round(), (SLOT_SCALE * 100.0).round());
         assert_eq!(hop.morph(2.2), 0.0, "never melts into a capsule");
         assert!(hop.lift(2.0).abs() < 1e-9 && hop.lift(2.0 + hop.flight.duration / 2.0) > 0.9, "lifted mid-flight only");
         b.advance((0.0, 0.0), 2.2);

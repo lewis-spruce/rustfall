@@ -31,22 +31,26 @@ input:focus,select:focus{border-color:var(--canopy)}
 /* composer */
 body.composer{background:transparent;height:100vh;overflow:hidden}
 .cmp{display:flex;flex-direction:column;align-items:center}
-.shell{width:100%;height:58px;flex:none;display:flex;align-items:center;gap:2px;padding:0 11px 0 var(--inset);border-radius:29px;background:var(--surface);border:.5px solid var(--hairS)}
+.shell{width:100%;height:40px;flex:none;display:flex;align-items:center;gap:2px;padding:0 6px 0 var(--inset);border-radius:20px;background:var(--surface);border:.5px solid var(--hairS);position:relative}
 .shell:focus-within{border-color:rgba(255,98,51,.55)}
-.ed{flex:1;min-width:0;height:24px;position:relative}
-.ed textarea{display:block;width:100%;height:24px;margin:0;padding:0;border:0;outline:none;resize:none;overflow:hidden;background:none;color:var(--ink);caret-color:var(--canopy);font:16px/24px -apple-system,system-ui;-webkit-user-select:text}
-.ed textarea::placeholder{color:var(--ink3)}
+.ed{flex:1;min-width:0;height:20px;position:relative}
+.ed textarea{display:block;width:100%;height:24px;margin:0;padding:0;border:0;outline:none;resize:none;overflow:hidden;background:none;color:var(--ink);caret-color:var(--canopy);font:500 14px/20px -apple-system,system-ui;-webkit-user-select:text;height:20px}
+.ed textarea::placeholder{color:var(--ink3);font-weight:600}
 .lv{position:absolute;inset:0;display:none;align-items:center;gap:3px}
-.lv i{width:3px;height:26px;border-radius:1.5px;background:var(--canopy);transform:scaleY(calc(.18 + var(--lv,0) * var(--k)));transition:transform .08s linear;animation:lv 1.2s ease-in-out infinite;animation-delay:var(--d)}
+.lv i{width:2.5px;height:18px;border-radius:1.5px;background:var(--canopy);transform:scaleY(calc(.18 + var(--lv,0) * var(--k)));transition:transform .08s linear;animation:lv 1.2s ease-in-out infinite;animation-delay:var(--d)}
 @keyframes lv{50%{opacity:.55}}
 .listening .ed textarea{visibility:hidden}.listening .lv{display:flex}
-.ic{width:36px;height:36px;border-radius:18px;flex:none;display:flex;align-items:center;justify-content:center;color:var(--ink2)}
+.ic{width:28px;height:28px;border-radius:14px;flex:none;display:flex;align-items:center;justify-content:center;color:var(--ink2)}
 .ic:hover{background:var(--sunken)}.ic:focus-visible{outline:2px solid rgba(255,98,51,.6);outline-offset:-2px}
 
 .listening .ic.mic{background:var(--canopy);color:#fff}.ic.mic.off{color:var(--ink3)}
-.ic.halt{background:var(--ink);color:var(--surface);position:relative}.ic.halt i{width:10px;height:10px;border-radius:2px;background:currentColor}
+.ic.halt{background:var(--ink);color:var(--surface);position:relative}.ic.halt i{width:8px;height:8px;border-radius:2px;background:currentColor}
+.glass .ic.halt{background:#fff;color:#16181d;box-shadow:0 1px 3px rgba(0,0,0,.18)}
+/* Close: a small glass disc that shows only while the pointer is over the composer. */
+.ic.x{width:20px;height:20px;border-radius:10px;margin-left:2px;color:var(--ink2);background:var(--hair);display:none;backdrop-filter:blur(8px) saturate(1.6);-webkit-backdrop-filter:blur(8px) saturate(1.6);box-shadow:inset 0 .5px 0 rgba(255,255,255,.45),0 .5px 1.5px rgba(0,0,0,.12)}
+.shell:hover .ic.x,.shell:focus-within .ic.x{display:flex}.ic.x:hover{color:var(--ink);background:var(--hairS)}.ic.x svg{width:8px;height:8px}
 .ic[hidden]{display:none}
-.pill{margin-top:6px;max-width:100%;height:28px;display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:14px;background:var(--surface);border:.5px solid var(--hairS);font-size:12.5px;font-weight:500;color:var(--ink)}
+.pill{margin-top:6px;max-width:100%;height:24px;display:flex;align-items:center;gap:7px;padding:0 11px;border-radius:12px;background:var(--surface);border:.5px solid var(--hairS);font-size:12px;font-weight:500;color:var(--ink)}
 .pill[hidden]{display:none}.pill #pt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pill .dot{background:var(--canopy)}.pill.notice .dot{background:var(--cutaway)}.pill.calm .dot{background:var(--hold)}
 .qb{position:absolute;top:-3px;right:-4px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--canopy);color:#fff;font:600 10px/16px -apple-system,system-ui;text-align:center;box-shadow:0 0 0 1.5px rgba(255,255,255,.75)}.qb[hidden]{display:none}
@@ -54,13 +58,13 @@ body.composer{background:transparent;height:100vh;overflow:hidden}
 .pill button{font-size:12px;font-weight:600;color:var(--canopy);padding:0 2px}
 .glass .shell,.glass .pill{background:var(--wash);border-color:transparent}.glass .ic:hover{background:var(--hair)}.glass .ed textarea::placeholder{color:var(--ink2)}.glass:not(.listening) .ic.mic:not(.off){color:var(--ink);opacity:.72}
 @media (prefers-reduced-motion:reduce){.lv i,.pill .dot{animation:none!important;transition:none}}
-.slot{position:relative;width:var(--slot);height:var(--slot);border-radius:50%;flex:none;margin-right:12px;
+.slot{position:relative;width:var(--slot);height:var(--slot);border-radius:50%;flex:none;margin-right:9px;
 background:linear-gradient(180deg,rgba(21,23,28,.17),rgba(21,23,28,.06) 62%,rgba(21,23,28,.02));
 box-shadow:inset 0 2.5px 5px rgba(21,23,28,.30),inset 0 0 0 .5px rgba(21,23,28,.12),inset 0 -1px 1.5px rgba(255,255,255,.7),0 1px 0 rgba(255,255,255,.6)}
 @media (prefers-color-scheme:dark){.slot{background:linear-gradient(180deg,rgba(0,0,0,.52),rgba(0,0,0,.24) 68%,rgba(255,255,255,.025));
 box-shadow:inset 0 3px 6px rgba(0,0,0,.65),inset 0 0 0 .5px rgba(0,0,0,.45),inset 0 -1px 1px rgba(255,255,255,.12),0 1px 0 rgba(255,255,255,.12)}}
 /* The overlay draws the cursor over the well; with the buddy off the page does, at rest. */
-.slot .ember{display:none;position:absolute;left:calc(var(--slot)/2 - 9.52px);top:calc(var(--slot)/2 - 12px);width:25.6px;height:25.6px}
+.slot .ember{display:none;position:absolute;left:calc(var(--slot)/2 - 7.38px);top:calc(var(--slot)/2 - 9.3px);width:19.84px;height:19.84px}
 .slot.static .ember{display:block}
 /* windows */
 .art{background:linear-gradient(#8DB3EC,#C9D3EA,#F6C9A8,#F4A27C);display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
@@ -98,10 +102,12 @@ let S=null, ui={page:0,pane:"General",sel:null,keyAcct:null};
 function modeSeg(){return `<div class="seg">${MODES.map(([id,t])=>{const dis=id=="drive"&&!S.settings.drive_consent;return `<button class="${S.settings.mode==id?"on":""}" ${dis?"disabled title='Turn on Allow Drive mode in Settings first'":""} data-set="mode" data-v='"${id}"'>${t}</button>`}).join("")}</div>`}
 function modeNote(){return S.scripted&&S.settings.mode!="guide"?"The Demo model always runs as a dry run: it plans and clicks nothing.":(MODES.find(m=>m[0]==S.settings.mode)||MODES[0])[2]}
 const STOPSQ=`<i></i>`;
+const XMARK=`<svg viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M1 1l6 6M7 1L1 7"/></svg>`;
 function composerBuild(){document.getElementById("root").innerHTML=`<div class="cmp"><div class="shell" id="shell">
-<div class="slot" id="slot" aria-hidden="true"><span class="ember">__EMBER__</span></div><div class="ed"><textarea id="ask" rows="1" wrap="off" maxlength="4000" placeholder="Ask rustfall to do something" spellcheck="false" aria-label="Ask rustfall"></textarea><div class="lv" aria-hidden="true">${Array.from({length:28},(_,i)=>`<i style="--k:${(.35+.65*Math.abs(Math.sin(i*1.7+.4))*(1-Math.abs(i-13.5)/22)).toFixed(2)};--d:${(i%7)*.15}s"></i>`).join("")}</div></div>
+<div class="slot" id="slot" aria-hidden="true"><span class="ember">__EMBER__</span></div><div class="ed"><textarea id="ask" rows="1" wrap="off" maxlength="4000" placeholder="Control computer" spellcheck="false" aria-label="Ask rustfall"></textarea><div class="lv" aria-hidden="true">${Array.from({length:28},(_,i)=>`<i style="--k:${(.35+.65*Math.abs(Math.sin(i*1.7+.4))*(1-Math.abs(i-13.5)/22)).toFixed(2)};--d:${(i%7)*.15}s"></i>`).join("")}</div></div>
 <button class="ic mic" id="mic" data-a="talk" aria-label="Talk">${MIC}</button>
-<button class="ic halt" id="halt" data-a="stop" title="Stop task" aria-label="Stop task" hidden>${STOPSQ}<b class="qb" id="qb" hidden></b></button></div>
+<button class="ic halt" id="halt" data-a="stop" title="Stop task" aria-label="Stop task" hidden>${STOPSQ}<b class="qb" id="qb" hidden></b></button>
+<button class="ic x" id="close" data-a="hide" title="Close" aria-label="Close">${XMARK}</button></div>
 <div class="pill" id="pill" role="status" aria-live="polite" hidden><span class="dot"></span><span id="pt"></span><button id="pend" data-a="talk" aria-label="End voice" hidden>End</button><button id="pact" data-a="pillAct" hidden></button></div></div>`;
 const ta=document.getElementById("ask");
 document.getElementById("shell").addEventListener("mousedown",e=>{if(!e.target.closest("button,textarea")){e.preventDefault();ta.focus()}});
@@ -109,7 +115,7 @@ ta.addEventListener("keydown",e=>{if(e.key!="Enter"||e.shiftKey)return;e.prevent
 function composerPatch(){const c=S,root=document.getElementById("root"),cmp=root.querySelector(".cmp");cmp.classList.toggle("listening",!!c.listening);cmp.classList.toggle("glass",!!c.glass);document.getElementById("slot").classList.toggle("static",!c.cursor);
 const mic=document.getElementById("mic");mic.classList.toggle("off",!!c.micOff);mic.title=c.listening?"End voice":c.micOff?"Microphone not allowed: see Settings > Privacy":`Talk (or hold ${c.talk})`;mic.setAttribute("aria-label",c.listening?"End voice":"Talk");
 document.getElementById("halt").hidden=!c.busy;const qb=document.getElementById("qb");qb.hidden=!(c.queued>0);qb.textContent=c.queued||"";document.getElementById("halt").title=c.queued>0?`Stop task (${c.queued} queued)`:"Stop task";
-const ph=c.reply?"Tell me how to go on":c.busy?"Add to this task":"Ask rustfall to do something";const ask=document.getElementById("ask");if(ask.placeholder!=ph)ask.placeholder=ph;
+const ph=c.reply?"Tell me how to go on":c.busy?"Add to this task":"Control computer";const ask=document.getElementById("ask");if(ask.placeholder!=ph)ask.placeholder=ph;
 const pill=document.getElementById("pill"),p=c.pill;pill.hidden=!p;if(p){const t=document.getElementById("pt");if(t.textContent!=p.text){t.textContent=p.text;pill.title=p.text}
 pill.classList.toggle("notice",!!p.notice);pill.classList.toggle("calm",!!p.calm);pill.classList.toggle("listen",!!p.end);document.getElementById("pend").hidden=!p.end;
 const pa=document.getElementById("pact");pa.hidden=!p.act;if(p.act){pa.textContent=p.act.label;pa.dataset.id=p.act.id}

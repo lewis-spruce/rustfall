@@ -9,21 +9,21 @@ use super::flow::{Action, End, Ending, Feedback};
 
 /// Editor size (points), its gap below the visible top and the side margin
 /// it keeps on a narrow screen.
-pub const WIDTH: f64 = 400.0;
-pub const HEIGHT: f64 = 58.0;
+pub const WIDTH: f64 = 300.0;
+pub const HEIGHT: f64 = 40.0;
 /// The composer's width as it starts to open (and ends folding): the
 /// capsule the launch arrow melts into.
-pub const START_WIDTH: f64 = 58.0;
+pub const START_WIDTH: f64 = 40.0;
 pub const TOP: f64 = 12.0;
 pub const SIDES: f64 = 24.0;
 /// The pill row below the editor: its gap and height.
 pub const PILL_GAP: f64 = 6.0;
-pub const PILL_HEIGHT: f64 = 28.0;
+pub const PILL_HEIGHT: f64 = 24.0;
 /// The cursor's slot, a round well at the left end of the capsule: its
 /// diameter and its gap to the capsule's edge (the page lays out the same
 /// numbers, so the overlay can find the slot without asking it).
-pub const SLOT_SIZE: f64 = 40.0;
-pub const SLOT_INSET: f64 = 9.0;
+pub const SLOT_SIZE: f64 = 30.0;
+pub const SLOT_INSET: f64 = 5.0;
 /// Longest request the page may send.
 pub const MAX_TEXT: usize = 4000;
 
@@ -212,11 +212,11 @@ mod tests {
     fn centred_below_the_visible_top_and_top_anchored() {
         // 1512 x 982 screen, 37 pt menu bar: visible frame [0, 0, 1512, 945].
         let v = [0.0, 0.0, 1512.0, 945.0];
-        assert_eq!(place(v, height(false)), [556.0, 945.0 - 12.0 - 58.0, 400.0, 58.0]);
+        assert_eq!(place(v, height(false)), [606.0, 945.0 - 12.0 - 40.0, 300.0, 40.0]);
         let tall = place(v, height(true));
-        assert_eq!(tall[3], 58.0 + 6.0 + 28.0);
+        assert_eq!(tall[3], 40.0 + 6.0 + 24.0);
         assert_eq!(tall[1] + tall[3], 945.0 - TOP, "growing keeps the top edge");
-        assert_eq!(tall[0], 556.0);
+        assert_eq!(tall[0], 606.0);
     }
 
     #[test]
@@ -231,11 +231,11 @@ mod tests {
     #[test]
     fn glass_sits_behind_the_editor_and_the_centred_pill() {
         let (shell, pill) = surfaces(400.0, None);
-        assert_eq!((shell, pill), ([0.0, 0.0, 400.0, 58.0], None));
+        assert_eq!((shell, pill), ([0.0, 0.0, 400.0, 40.0], None));
         let (shell, pill) = surfaces(400.0, Some(180.0));
-        assert_eq!(shell, [0.0, 34.0, 400.0, 58.0]);
-        assert_eq!(pill, Some([110.0, 0.0, 180.0, 28.0]));
-        assert_eq!(surfaces(300.0, Some(900.0)).1, Some([0.0, 0.0, 300.0, 28.0]));
+        assert_eq!(shell, [0.0, 30.0, 400.0, 40.0]);
+        assert_eq!(pill, Some([110.0, 0.0, 180.0, 24.0]));
+        assert_eq!(surfaces(300.0, Some(900.0)).1, Some([0.0, 0.0, 300.0, 24.0]));
     }
 
     #[test]
@@ -243,11 +243,11 @@ mod tests {
         // Panel on a 982 pt main screen, 12 pt below a 945 pt visible top.
         let frame = [556.0, 945.0 - TOP - HEIGHT, WIDTH, HEIGHT];
         let (centre, mid, bottom) = slot_home(frame, WIDTH, 982.0);
-        assert_eq!(centre, (556.0 + 9.0 + 20.0, 37.0 + 12.0 + 29.0));
-        assert_eq!((mid, bottom), (756.0, 37.0 + 12.0 + 58.0));
+        assert_eq!(centre, (556.0 + 5.0 + 15.0, 37.0 + 12.0 + 20.0));
+        assert_eq!((mid, bottom), (706.0, 37.0 + 12.0 + 40.0));
         // The page is as wide as the shell's full size, whatever the panel is
         // now: opening, the panel is narrow and centred, the slot stays put.
-        let narrow = [756.0 - START_WIDTH / 2.0, frame[1], START_WIDTH, HEIGHT];
+        let narrow = [706.0 - START_WIDTH / 2.0, frame[1], START_WIDTH, HEIGHT];
         assert_eq!(slot_home(narrow, WIDTH, 982.0).0, centre);
         // The pill row grows the panel downward: the slot keeps its place.
         let tall = [frame[0], frame[1] - PILL_GAP - PILL_HEIGHT, WIDTH, height(true)];
